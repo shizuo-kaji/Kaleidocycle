@@ -415,10 +415,7 @@
     return poissonOperator(curvatures, gradient, sign);
   }
 
-  function sineGordonField(curvatures, torsionAngle, sign) {
-    if (sign !== -1) {
-      throw new Error("The sine–Gordon flow requires an anti-oriented cycle.");
-    }
+  function sineGordonPotential(curvatures) {
     const angles = curvatureAngles(curvatures);
     const potential = new Array(curvatures.length);
     potential[0] = 0.5 *
@@ -426,13 +423,143 @@
     for (let index = 1; index < potential.length; index += 1) {
       potential[index] = potential[index - 1] - angles[index];
     }
-    const previous = twistedShift(potential, -1, -1);
-    const factor = -(1 - Math.cos(torsionAngle));
-    const weights = curvatureWeights(curvatures);
-    return potential.map(
-      (value, index) =>
-        weights[index] * factor * (Math.sin(value) + Math.sin(previous[index])),
+    return potential;
+  }
+
+  function antiDifferencePrimitive(values) {
+    // f[n+1] - f[n] = values[n], with f[N] = -f[0].
+    let next = -0.5 * values.reduce((sum, value) => sum + value, 0);
+    return values.map((value) => {
+      const current = next;
+      next += value;
+      return current;
+    });
+  }
+
+  function negativeHierarchyField(curvatures, order, torsionAngle, sign = -1) {
+    if (sign !== -1) {
+      throw new Error("The negative hierarchy requires an anti-oriented cycle.");
+    }
+    if (!Number.isSafeInteger(order) || order < 1) {
+      throw new RangeError("The negative flow order must be a positive integer.");
+    }
+    const potential = sineGordonPotential(curvatures);
+    const sine = potential.map(Math.sin);
+    const cosine = potential.map(Math.cos);
+    const zero = curvatures.map(() => 0);
+
+    // Expand the transported unit axis in e = 2(1 - cos eta):
+    // a_x + i a_y = exp(i u)(d + i h), a_z = sqrt(e) b.
+    const d = [curvatures.map(() => 1)];
+    const h = [zero];
+    const b = [];
+    const y = [sine];
+    const root = [1]; // Taylor coefficients of sqrt(1 - e/4)
+    const rootProduct = (series, degree) => curvatures.map((_, site) => {
+      let sum = 0;
+      for (let k = 0; k <= degree; k += 1) {
+        sum += root[k] * series[degree - k][site];
+      }
+      return sum;
+    });
+    let transportOffset = zero;
+    for (let degree = 1; degree < order; degree += 1) {
+      const previousB = degree === 1 ? zero : b[degree - 2];
+      b.push(antiDifferencePrimitive(rootProduct(y, degree - 1).map(
+        (value, site) => -value - previousB[site] / 2,
+      )));
+      transportOffset = rootProduct(b, degree - 1).map(
+        (value, site) => value - y[degree - 1][site] / 2,
+      );
+      h.push(antiDifferencePrimitive(transportOffset.map(
+        (value, site) => cosine[site] * value,
+      )));
+      // The remaining component follows from d² + h² + e b² = 1, d(0) = 1.
+      d.push(curvatures.map((_, site) => {
+        let sum = 0;
+        for (let k = 1; k < degree; k += 1) {
+          sum += d[k][site] * d[degree - k][site] + h[k][site] * h[degree - k][site];
+        }
+        for (let k = 0; k < degree; k += 1) {
+          sum += b[k][site] * b[degree - 1 - k][site];
+        }
+        return -sum / 2;
+      }));
+      y.push(sine.map(
+        (value, site) => value * d[degree][site] + cosine[site] * h[degree][site],
+      ));
+      root.push(root[degree - 1] * (degree - 1.5) / (4 * degree));
+    }
+    const axisY = y[order - 1];
+    const transported = axisY.map((value, site) => value + transportOffset[site]);
+    const previous = twistedShift(transported, -1, -1);
+    const factor = -2 * Math.sin(torsionAngle / 2) ** 2;
+    return curvatureWeights(curvatures).map(
+      (weight, site) => factor * weight * (axisY[site] + previous[site]),
     );
+  }
+
+  function sineGordonField(curvatures, torsionAngle, sign) {
+    return negativeHierarchyField(curvatures, 1, torsionAngle, sign);
+  }
+
+  // An almost stationary initial velocity can hide stiff transverse directions
+  // in the higher negative flows. Bound every RK stage before evaluating its
+  // field, then compare a full step with two half steps before accepting it.
+  function adaptiveNegativeStep(start, field, requestedStep) {
+    const displacementLimit = 0.018;
+    const first = field(start);
+    const speed = Math.max(...first.map(Math.abs));
+    if (!Number.isFinite(speed) || !Number.isFinite(requestedStep)) {
+      throw new RangeError("The negative flow requires a finite velocity and time step.");
+    }
+    let step = Math.sign(requestedStep) * Math.min(
+      Math.abs(requestedStep), speed === 0 ? Infinity : displacementLimit / speed,
+    );
+
+    function trial(from, dt, firstStage) {
+      const stages = [firstStage];
+      for (const fraction of [0.5, 0.5, 1]) {
+        const slope = stages[stages.length - 1];
+        const displacement = Math.abs(dt * fraction) * Math.max(...slope.map(Math.abs));
+        if (!(displacement <= displacementLimit)) return { displacement };
+        const stage = from.map((x, i) => x + dt * fraction * slope[i]);
+        stages.push(field(stage));
+      }
+      const [k1, k2, k3, k4] = stages;
+      const delta = from.map((_, i) =>
+        dt * (k1[i] / 6 + k2[i] / 3 + k3[i] / 3 + k4[i] / 6),
+      );
+      const displacement = Math.max(...delta.map(Math.abs));
+      if (!(displacement <= displacementLimit)) return { displacement };
+      return { next: from.map((x, i) => x + delta[i]) };
+    }
+
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      if (step / 2 === 0) break;
+      const full = trial(start, step, first);
+      const half = full.next && trial(start, step / 2, first);
+      const refined = half?.next && trial(half.next, step / 2, field(half.next));
+      if (!refined?.next) {
+        const displacement = (refined || half || full).displacement;
+        // The offending intermediate rate depends on the step itself. Dampen
+        // large reductions while permitting many orders of magnitude at once.
+        const ratio = Number.isFinite(displacement)
+          ? Math.sqrt(displacementLimit / displacement) : 0.01;
+        step *= Math.min(0.5, 0.8 * ratio);
+        continue;
+      }
+      let errorRatio = 0;
+      for (let i = 0; i < start.length; i += 1) {
+        const scale = 1 + Math.max(Math.abs(start[i]), Math.abs(refined.next[i]));
+        // The local error of the refined RK4 step is 1/(2^4 - 1) of the difference.
+        const localError = Math.abs(full.next[i] - refined.next[i]) / 15;
+        errorRatio = Math.max(errorRatio, localError / (1e-11 * scale));
+      }
+      if (errorRatio <= 1) return { next: refined.next, step };
+      step *= Math.min(0.5, 0.8 * errorRatio ** -0.2);
+    }
+    throw new RangeError("The negative flow cannot take a reliable step at this precision.");
   }
 
   const firstHamiltonian = (curvatures) =>
@@ -863,12 +990,26 @@
     }
 
     vectorField(kind, order = 1, values = this.curvatures) {
+      if (kind === "negative") {
+        return negativeHierarchyField(values, order, this.torsionAngle, this.sign);
+      }
       return kind === "sine-gordon"
         ? sineGordonField(values, this.torsionAngle, this.sign)
         : hierarchyField(values, order, this.sign);
     }
 
     advanceFlow(kind, order, requestedStep) {
+      if (kind === "negative" || kind === "sine-gordon") {
+        if (requestedStep === 0) return 0;
+        const accepted = adaptiveNegativeStep(
+          this.curvatures, (values) => this.vectorField(kind, order, values),
+          requestedStep,
+        );
+        this.curvatures = accepted.next;
+        this.flowTime += accepted.step;
+        this.update();
+        return accepted.step;
+      }
       const first = this.vectorField(kind, order);
       const maximum = Math.max(...first.map(Math.abs), EPSILON);
       const safeStep = Math.sign(requestedStep) * Math.min(
@@ -967,6 +1108,7 @@
     gaussWrithe,
     hierarchyField,
     inferCycle,
+    negativeHierarchyField,
     reconstruct,
     recurrenceDiagnostics,
     secondHamiltonian,

@@ -43,7 +43,7 @@ per twisted period. The nine-hinge unknots have one or two half-twists.
 | `sine_gordon_field` | Semi-discrete sine--Gordon field; requires `sign=-1`. |
 | `negative_hierarchy_field(kappa, order, mu)` | Anti-periodic source hierarchy at arbitrary positive order. Order 1 agrees with sine–Gordon. |
 | `negative_hierarchy_hamiltonians(kappa, count, mu)` | Coefficients of the source Hamiltonian through order \(-\mathrm{count}\), in the same normalisation as the field. |
-| `lift_coefficients` | Moving-frame vertex and angular velocities `(v[n], w[n])` for `mkdvN` at any positive order and sine--Gordon. |
+| `lift_coefficients` | Moving-frame vertex and angular velocities `(v[n], w[n])` for `mkdvN`, `negativeN`, and sine–Gordon. |
 | `lifted_velocities` | World-coordinate vertex and binormal velocities, including the terminal value. |
 | `integrate_curvature_flow` | DOP853 integration sampled at user-provided times. |
 | `IntegrableEvolution` | Curvature history, arbitrary spectral/Hamiltonian histories, and lazy frame reconstruction. |

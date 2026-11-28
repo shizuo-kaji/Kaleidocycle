@@ -56,6 +56,69 @@ close(K.sineGordonField(curvature, 0.9, -1), [
   0.12882146645625406,
 ]);
 
+// Reference fields from Python's negative_hierarchy_field on even and odd rings.
+close(K.negativeHierarchyField(curvature, 1, 0.9), K.sineGordonField(curvature, 0.9, -1));
+close(K.negativeHierarchyField(curvature, 2, 0.9), [
+  -0.8764073399583182, -0.8949381626115309, -0.7403738681816987,
+  -0.2627938127994727, 0.21267503506546753, 0.6433863593716656,
+]);
+close(K.negativeHierarchyField([...curvature, 0.25], 4, 0.9), [
+  -9.724300670831056, -4.511009857111133, -5.655281256432529,
+  -11.127832892957205, 0.8667531492118786, 7.932890635944651, 4.990248980448191,
+]);
+close(K.sineGordonField(curvature, 1e-9, -1), [
+  -3.459271644043029e-19, -5.909308457596924e-19, -4.764356035387866e-19,
+  1.6892376512051982e-19, 2.252221767802123e-20, 1.7022312383271335e-19,
+], 1e-32);
+for (const order of [0, -1, 1.5]) {
+  assert.throws(() => K.negativeHierarchyField(curvature, order, 0.9), /positive integer/);
+}
+const oriented = new K.Model(fixture("generic_k9_oriented.json"));
+assert.throws(() => oriented.advanceFlow("negative", 2, 0.001), /anti-oriented/);
+
+const anti = new K.Model(fixture("generic_k8_nonoriented.json"));
+const antiStart = anti.diagnostics();
+close(anti.vectorField("negative", 1), anti.vectorField("sine-gordon"));
+for (const order of [2, 4]) {
+  anti.restore();
+  const start = anti.curvatures.slice();
+  close(anti.vectorField("negative", order), K.negativeHierarchyField(start, order, anti.torsionAngle));
+  for (let step = 0; step < 40; step += 1) anti.advanceFlow("negative", order, 0.001);
+  const end = anti.diagnostics();
+  assert.ok(anti.curvatures.some((value, site) => Math.abs(value - start[site]) > 1e-4));
+  assert.ok(end.closure < 1e-10 && end.monodromy < 1e-10);
+  close([end.hamiltonian1, end.hamiltonian2], [antiStart.hamiltonian1, antiStart.hamiltonian2]);
+}
+
+// A small first derivative on a critical ring can conceal unstable RK stages.
+for (const file of [
+  "mobius_k8_nonoriented.json", "right_angle_k10_energy.json",
+  "elliptic_dual_k16_1_half_twist.json", "principal_k48_continuum.json",
+]) {
+  const ring = new K.Model(fixture(file));
+  const before = ring.diagnostics();
+  for (const direction of [-1, 1]) {
+    ring.restore();
+    const requested = 0.0012 * direction;
+    const accepted = ring.advanceFlow("negative", ring.n, requested);
+    assert.ok(accepted / requested > 0 && accepted / requested < 1, file);
+    assert.equal(ring.flowTime, accepted);
+    const after = ring.diagnostics();
+    assert.ok(after.closure < 1e-9 && after.monodromy < 1e-9, file);
+    close([after.hamiltonian1, after.hamiltonian2], [before.hamiltonian1, before.hamiltonian2]);
+  }
+}
+
+const continuum = new K.Model(fixture("principal_k48_continuum.json"));
+continuum.advanceFlow("negative", 2, 0.0012);
+const localStep = continuum.advanceFlow("negative", 48, 0.0012);
+assert.ok(localStep > 0 && localStep < Number.EPSILON * continuum.flowTime);
+const previousState = continuum.snapshot();
+const previousTime = continuum.flowTime;
+assert.throws(() => continuum.advanceFlow("negative", 2, Number.MIN_VALUE), /precision/);
+assert.deepEqual(continuum.snapshot(), previousState);
+assert.equal(continuum.flowTime, previousTime);
+
 const model = new K.Model(fixture("generic_k15_noncritical.json"));
 const annotated = new K.Model({ ...model.toJSON(), comment: String.raw`曲率 $\kappa_n$` });
 assert.equal(annotated.toJSON().comment, String.raw`曲率 $\kappa_n$`);

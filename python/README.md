@@ -111,6 +111,9 @@ the project environment.
 
 Run `python -m kaleidocycle.web` after installation to open the bundled
 Studio. The examples, mathematical comments and JSON export work offline.
+Open `generic_k8_nonoriented` and choose **Negative hierarchy** under **Flow
+family**. The order slider selects flows 1 through 8 on this ring, starting
+with sine–Gordon.
 
 **[Open Kaleidocycle Studio](https://shizuo-kaji.github.io/Kaleidocycle/)**
 

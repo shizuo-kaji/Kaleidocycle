@@ -974,7 +974,7 @@
       }
       printState.closestState = closestIndex === null ? null : trace.states[closestIndex].state;
       controls.printClosest.disabled = !printState.closestState;
-      const flow = kind === "sine-gordon" ? "the sine–Gordon flow" : `X${order}`;
+      const flow = flowLabel(kind, order);
       const span = trace.periodic
         ? `one cycle of ${flow}`
         : `${trace.states.length} steps of ${flow}, which did not return to the start`;
@@ -1477,24 +1477,29 @@
     element("flowPill").classList.toggle("warn", running);
   }
 
-  function flowLabel() {
-    return controls.flowKind.value === "sine-gordon"
-      ? "sine–Gordon"
-      : `mKdV X(${controls.flowOrder.value})`;
+  function flowLabel(kind = controls.flowKind.value, order = controls.flowOrder.value) {
+    if (kind === "sine-gordon") return "sine–Gordon";
+    if (kind === "negative") return `X(−${order})`;
+    return `mKdV X(${order})`;
   }
 
   function updateFlowControls() {
-    const hierarchy = controls.flowKind.value === "hierarchy";
+    const kind = controls.flowKind.value;
+    const hierarchy = kind !== "sine-gordon";
     controls.orderControl.hidden = !hierarchy;
     controls.flowOrder.disabled = !hierarchy;
     controls.orderControl.setAttribute("aria-hidden", String(!hierarchy));
-    controls.flowOrderValue.textContent = `X(${controls.flowOrder.value})`;
+    controls.flowOrderValue.textContent = kind === "negative"
+      ? flowLabel() : `X(${controls.flowOrder.value})`;
     controls.flowRateValue.textContent = `${Number(controls.flowRate.value).toFixed(2)}×`;
-    controls.flowHint.textContent = hierarchy
-      ? "The flows X(j) commute and conserve E₁, E₂, μ and closure. On a critical " +
-        "circle X(1) moves exactly along the phase circle."
-      : "The semi-discrete sine–Gordon flow commutes with the hierarchy; it is " +
-        "defined for anti-oriented cycles.";
+    const hints = {
+      hierarchy: "The flows X(j) commute and conserve E₁, E₂, μ and closure. " +
+        "On a critical circle X(1) moves exactly along the phase circle.",
+      negative: "X(−1) is the semi-discrete sine–Gordon flow. Increase the order " +
+        "to follow a higher negative flow on this anti-oriented ring.",
+      "sine-gordon": "The first negative flow X(−1) is defined for anti-oriented cycles.",
+    };
+    controls.flowHint.textContent = hints[kind];
     element("flowStatus").textContent = running
       ? `${direction < 0 ? "−" : "+"} ${flowLabel()}`
       : "Paused";
@@ -1554,11 +1559,10 @@
       controls.flowOrder.value = String(
         Math.min(Number(controls.flowOrder.value), model.n),
       );
-      const sineGordonOption = controls.flowKind.querySelector(
-        'option[value="sine-gordon"]',
-      );
-      sineGordonOption.disabled = model.sign !== -1;
-      if (model.sign !== -1 && controls.flowKind.value === "sine-gordon") {
+      for (const option of controls.flowKind.querySelectorAll("[data-anti-oriented]")) {
+        option.disabled = model.sign !== -1;
+      }
+      if (controls.flowKind.selectedOptions[0].disabled) {
         controls.flowKind.value = "hierarchy";
       }
       const torsionRadius = 0.5;
@@ -2265,14 +2269,22 @@
   // Panel controls
   // ---------------------------------------------------------------------
 
+  function advanceSelectedFlow(step) {
+    try {
+      model.advanceFlow(controls.flowKind.value, Number(controls.flowOrder.value), step);
+      return true;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      setRunning(false);
+      toast(error.message);
+      return false;
+    }
+  }
+
   function stepFlow() {
     setRunning(false);
     const requested = direction * Number(controls.flowRate.value) * 0.0012;
-    model.advanceFlow(
-      controls.flowKind.value,
-      Number(controls.flowOrder.value),
-      requested,
-    );
+    if (!advanceSelectedFlow(requested)) return;
     model.project(3);
     rebuildGeometry();
   }
@@ -2377,7 +2389,7 @@
       controls.flowOrder.value = String(
         Math.max(1, Math.min(Number(controls.flowOrder.max), next)),
       );
-      controls.flowKind.value = "hierarchy";
+      if (controls.flowKind.value === "sine-gordon") controls.flowKind.value = "hierarchy";
       updateFlowControls();
     } else if (key === "r" || key === "R") resetShape();
     else if (key === "m" || key === "M") mirrorModel();
@@ -2440,14 +2452,8 @@
       model.dragVertex(pointerState.vertex, target);
       rebuildGeometry();
     }
-    if (running && elapsed > 0) {
-      const requested =
-        direction * Number(controls.flowRate.value) * elapsed * 0.055;
-      model.advanceFlow(
-        controls.flowKind.value,
-        Number(controls.flowOrder.value),
-        requested,
-      );
+    if (running && elapsed > 0 &&
+        advanceSelectedFlow(direction * Number(controls.flowRate.value) * elapsed * 0.055)) {
       projectionCounter += 1;
       if (projectionCounter % 12 === 0) model.project(2);
       rebuildGeometry();

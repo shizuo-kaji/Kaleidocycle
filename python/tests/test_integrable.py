@@ -385,6 +385,29 @@ def test_sine_gordon_potential_and_conservation() -> None:
     assert abs(np.dot(grad_e2, velocity)) < 1e-13
 
 
+@pytest.mark.parametrize("mu", [0.9, 1e-9])
+def test_first_negative_and_sine_gordon_field_and_lift(mu: float) -> None:
+    kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
+    u = sine_gordon_potential(kappa)
+    cosine, sine = np.cos(u), np.sin(u)
+    alpha = np.sin(mu) ** 2 / (1 + np.cos(mu))
+    field = -alpha * curvature_weights(kappa) * (
+        sine + twisted_shift(sine, -1, sign=-1)
+    )
+    vertex = np.column_stack((cosine, sine, np.zeros_like(u)))
+    angular = -np.column_stack((np.sin(mu) * cosine, np.sin(mu) * sine, alpha * sine))
+
+    np.testing.assert_allclose(
+        negative_hierarchy_field(kappa, 1, mu), field, rtol=1e-13, atol=0
+    )
+    for flow in ("negative1", "sine-gordon"):
+        velocity = curvature_flow(flow, sign=-1, torsion_angle=mu)(0, kappa)
+        lift = lift_coefficients(kappa, mu, sign=-1, flow=flow)
+        np.testing.assert_allclose(velocity, field, rtol=1e-13, atol=0)
+        np.testing.assert_allclose(lift.vertex, vertex, rtol=1e-13, atol=0)
+        np.testing.assert_allclose(lift.angular, angular, rtol=1e-13, atol=0)
+
+
 @pytest.mark.parametrize("size", [6, 7])
 def test_negative_hamiltonians_match_twisted_floquet_germ(size: int) -> None:
     kappa = np.linspace(-1.1, 0.7, size)
@@ -404,9 +427,6 @@ def test_negative_hamiltonians_match_twisted_floquet_germ(size: int) -> None:
     expected = np.array([np.mean(generating / e**r).real for r in range(5)])
     np.testing.assert_allclose(
         negative_hierarchy_hamiltonians(kappa, 5, mu), expected, atol=2e-9
-    )
-    np.testing.assert_allclose(
-        negative_hierarchy_field(kappa, 1, mu), sine_gordon_field(kappa, mu)
     )
     for order in [2, 4]:
         step = 1e-5

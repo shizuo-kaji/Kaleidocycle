@@ -838,6 +838,11 @@ def sine_gordon_potential(curvatures: ArrayLike, *, sign: int = -1) -> FloatArra
     return u
 
 
+def _negative_flow_scale(mu: float) -> float:
+    """Evaluate 1 - cos(mu) without cancellation at small torsion."""
+    return 2 * np.sin(mu / 2) ** 2
+
+
 def sine_gordon_field(
     curvatures: ArrayLike,
     torsion_angle: float,
@@ -849,7 +854,7 @@ def sine_gordon_field(
     kappa = _vector(curvatures, name="curvatures")
     mu = _torsion_angle(torsion_angle)
     u = sine_gordon_potential(kappa, sign=sign)
-    angle_velocity = -(1.0 - np.cos(mu)) * (
+    angle_velocity = -_negative_flow_scale(mu) * (
         np.sin(u) + np.sin(twisted_shift(u, -1, sign=-1))
     )
     return curvature_weights(kappa) * angle_velocity
@@ -905,13 +910,14 @@ def negative_hierarchy_field(
     curvatures: ArrayLike, order: int, torsion_angle: float, *, sign: int = -1
 ) -> FloatArray:
     """Curvature velocity for the order-th negative flow, starting with sine–Gordon."""
+    order = _positive_integer(order, name="order")
+    if order == 1:
+        return sine_gordon_field(curvatures, torsion_angle, sign=sign)
     kappa = _vector(curvatures, name="curvatures")
     mu = _torsion_angle(torsion_angle)
     _, y, vertical = _negative_axis_series(kappa, order, sign=sign)
-    transported = y[-1] + vertical[-1]
-    if len(y) > 1:
-        transported -= y[-2] / 2
-    alpha = 2 * np.sin(mu / 2) ** 2
+    transported = y[-1] + vertical[-1] - y[-2] / 2
+    alpha = _negative_flow_scale(mu)
     return (
         -alpha
         * curvature_weights(kappa)
@@ -927,7 +933,7 @@ def negative_hierarchy_hamiltonians(
     mu = _torsion_angle(torsion_angle)
     x, _, _ = _negative_axis_series(kappa, count, sign=sign)
     # Differentiating sin(eta)*H gives alpha*sum(a_x) in the source angle.
-    result = 2 * np.sin(mu / 2) ** 2 * np.sum(x, axis=1)
+    result = _negative_flow_scale(mu) * np.sum(x, axis=1)
     for r in range(1, len(result)):
         result[r] = (result[r] + r * result[r - 1] / 2) / (2 * r + 1)
     return result
@@ -937,7 +943,7 @@ def _negative_lift(
     kappa: FloatArray, mu: float, order: int, *, sign: int
 ) -> LiftCoefficients:
     x, y, vertical = _negative_axis_series(kappa, order, sign=sign)
-    alpha = 2 * np.sin(mu / 2) ** 2
+    alpha = _negative_flow_scale(mu)
     degrees = np.arange(len(x))
     # Coefficients of alpha/(cos(eta)-cos(mu)). Differentiate the time
     # matrix in its spectral angle with the physical alpha held fixed.
@@ -974,6 +980,8 @@ def _parse_flow(flow: FlowSpec) -> tuple[str, int | None, str]:
     compact = normalised.replace("-", "")
     if compact.startswith("negative") and compact[8:].isdigit():
         order = _positive_integer(int(compact[8:]), name="flow order")
+        if order == 1:
+            return "sine-gordon", None, "negative1"
         return "negative", order, f"negative{order}"
     if compact.startswith("mkdv") and compact[4:].isdigit():
         order = _positive_integer(int(compact[4:]), name="flow order")
@@ -1135,14 +1143,13 @@ def lift_coefficients(
         if boundary_sign != -1:
             raise ValueError("the sine-Gordon lift is defined only for sign=-1")
         u = sine_gordon_potential(kappa)
-        cosine = np.cos(mu)
         sine = np.sin(mu)
         vertex = np.column_stack((np.cos(u), np.sin(u), np.zeros_like(u)))
         angular = -np.column_stack(
             (
                 sine * np.cos(u),
                 sine * np.sin(u),
-                (1.0 - cosine) * np.sin(u),
+                _negative_flow_scale(mu) * np.sin(u),
             )
         )
         return LiftCoefficients(vertex, angular)

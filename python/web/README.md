@@ -42,10 +42,17 @@ implements the same positive semi-discrete mKdV hierarchy as
   twisted-Floquet Hamiltonian and the common Poisson operator; and
 - the order control runs from 1 through the finite Cayley–Hamilton bound `N`.
 
-The semi-discrete sine–Gordon flow is also available for anti-oriented cycles.
-Time integration uses RK4. The time step is automatically reduced when a high
-hierarchy field is large, and a small periodic constraint correction controls
-floating-point drift. The displayed `t` is the actual integrated flow time.
+For an anti-oriented ring, choose **Negative hierarchy** under **Flow family**
+and select an order from 1 to `N`. Order 1, displayed as `X(−1)`, is the
+semi-discrete sine–Gordon flow. Order 2, displayed as `X(−2)`, matches
+`flow="negative2"` in Python. **Single step**, **Run flow** and **Reverse**
+use the selected field.
+
+Time integration uses RK4. Negative flows compare a full step with two half
+steps to control the integration error. High orders can require very small
+time steps, even when the initial curvature velocity is small. The displayed
+`t` accumulates the accepted steps. A periodic constraint correction controls
+floating-point drift.
 
 The Diagnostics panel updates **Wr** (standard Gauss writhe) and the
 normalised self-linking **SL = Wr + Nμ/(2π)** with each flow step or edit;

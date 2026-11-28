@@ -107,6 +107,8 @@ export_json(cycle, "classic_k6.json")
 
 インストールしたパッケージから `python -m kaleidocycle.web` を実行すると，
 同梱の Studio がブラウザで開きます．組み込み例の読込み・コメントの数式表示・JSON の保存はオフラインでも利用できます．
+反周期の例 `generic_k8_nonoriented` を開き，**Flow family** で **Negative hierarchy** を選ぶと，
+**Hierarchy order** で第1負流（sine–Gordon）から第8負流まで切り替えられます．
 
 **[Kaleidocycle Studio をブラウザで開く](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
