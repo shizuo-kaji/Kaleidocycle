@@ -369,7 +369,9 @@ def test_studio_print_model_mirrors_twisted_plate_config():
 
     from kaleidocycle import cad
 
-    source = (Path(__file__).resolve().parents[1] / "web" / "printmodel.js").read_text()
+    source = (Path(__file__).resolve().parents[1] / "web" / "printmodel.js").read_text(
+        encoding="utf-8"
+    )
 
     def literal(name: str) -> dict:
         match = re.search(rf"const {name} = (\{{.*?\n  \}});", source, re.S)

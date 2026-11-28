@@ -13,14 +13,18 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const { pathToFileURL } = require("url");
 const vm = require("vm");
 const zlib = require("zlib");
 
 const here = __dirname;
-vm.runInThisContext(fs.readFileSync(path.join(here, "vendor", "manifold-classic.js"), "utf8"), {
-  filename: "manifold-classic.js",
+const manifoldScript = path.join(here, "vendor", "manifold-classic.js");
+globalThis.document = { currentScript: { src: pathToFileURL(manifoldScript).href } };
+vm.runInThisContext(fs.readFileSync(manifoldScript, "utf8"), {
+  filename: manifoldScript,
   importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
 });
+delete globalThis.document;
 require(path.join(here, "sim.js"));
 const Print = require(path.join(here, "printmodel.js"));
 const { Model } = globalThis.Kaleidocycle;
