@@ -67,8 +67,8 @@
     "name": "elliptic_k11_m5_cinquefoil",
     "kind": "critical",
     "label": "Elliptic K11 \u00b7 (2,5) torus knot",
-    "description": "The twice-around closing branch (j = 2) of the m = 5 cn family with eleven hinges. Numerically its centre line is the (2,5) torus knot (Alexander polynomial t\u2074 \u2212 t\u00b3 + t\u00b2 \u2212 t + 1), with SL = 15/2. Torsion Hessian inertia (3, 2, 1).",
-    "source": "scripts/build_featured_samples.py; Integrable deformations of Kaleidocycles",
+    "description": "The twice-around closing branch (j = 2) of the m = 5 cn family with eleven hinges. At every phase its centre line is the (2,5) torus knot (Alexander polynomial t\u2074 \u2212 t\u00b3 + t\u00b2 \u2212 t + 1), with SL = 15/2. Torsion Hessian inertia (3, 2, 1).",
+    "source": "Kaleidocycle \u306e\u660e\u793a\u516c\u5f0f\u3068\u9023\u7d9a\u6975\u9650, finite torus knots",
     "family_parameters": {
       "family": "cn",
       "N": 11,
@@ -210,5 +210,6 @@
       -8.548717289613705e-15,
       -1.4375131507887297e-15
     ]
-  ]
+  ],
+  "comment": "At every phase the centre line is $T(2,5)$ and $\\mathrm{SL}=15/2$ in the package convention. The axial two-strand braid has five crossings."
 }

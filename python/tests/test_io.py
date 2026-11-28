@@ -259,6 +259,19 @@ def test_json_export_kaleidocycle_metadata_override(tmp_path: Path) -> None:
     assert loaded.metadata["value"] == "overridden"
 
 
+def test_example_comments_round_trip_through_json(tmp_path: Path) -> None:
+    hinges = random_hinges(6, seed=42, oriented=True).as_array()
+    path = tmp_path / "sample.json"
+    export_json(hinges, path)
+    cycle = import_json(path)
+    assert cycle.comment == ""
+    cycle.comment = "中央の例\n" + r"$$\mu=\frac{\pi}{2}$$"
+    export_json(cycle, path)
+    assert import_json(path).comment == cycle.comment
+    export_json(cycle, path, comment="")
+    assert import_json(path).comment == ""
+
+
 def test_csv_export_kaleidocycle_instance(tmp_path: Path) -> None:
     """Test CSV export with Kaleidocycle instance."""
     hinges = random_hinges(6, seed=42, oriented=True).as_array()

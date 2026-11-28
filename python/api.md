@@ -26,6 +26,11 @@ Do not pass curvature angles directly to a function whose argument is named
 `binormals` must include the terminal signed copy, so its shape is `(N+1, 3)`.
 Curvature arrays contain one period and therefore have shape `(N,)`.
 
+The algebraic examples `analytic_acute_eleven_binormals()` and
+`analytic_nine_binormals(oriented)` return reflection-symmetric rings.
+The eleven-hinge ring has \(\cos\mu=7/25\) and one curvature sign change
+per twisted period. The nine-hinge unknots have one or two half-twists.
+
 ### Flows and compatible lifts
 
 | API | Equation or result |
@@ -36,10 +41,50 @@ Curvature arrays contain one period and therefore have shape `(N,)`.
 | `hierarchy_orbit_jacobian` | Columns `X^(1), ..., X^(count)` of the multi-time orbit-map Jacobian; defaults to the `N`-field Cayley--Hamilton bound. |
 | `sine_gordon_potential` | Unique anti-periodic `u` satisfying `phi[n]=u[n-1]-u[n]`. |
 | `sine_gordon_field` | Semi-discrete sine--Gordon field; requires `sign=-1`. |
+| `negative_hierarchy_field(kappa, order, mu)` | Anti-periodic source hierarchy at arbitrary positive order. Order 1 agrees with sine–Gordon. |
+| `negative_hierarchy_hamiltonians(kappa, count, mu)` | Coefficients of the source Hamiltonian through order \(-\mathrm{count}\), in the same normalisation as the field. |
 | `lift_coefficients` | Moving-frame vertex and angular velocities `(v[n], w[n])` for `mkdvN` at any positive order and sine--Gordon. |
 | `lifted_velocities` | World-coordinate vertex and binormal velocities, including the terminal value. |
 | `integrate_curvature_flow` | DOP853 integration sampled at user-provided times. |
 | `IntegrableEvolution` | Curvature history, arbitrary spectral/Hamiltonian histories, and lazy frame reconstruction. |
+
+For an anti-oriented ring, `flow="negative2"` selects the second negative flow in
+`curvature_flow`, `integrate_curvature_flow`, `lift_coefficients`, and
+`lifted_velocities`. Replace the index with the required positive order. The
+implementation expands the transported unit source axis in
+\(\epsilon=2(1-\cos\eta)\), fixing the integration constants by anti-periodicity
+and the unit-length condition. The lift uses the manuscript's rational time
+matrix. High Taylor orders and torsion angles close to zero can lose precision
+in the coefficients of the lift.
+
+`EllipticFamily.axial_coordinates(phase, torsion_angle=...)` returns one row
+of cylindrical coordinates \((R,\theta,z)\) per vertex, including the terminal
+vertex, for \(0<m\le N/2\). Azimuth is unwrapped. Omitting the angle gives the
+axial closure branch. Set it explicitly to measure both the height increment
+and the rotation of an open screw orbit.
+
+For a nonresonant winding \(0<m<N/2\), use
+`family.edge_coplanarity_polynomial(d)` for edges \(0,d\), with
+\(2\leq d\leq N-2\). Its NumPy `Polynomial.coef` contains the constant,
+linear and quadratic coefficients in \(X=\mathrm{sn}^2(u+(d+1)\delta/2;k)\).
+The polynomial is the scalar triple product of the edge directions and their
+displacement multiplied by the positive denominator specified in the method.
+`family.coplanar_edge_phases(d)` returns candidate phases in one interval
+\([0,2K)\). At each candidate the finite segments can still be disjoint.
+For example, the eleven-hinge \(T(2,5)\) family has one coplanarity root
+near \(X=0.721123\) for edges 0 and 3, realized at two phases.
+
+```python
+from kaleidocycle import closed_elliptic_family
+
+family = closed_elliptic_family(11, winding=5, level=2)
+print(family.edge_coplanarity_polynomial(3).coef)
+print(family.coplanar_edge_phases(3))
+```
+
+The routines use double precision. The Jacobi manuscript gives rational
+root enclosures and separate segment inequalities for its eight finite
+torus-knot examples.
 
 ### Hamiltonian and variational structure
 

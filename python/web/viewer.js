@@ -24,26 +24,18 @@
   }
 
   const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  const GENERATED_KEY = "__generated__";
-  const SAMPLE_GROUPS = [
-    ["critical", "Torsion-critical circles"],
-    ["mobius", "Möbius · maximal torsion"],
-    ["knot", "Knots and linking"],
-    ["explicit", "Explicit theta solutions"],
-    ["generic", "Generic · non-critical"],
-    ["counterexample", "Counterexamples"],
-  ];
-
   let samples = {};
   let catalogue = { default: null, samples: [] };
   let sampleSource = "data/";
 
   const controls = {
-    sample: element("sampleSelect"),
+    browse: element("browseExamples"),
     open: element("openFile"),
     export: element("exportFile"),
     file: element("fileInput"),
     description: element("modelDescription"),
+    comment: element("exampleComment"),
+    commentPreview: element("commentPreview"),
     chips: element("modelChips"),
     labCriticalTab: element("labCriticalTab"),
     labKnotTab: element("labKnotTab"),
@@ -258,6 +250,7 @@
 
   let model;
   let modelMetadata = {};
+  let alternateMirrorComment = "";
   let currentSampleKey = "";
   let running = false;
   let direction = 1;
@@ -365,56 +358,12 @@
 
   function friendlyName(key, data) {
     if (data.metadata?.label) return data.metadata.label;
+    if (!key.startsWith("generic") && !key.startsWith("mobius")) return key.replaceAll("_", " ");
     const n = data.n || data.metadata?.n || "?";
     const family = key.startsWith("generic") ? "Generic" : "Möbius";
     const orientation = isOriented(data.metadata) ? "oriented" : "anti-oriented";
     const locus = key.includes("noncritical") ? " · non-critical" : "";
     return `${family} K${n} · ${orientation}${locus}`;
-  }
-
-  function populateSamples() {
-    controls.sample.replaceChildren();
-    const groups = new Map(SAMPLE_GROUPS.map(([kind, label]) => {
-      const group = document.createElement("optgroup");
-      group.label = label;
-      return [kind, group];
-    }));
-    const other = document.createElement("optgroup");
-    other.label = "Other";
-    [...catalogue.samples]
-      .sort((left, right) => left.n - right.n || left.name.localeCompare(right.name))
-      .forEach((entry) => {
-        const data = samples[entry.name];
-        if (!data) return;
-        const option = document.createElement("option");
-        option.value = entry.name;
-        option.textContent = friendlyName(entry.name, data);
-        (groups.get(entry.kind) || other).append(option);
-      });
-    [...groups.values(), other].forEach((group) => {
-      if (group.children.length) controls.sample.append(group);
-    });
-    controls.sample.value = samples[catalogue.default]
-      ? catalogue.default
-      : catalogue.samples[0]?.name;
-  }
-
-  function setGeneratedOption(label) {
-    let group = controls.sample.querySelector("optgroup[data-generated]");
-    if (!label) {
-      group?.remove();
-      return;
-    }
-    if (!group) {
-      group = document.createElement("optgroup");
-      group.label = "Model lab";
-      group.dataset.generated = "true";
-      controls.sample.prepend(group);
-    }
-    const option = document.createElement("option");
-    option.value = GENERATED_KEY;
-    option.textContent = label;
-    group.replaceChildren(option);
   }
 
   function threeVector(values) {
@@ -1400,8 +1349,27 @@
     return `saddle of index ${negative}`;
   }
 
+  function renderComment() {
+    const preview = controls.commentPreview;
+    preview.textContent = model.comment;
+    preview.hidden = !model.comment.trim();
+    if (preview.hidden) return;
+    window.renderMathInElement(preview, {
+      output: "mathml",
+      trust: false,
+      delimiters: [
+        { left: "$$", right: "$$", display: true },
+        { left: "\\[", right: "\\]", display: true },
+        { left: "\\(", right: "\\)", display: false },
+        { left: "$", right: "$", display: false },
+      ],
+    });
+  }
+
   function updateAbout() {
     const metadata = modelMetadata || {};
+    controls.comment.value = model.comment;
+    renderComment();
     controls.description.textContent = metadata.description || "";
     controls.description.hidden = !metadata.description;
     const chips = [];
@@ -1570,6 +1538,7 @@
       setRunning(false);
       model = new Mathematics.Model(data);
       modelMetadata = { ...(data.metadata || {}) };
+      alternateMirrorComment = options.alternateComment ?? "";
       currentSampleKey = sampleKey;
       currentFileName = name.replace(/\.json$/i, "") || model.name;
       currentCircle = options.circle === undefined
@@ -1577,6 +1546,7 @@
         : options.circle;
       currentPhase = options.phase ?? Number(modelMetadata.family_parameters?.phase ?? 0);
       generatedSource = options.generated || null;
+      element("commentEditor").open = false;
       displayRotation = IDENTITY.slice();
       displayReference = null;
       displayedPoints = null;
@@ -1597,13 +1567,8 @@
         Math.min(Math.PI - 0.08, model.torsionAngle + torsionRadius),
       );
       controls.torsion.value = String(model.torsionAngle);
-      if (generatedSource) {
-        setGeneratedOption(modelMetadata.label || model.name);
-        controls.sample.value = GENERATED_KEY;
-      } else {
-        setGeneratedOption(null);
-        controls.sample.value = sampleKey;
-      }
+      element("selectedExample").textContent = sampleKey
+        ? friendlyName(sampleKey, data) : modelMetadata.label || currentFileName;
       element("configurationTag").textContent = `N = ${model.n} · ${
         generatedSource ? "generated" : sampleKey ? sampleSource : "file"
       }`;
@@ -1906,19 +1871,18 @@
       : null;
     const sampleKey = currentSampleKey;
     const ok = loadData(
-      { name: `${model.name}_mirror`, n: model.n, hinges: hingesNow, metadata },
+      { name: `${model.name}_mirror`, n: model.n, hinges: hingesNow, metadata,
+        comment: alternateMirrorComment },
       `${currentFileName}_mirror`,
       "",
-      { circle, phase: currentPhase, generated: source },
+      { circle, phase: currentPhase, generated: source, alternateComment: model.comment },
     );
     if (ok && !source && sampleKey) {
       currentSampleKey = sampleKey;
       currentSampleMirror = mirrored;
-      if (mirrored) {
-        setGeneratedOption(metadata.label);
-        controls.sample.value = GENERATED_KEY;
-      } else {
-        controls.sample.value = sampleKey;
+      element("configurationTag").textContent = `N = ${model.n} · ${mirrored ? "mirror" : sampleSource}`;
+      if (!mirrored) {
+        element("selectedExample").textContent = friendlyName(sampleKey, samples[sampleKey]);
         modelMetadata = { ...(samples[sampleKey]?.metadata || modelMetadata) };
         updateAbout();
       }
@@ -2111,12 +2075,6 @@
   // Files, capture and sharing
   // ---------------------------------------------------------------------
 
-  controls.sample.addEventListener("change", () => {
-    const key = controls.sample.value;
-    if (key === GENERATED_KEY) return;
-    currentSampleMirror = false;
-    loadSample(key);
-  });
   controls.open.addEventListener("click", () => controls.file.click());
   controls.file.addEventListener("change", () => {
     const [file] = controls.file.files;
@@ -2164,6 +2122,15 @@
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
   }
+
+  controls.comment.addEventListener("input", () => {
+    if (!model) return;
+    model.comment = controls.comment.value;
+    if (currentSampleKey && !currentSampleMirror) {
+      samples[currentSampleKey].comment = model.comment;
+    }
+    renderComment();
+  });
 
   controls.export.addEventListener("click", () => {
     const payload = model.toJSON();
@@ -2393,6 +2360,7 @@
   controls.resetView.addEventListener("click", resetCamera);
 
   window.addEventListener("keydown", (event) => {
+    if (element("exampleLibrary").open) return;
     if (event.metaKey || event.ctrlKey || event.altKey || !model) return;
     const target = event.target;
     const tag = target?.tagName;
@@ -2495,13 +2463,20 @@
     try {
       await loadSampleData();
       resizeRenderer();
-      populateSamples();
+      const openLibrary = window.KaleidocycleExampleLibrary.create(
+        catalogue.samples, samples, friendlyName, (key) => {
+          currentSampleMirror = false;
+          return loadSample(key);
+        },
+      );
+      controls.browse.disabled = false;
+      controls.browse.addEventListener("click", () => openLibrary(currentSampleMirror ? "" : currentSampleKey));
       populateWindings();
       populateKnotControls();
       setLabMode("critical");
       updateFlowControls();
       if (!applyHash()) {
-        const initialKey = controls.sample.value;
+        const initialKey = samples[catalogue.default] ? catalogue.default : catalogue.samples[0]?.name;
         loadSample(initialKey);
       }
       requestAnimationFrame(animate);

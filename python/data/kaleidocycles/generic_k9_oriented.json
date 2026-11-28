@@ -1,5 +1,6 @@
 {
   "name": "generic_k9_oriented",
+  "comment": "This oriented ring has $B_9=B_0$. Its computed hierarchy fields have rank two at the displayed configuration.",
   "hinges": [
     [
       0.9528393333291445,

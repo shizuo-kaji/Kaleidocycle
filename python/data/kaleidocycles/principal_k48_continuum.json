@@ -766,5 +766,6 @@
       6.3976601794024646e-15,
       1.3989123190724421e-14
     ]
-  ]
+  ],
+  "comment": "Here $N=48$, $m=3$ and the closing angle is $\\Theta=-2\\pi$. The slider varies the elliptic phase in $\\kappa_n=A\\,\\mathrm{cn}(u+n\\delta;k)$."
 }

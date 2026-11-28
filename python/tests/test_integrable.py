@@ -11,6 +11,7 @@ from kaleidocycle.integrable import (
     critical_multiplier,
     critical_torsion_cosine,
     curvature_angles,
+    curvature_flow,
     curvature_weights,
     first_hamiltonian,
     framed_polygon_from_binormals,
@@ -23,6 +24,8 @@ from kaleidocycle.integrable import (
     mkdv1_field,
     mkdv2_field,
     mkdv_hierarchy_field,
+    negative_hierarchy_field,
+    negative_hierarchy_hamiltonians,
     poisson_operator,
     qrt_invariant,
     reconstruct_framed_polygon,
@@ -382,12 +385,58 @@ def test_sine_gordon_potential_and_conservation() -> None:
     assert abs(np.dot(grad_e2, velocity)) < 1e-13
 
 
-@pytest.mark.parametrize("flow", ["mkdv1", "mkdv2", "mkdv3"])
+@pytest.mark.parametrize("size", [6, 7])
+def test_negative_hamiltonians_match_twisted_floquet_germ(size: int) -> None:
+    kappa = np.linspace(-1.1, 0.7, size)
+    kappa[2] = 0
+    mu = 0.9
+    # Independent Taylor coefficients from the analytic twisted trace, by
+    # integrating on a circle inside the analytic neighbourhood of e=0.
+    radius = 0.04
+    e = radius * np.exp(2j * np.pi * np.arange(64) / 64)
+    eta = 2 * np.arcsin(np.sqrt(e) / 2)
+    trace = twisted_trace_polynomial(kappa, sign=-1)
+    scalar = sum(
+        coefficient * np.sin((size - 2 * j) * eta / 2)
+        for j, coefficient in enumerate(trace[: (size + 1) // 2])
+    )
+    generating = 2 * (1 - np.cos(mu)) * np.arcsin(scalar) / np.sin(eta)
+    expected = np.array([np.mean(generating / e**r).real for r in range(5)])
+    np.testing.assert_allclose(
+        negative_hierarchy_hamiltonians(kappa, 5, mu), expected, atol=2e-9
+    )
+    np.testing.assert_allclose(
+        negative_hierarchy_field(kappa, 1, mu), sine_gordon_field(kappa, mu)
+    )
+    for order in [2, 4]:
+        step = 1e-5
+        grad = np.array(
+            [
+                (
+                    negative_hierarchy_hamiltonians(kappa + delta, order, mu)[-1]
+                    - negative_hierarchy_hamiltonians(kappa - delta, order, mu)[-1]
+                )
+                / (2 * step)
+                for delta in step * np.eye(size)
+            ]
+        )
+        np.testing.assert_allclose(
+            negative_hierarchy_field(kappa, order, mu),
+            poisson_operator(kappa, grad, sign=-1),
+            atol=1e-8,
+        )
+    with pytest.raises(ValueError, match="sign=-1"):
+        negative_hierarchy_field(kappa, 2, mu, sign=1)
+
+
+@pytest.mark.parametrize(
+    "flow", ["mkdv1", "mkdv2", "mkdv3", "negative1", "negative2", "negative4"]
+)
 def test_lift_coefficients_satisfy_compatibility(flow: str) -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
     mu = 0.9
     coefficients = lift_coefficients(kappa, mu, flow=flow, sign=-1)
-    field = mkdv_hierarchy_field(kappa, int(flow[4:]), sign=-1)
+    field = curvature_flow(flow, sign=-1, torsion_angle=mu)(0.0, kappa)
     angles = curvature_angles(kappa)
     d = curvature_weights(kappa)
 
@@ -455,7 +504,9 @@ def test_critical_torsion_and_multiplier_formulas(
     )
 
 
-@pytest.mark.parametrize("flow", ["mkdv1", "mkdv2", "mkdv3", "sine-gordon"])
+@pytest.mark.parametrize(
+    "flow", ["mkdv1", "mkdv2", "mkdv3", "sine-gordon", "negative2"]
+)
 def test_numerical_flow_preserves_closed_configuration(
     anti_oriented_binormals: np.ndarray, flow: str
 ) -> None:

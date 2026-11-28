@@ -42,6 +42,7 @@ def test_export_sample_builds_catalogue_and_fallback(tmp_path: Path) -> None:
         cycle,
         "generic_k8_test",
         directory=tmp_path,
+        comment=r"反向きの閉鎖条件は $B_{n+N}=-B_n$。",
         metadata={"kind": "generic", "non_critical": True},
         default=True,
     )
@@ -50,7 +51,9 @@ def test_export_sample_builds_catalogue_and_fallback(tmp_path: Path) -> None:
         payload = json.load(handle)
     assert payload["name"] == "generic_k8_test"
     assert payload["metadata"]["web_default"] is True
-    assert load_sample("generic_k8_test", tmp_path).name == "generic_k8_test"
+    sample = load_sample("generic_k8_test", tmp_path)
+    assert sample.name == "generic_k8_test"
+    assert sample.comment == payload["comment"] == r"反向きの閉鎖条件は $B_{n+N}=-B_n$。"
 
     catalogue = sample_catalogue(tmp_path)
     assert catalogue["default"] == "generic_k8_test"

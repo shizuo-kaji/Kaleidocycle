@@ -241,5 +241,6 @@
       0.0,
       -1.6653345369377348e-16
     ]
-  ]
+  ],
+  "comment": "The mirror of the principal family is obtained by $B_i\\mapsto(-1)^i B_i$. At $N=8$ the torsion angle $\\pi-\\mu_{8}$ is maximal for this monodromy. The Hessian inertia is $(0,2,1)$."
 }

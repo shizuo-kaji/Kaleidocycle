@@ -216,5 +216,6 @@
       -1.1102230246251565e-16,
       2.1510571102112408e-16
     ]
-  ]
+  ],
+  "comment": "The mirror of the principal family is obtained by $B_i\\mapsto(-1)^i B_i$. At $N=7$ the torsion angle $\\pi-\\mu_{7}$ is maximal for this monodromy. The Hessian inertia is $(0,1,1)$."
 }

@@ -56,6 +56,12 @@ def _require_cad():
         pytest.skip(str(exc))
 
 
+def _valid_shape(shape) -> bool:
+    """Read build123d's validity check across its method and property APIs."""
+    check = shape.is_valid
+    return check() if callable(check) else check
+
+
 def _translation(transform: str | None) -> np.ndarray:
     """Return the translation of a 3MF affine ``transform`` (identity rotation)."""
     if not transform:
@@ -454,7 +460,7 @@ class TestTwistedPlateCAD:
         parts = build_twisted_plate_parts()
         assert list(parts.keys()) == ["plate"]
         plate = parts["plate"]
-        assert plate.is_valid()
+        assert _valid_shape(plate)
         assert plate.label == "plate"
         assert plate.volume > 100.0
 
@@ -467,7 +473,7 @@ class TestTwistedPlateCAD:
         _require_cad()
         cfg = TwistedPlateConfig()
         pin = build_hinge_pin(cfg)
-        assert pin.is_valid()
+        assert _valid_shape(pin)
         assert pin.label == "pin"
         bbox = pin.bounding_box()
         np.testing.assert_allclose(
@@ -525,8 +531,8 @@ class TestTwistedPlateCAD:
         assert set(parts.keys()) == {"plate", "ring"}
         plate = parts["plate"]
         ring = parts["ring"]
-        assert plate.is_valid()
-        assert ring.is_valid()
+        assert _valid_shape(plate)
+        assert _valid_shape(ring)
         assert plate.label == "plate"
         assert ring.label == "ring"
 
@@ -547,14 +553,14 @@ class TestTwistedPlateCAD:
             with_ring=False,
             degrees=True,
         )
-        assert plate.is_valid()
+        assert _valid_shape(plate)
         assert plate.volume > 100.0
 
     def test_cone_hinge_unit(self, tmp_path):
         _require_cad()
         cfg = TwistedPlateConfig(hinge_type="cone")
         plate = build_twisted_plate_parts(cfg)["plate"]
-        assert plate.is_valid()
+        assert _valid_shape(plate)
         bottom, top = cfg.knuckle_intervals()
         h = cfg.cone_height
         alpha = np.radians(cfg.torsion_degrees)

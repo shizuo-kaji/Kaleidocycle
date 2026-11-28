@@ -149,5 +149,6 @@
       6.106226635438361e-15,
       -6.471389830678954e-15
     ]
-  ]
+  ],
+  "comment": "The minimum fibre is a single circle of unknots with $\\mathrm{SL}=3/2$. For every $N\\ge7$, the principal angles satisfy $(N+1)\\mu_{N+1}<N\\mu_N$."
 }

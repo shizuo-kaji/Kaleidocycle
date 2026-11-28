@@ -97,8 +97,8 @@
     "name": "elliptic_k17_m7_torus_knot",
     "kind": "critical",
     "label": "Elliptic K17 \u00b7 (3,7) torus knot",
-    "description": "The j = 3 closing branch of the m = 7 cn family with 17 hinges. Numerically its centre line is the (3,7) torus knot, with SL = 35/2. Torsion Hessian inertia (7, 4, 1).",
-    "source": "scripts/build_featured_samples.py; Integrable deformations of Kaleidocycles",
+    "description": "The j = 3 closing branch of the m = 7 cn family with 17 hinges. At every phase its centre line is the (3,7) torus knot, with SL = 35/2. Torsion Hessian inertia (7, 4, 1).",
+    "source": "Kaleidocycle \u306e\u660e\u793a\u516c\u5f0f\u3068\u9023\u7d9a\u6975\u9650, finite torus knots",
     "family_parameters": {
       "family": "cn",
       "N": 17,
@@ -300,5 +300,6 @@
       -1.887379141862766e-15,
       1.9034573901753375e-14
     ]
-  ]
+  ],
+  "comment": "The closed three-strand braid has two alternating crossings per turn, seven times. All phases are embedded, of type $T(3,7)$, with $\\mathrm{SL}=35/2$ in the package convention."
 }

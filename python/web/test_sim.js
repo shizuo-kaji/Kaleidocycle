@@ -57,6 +57,10 @@ close(K.sineGordonField(curvature, 0.9, -1), [
 ]);
 
 const model = new K.Model(fixture("generic_k15_noncritical.json"));
+const annotated = new K.Model({ ...model.toJSON(), comment: String.raw`曲率 $\kappa_n$` });
+assert.equal(annotated.toJSON().comment, String.raw`曲率 $\kappa_n$`);
+annotated.comment = "";
+assert.equal(annotated.toJSON().comment, "");
 const initial = model.diagnostics();
 assert.ok(initial.closure < 1e-12);
 assert.ok(initial.monodromy < 1e-12);

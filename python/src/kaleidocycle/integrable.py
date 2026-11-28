@@ -855,18 +855,126 @@ def sine_gordon_field(
     return curvature_weights(kappa) * angle_velocity
 
 
+def _anti_difference_primitive(values: FloatArray) -> FloatArray:
+    """Solve f[n+1] - f[n] = values[n] with f[N] = -f[0]."""
+    return np.r_[0.0, np.cumsum(values[:-1])] - 0.5 * np.sum(values)
+
+
+def _negative_axis_series(
+    kappa: FloatArray, count: int, *, sign: int
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Taylor coefficients of the normalised source axis in e=2(1-cos eta).
+
+    Write a_x+i*a_y=exp(i*u)*(d+i*h), a_z=sqrt(e)*b. At e=0 the
+    known axis has d=1, h=0. Transport fixes the anti-periodic h and b
+    by taking a difference primitive. The positive square root in
+    d*d=1-h*h-e*b*b fixes the remaining periodic component. The last
+    returned series is sin(eta)*a_z = e*sqrt(1-e/4)*b.
+    """
+    if _sign(sign) != -1:
+        raise ValueError("the negative hierarchy requires sign=-1")
+    count = _positive_integer(count, name="count")
+    u = sine_gordon_potential(kappa)
+    cosine, sine = np.cos(u), np.sin(u)
+    shape = (count, kappa.size)
+    d, h, b = (np.zeros(shape) for _ in range(3))
+    x, y, vertical = (np.zeros(shape) for _ in range(3))
+    root = np.ones(count)  # coefficients of sqrt(1 - e/4)
+    d[0] = 1.0
+    for r in range(count):
+        if r:
+            root[r] = root[r - 1] * (r - 1.5) / (4 * r)
+            vertical[r] = root[:r] @ b[r - 1 :: -1]
+            h[r] = _anti_difference_primitive(cosine * (vertical[r] - y[r - 1] / 2))
+            d[r] = -0.5 * (
+                np.sum(d[1:r] * d[1:r][::-1] + h[1:r] * h[1:r][::-1], axis=0)
+                + np.sum(b[:r] * b[:r][::-1], axis=0)
+            )
+        x[r] = cosine * d[r] - sine * h[r]
+        y[r] = sine * d[r] + cosine * h[r]
+        if r + 1 < count:
+            # (shift-I)b = -sqrt(1-e/4)*a_y - e*b/2.
+            rhs = -(root[: r + 1] @ y[r::-1])
+            if r:
+                rhs -= b[r - 1] / 2
+            b[r] = _anti_difference_primitive(rhs)
+    return x, y, vertical
+
+
+def negative_hierarchy_field(
+    curvatures: ArrayLike, order: int, torsion_angle: float, *, sign: int = -1
+) -> FloatArray:
+    """Curvature velocity for the order-th negative flow, starting with sine–Gordon."""
+    kappa = _vector(curvatures, name="curvatures")
+    mu = _torsion_angle(torsion_angle)
+    _, y, vertical = _negative_axis_series(kappa, order, sign=sign)
+    transported = y[-1] + vertical[-1]
+    if len(y) > 1:
+        transported -= y[-2] / 2
+    alpha = 2 * np.sin(mu / 2) ** 2
+    return (
+        -alpha
+        * curvature_weights(kappa)
+        * (y[-1] + twisted_shift(transported, -1, sign=-1))
+    )
+
+
+def negative_hierarchy_hamiltonians(
+    curvatures: ArrayLike, count: int, torsion_angle: float, *, sign: int = -1
+) -> FloatArray:
+    """Return H[-1] through H[-count] for the anti-periodic source hierarchy."""
+    kappa = _vector(curvatures, name="curvatures")
+    mu = _torsion_angle(torsion_angle)
+    x, _, _ = _negative_axis_series(kappa, count, sign=sign)
+    # Differentiating sin(eta)*H gives alpha*sum(a_x) in the source angle.
+    result = 2 * np.sin(mu / 2) ** 2 * np.sum(x, axis=1)
+    for r in range(1, len(result)):
+        result[r] = (result[r] + r * result[r - 1] / 2) / (2 * r + 1)
+    return result
+
+
+def _negative_lift(
+    kappa: FloatArray, mu: float, order: int, *, sign: int
+) -> LiftCoefficients:
+    x, y, vertical = _negative_axis_series(kappa, order, sign=sign)
+    alpha = 2 * np.sin(mu / 2) ** 2
+    degrees = np.arange(len(x))
+    # Coefficients of alpha/(cos(eta)-cos(mu)). Differentiate the time
+    # matrix in its spectral angle with the physical alpha held fixed.
+    kernel = (1 / (2 * alpha)) ** degrees
+    derivative = (1 + (1 + np.cos(mu)) * degrees) * kernel
+    angular = np.column_stack(
+        (
+            -np.sin(mu) * (kernel @ x[::-1]),
+            -np.sin(mu) * (kernel @ y[::-1]),
+            -alpha * y[-1] - kernel @ vertical[::-1],
+        )
+    )
+    vertex = np.column_stack(
+        (
+            derivative @ x[::-1],
+            derivative @ y[::-1],
+            (np.sin(mu) / alpha) * (((degrees + 1) * kernel) @ vertical[::-1]),
+        )
+    )
+    return LiftCoefficients(vertex=vertex, angular=angular)
+
+
 def _parse_flow(flow: FlowSpec) -> tuple[str, int | None, str]:
-    if isinstance(flow, bool):
-        raise TypeError("flow must be 'sine-gordon', 'mkdvN', or a positive integer")
-    if isinstance(flow, (int, np.integer)):
+    if isinstance(flow, (int, np.integer)) and not isinstance(flow, bool):
         order = _positive_integer(int(flow), name="flow")
         return "mkdv", order, f"mkdv{order}"
     if not isinstance(flow, str):
-        raise TypeError("flow must be 'sine-gordon', 'mkdvN', or a positive integer")
+        raise TypeError(
+            "flow must be 'sine-gordon', 'negativeN', 'mkdvN', or a positive integer"
+        )
     normalised = flow.strip().lower().replace("_", "-")
     if normalised in {"sine-gordon", "sinegordon", "sg"}:
         return "sine-gordon", None, "sine-gordon"
     compact = normalised.replace("-", "")
+    if compact.startswith("negative") and compact[8:].isdigit():
+        order = _positive_integer(int(compact[8:]), name="flow order")
+        return "negative", order, f"negative{order}"
     if compact.startswith("mkdv") and compact[4:].isdigit():
         order = _positive_integer(int(compact[4:]), name="flow order")
         return "mkdv", order, f"mkdv{order}"
@@ -1019,6 +1127,9 @@ def lift_coefficients(
     if flow_kind == "mkdv":
         assert order is not None
         return _hierarchy_lift_coefficients(kappa, mu, order, sign=boundary_sign)
+    if flow_kind == "negative":
+        assert order is not None
+        return _negative_lift(kappa, mu, order, sign=boundary_sign)
 
     if flow_kind == "sine-gordon":
         if boundary_sign != -1:
@@ -1208,6 +1319,13 @@ def curvature_flow(
 
     boundary_sign = _sign(sign)
     flow_kind, order, _ = _parse_flow(name)
+    if flow_kind == "negative":
+        if boundary_sign != -1 or torsion_angle is None:
+            raise ValueError("negative flows require sign=-1 and torsion_angle")
+        assert order is not None
+        return lambda _time, kappa: negative_hierarchy_field(
+            kappa, order, torsion_angle, sign=-1
+        )
     if flow_kind == "mkdv":
         assert order is not None
         return lambda _time, kappa: mkdv_hierarchy_field(
@@ -1329,6 +1447,8 @@ def integrate_curvature_flow(
 
 
 __all__ = [
+    "negative_hierarchy_field",
+    "negative_hierarchy_hamiltonians",
     "FlowName",
     "FlowSpec",
     "FramedPolygon",

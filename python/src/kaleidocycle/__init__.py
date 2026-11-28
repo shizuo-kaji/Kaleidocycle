@@ -102,6 +102,8 @@ from .samples import (  # noqa: F401
     select_presentable_generic,
     write_sample_catalogue,
 )
+from .half_twists import analytic_nine_binormals
+from .reflected import analytic_acute_eleven_binormals
 from .integrable import (  # noqa: F401
     FlowSpec,
     FramedPolygon,
@@ -133,6 +135,8 @@ from .integrable import (  # noqa: F401
     rotation_3,
     second_hamiltonian,
     sine_gordon_field,
+    negative_hierarchy_field,
+    negative_hierarchy_hamiltonians,
     sine_gordon_potential,
     spectral_curve_diagnostics,
     spectral_integral_gradients,
@@ -230,6 +234,10 @@ from .transform import (  # noqa: F401
 )
 
 __all__ = [
+    "analytic_nine_binormals",
+    "analytic_acute_eleven_binormals",
+    "negative_hierarchy_field",
+    "negative_hierarchy_hamiltonians",
     "__version__",
     "TwistedPlateConfig",
     "build_hinge_pin",

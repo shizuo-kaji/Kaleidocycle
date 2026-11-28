@@ -1,5 +1,6 @@
 {
   "name": "generic_k8_nonoriented",
+  "comment": "This eight-hinge ring has $B_8=-B_0$. Its computed hierarchy fields have rank two. Select different flows to compare these motions.",
   "hinges": [
     [
       0.8712642111068849,

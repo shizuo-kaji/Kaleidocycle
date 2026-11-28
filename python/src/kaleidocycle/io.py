@@ -48,6 +48,7 @@ def export_json(
     filepath: str | Path,
     *,
     name: str | None = None,
+    comment: str | None = None,
     metadata: Dict[str, Any] | None = None,
     include_derived: bool = True,
     config: ConstraintConfig | None = None,
@@ -60,6 +61,8 @@ def export_json(
         filepath: Path to save JSON file
         name: Stable top-level JSON name. Defaults to the object's name, the
               metadata name, or the output filename stem, in that order.
+        comment: Example notes. Defaults to the object's comment. Pass an empty
+                 string to clear the comment on export.
         metadata: Optional metadata dictionary (oriented, seed, energy, etc.).
                   If hinges is a Kaleidocycle, this is merged with its metadata.
         include_derived: If True, include derived quantities (curve, tangents)
@@ -84,6 +87,8 @@ def export_json(
         kc = hinges
         hinges_array = kc.hinges
         object_name = kc.name
+        if comment is None:
+            comment = kc.comment
 
         # Merge metadata from Kaleidocycle with provided metadata
         kc_metadata = {
@@ -118,6 +123,11 @@ def export_json(
         "n": len(hinges) - 1,  # Number of tetrahedra
     }
 
+    if comment is not None:
+        if not isinstance(comment, str):
+            raise TypeError("comment must be a string")
+        data["comment"] = comment
+
     if metadata is not None:
         data["metadata"] = _convert_numpy_to_lists(metadata)
 
@@ -144,7 +154,7 @@ def export_json(
         data["tangents"] = tangents.tolist()
         data["curve"] = curve.tolist()
 
-    with open(filepath, "w") as f:
+    with open(filepath, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
 
@@ -172,7 +182,7 @@ def import_json(filepath: str | Path) -> "Kaleidocycle":
 
     filepath = Path(filepath)
 
-    with open(filepath, "r") as f:
+    with open(filepath, "r", encoding="utf-8-sig") as f:
         data = json.load(f)
 
     # Extract hinges
@@ -191,7 +201,9 @@ def import_json(filepath: str | Path) -> "Kaleidocycle":
 
     # Create Kaleidocycle instance
     name = data.get("name", metadata.get("name", filepath.stem))
-    kc = Kaleidocycle(hinges=hinges, oriented=oriented, name=name)
+    kc = Kaleidocycle(
+        hinges=hinges, oriented=oriented, name=name, comment=data.get("comment", "")
+    )
 
     # Store additional data in metadata (convert oriented back to boolean if needed)
     if metadata:

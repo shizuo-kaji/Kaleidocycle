@@ -26,6 +26,13 @@ def main() -> None:
         initial.binormals,
         "counterexample_k12_self_crossing",
         directory=ROOT / "data/kaleidocycles",
+        comment=(
+            r"This snapshot is $0.002$ time units before the local contact on the "
+            r"first mKdV flow. At the contact $\mu=6/5$, and edges 0 and 6 cross "
+            r"with nonzero transverse velocity. The paper proves this for a box "
+            r"of five prescribed turning angles using rational bounds and a "
+            r"contraction. The displayed initial coordinates come from integration."
+        ),
         metadata={
             "kind": "counterexample",
             "oriented": False,

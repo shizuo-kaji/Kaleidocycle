@@ -261,5 +261,6 @@
       6.661338147750939e-16,
       2.220446049250313e-16
     ]
-  ]
+  ],
+  "comment": "The three-edge cell repeats $M=5$ times with $k=2$ turns. The explicit oriented family has $\\mathrm{SL}=Mk=10$."
 }

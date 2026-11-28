@@ -635,6 +635,10 @@
   class Model {
     constructor(data) {
       const parsed = inferCycle(data);
+      if (data.comment !== undefined && typeof data.comment !== "string") {
+        throw new Error("The JSON comment must be a string.");
+      }
+      this.comment = data.comment ?? "";
       Object.assign(this, parsed);
       this.name = String(parsed.name || parsed.metadata.name || `k${parsed.n}`);
       this.configuration = reconstruct(
@@ -937,6 +941,7 @@
         .map((frame) => matrixColumn(frame, 0));
       return {
         name: this.name,
+        comment: this.comment,
         metadata: {
           ...this.metadata,
           name: this.name,

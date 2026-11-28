@@ -55,6 +55,7 @@ class Kaleidocycle:
         tangents: np.ndarray | None = None,
         normals: np.ndarray | None = None,
         name: str | None = None,
+        comment: str = "",
         seed: int | None = None,
         solver_options: dict | None = None,
     ):
@@ -71,6 +72,7 @@ class Kaleidocycle:
             tangents: Tangent vectors, shape (n, 3)
             normals: Normal vectors (currently not implemented), shape (n, 3)
             name: Stable name used by JSON catalogues and exports.
+            comment: Example notes, optionally containing TeX mathematics.
             seed: Random seed for initialization (only used when n is provided)
             solver_options: Optional dict with solver parameters when creating from n.
                            Special option: {"mode": "random_feasible"} creates a generic
@@ -129,6 +131,9 @@ class Kaleidocycle:
         # Initialize metadata dictionary
         self.metadata: dict[str, any] = {}
         self.name = name
+        if not isinstance(comment, str):
+            raise TypeError("comment must be a string")
+        self.comment = comment
 
         # Initialize from n by creating optimized or random feasible kaleidocycle
         if n is not None:

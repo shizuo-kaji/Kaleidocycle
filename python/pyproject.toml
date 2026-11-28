@@ -36,8 +36,13 @@ dev = [
     "jaxlib>=0.4.25",
 ]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["kaleidocycle", "kaleidocycle.backends", "kaleidocycle.data", "kaleidocycle.web"]
+package-dir = {"" = "src", "kaleidocycle.data" = "data", "kaleidocycle.web" = "web"}
+
+[tool.setuptools.package-data]
+"kaleidocycle.data" = ["kaleidocycles/*.json", "counterexamples/*.json"]
+"kaleidocycle.web" = ["index.html", "example-library.js", "families.js", "printmodel.js", "sample-fallback.js", "sim.js", "viewer.js", "vendor/*.js", "vendor/*.txt"]
 
 [tool.ruff]
 line-length = 88

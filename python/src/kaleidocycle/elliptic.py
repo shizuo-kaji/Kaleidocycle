@@ -26,14 +26,17 @@ Moduli are the elliptic modulus ``k`` (not the parameter ``k**2``).
 
 from __future__ import annotations
 
+import operator
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import pairwise
 
 import numpy as np
+from numpy.polynomial import Polynomial
 from numpy.typing import ArrayLike, NDArray
 from scipy.integrate import quad
 from scipy.optimize import brentq
-from scipy.special import ellipe, ellipj, ellipk, elliprd, elliprf
+from scipy.special import ellipe, ellipj, ellipk, ellipkinc, elliprd, elliprf, elliprj
 
 from .integrable import FramedPolygon, reconstruct_framed_polygon
 
@@ -180,6 +183,154 @@ class EllipticFamily:
         """Hinge directions ``B[0..N]`` (terminal value included)."""
 
         return self.configuration(phase).binormals
+
+    def edge_coplanarity_polynomial(self, offset: int) -> Polynomial:
+        """Numerical numerator of the coplanarity condition for edges 0 and d.
+
+        For d = offset and X = sn(phase + (d+1)*step/2; k)**2, this polynomial
+        equals ((T[0] x T[d]) . (vertex[d] - vertex[0])) times the positive
+        denominator product(1 - k**2 * sn(b; k)**2 * X), where
+        b = (d-1)*step/2 and (d+1)*step/2. Its .coef is in ascending powers
+        of X. Coplanarity is necessary for the two finite segments to meet.
+        The quadratic reduction applies before imposing rotational closure.
+        """
+        d = operator.index(offset)
+        if not 2 <= d <= self.n_hinges - 2:
+            raise ValueError("offset must satisfy 2 <= offset <= n_hinges - 2")
+        if 2 * self.winding >= self.n_hinges:
+            raise ValueError("the quadratic reduction requires 0 < winding < N/2")
+        k2 = self.modulus**2
+        shift = (d + 1) * self.step / 2
+        poles = np.array([(d - 1) * self.step / 2, shift])
+        weights = k2 * ellipj(poles, k2)[0] ** 2
+        # Evaluate at X=0, 1/2, 1 to keep the interpolation well conditioned.
+        values = []
+        for x, v in (
+            (0.0, 0.0),
+            (0.5, ellipkinc(np.pi / 4, k2)),
+            (1.0, self.quarter_period),
+        ):
+            ring = self.configuration(v - shift)
+            triple = np.cross(ring.tangents[0], ring.tangents[d]) @ (
+                ring.vertices[d] - ring.vertices[0]
+            )
+            values.append(triple * np.prod(1 - weights * x))
+        left, middle, right = values
+        quadratic = 2 * (right + left - 2 * middle)
+        return Polynomial([left, right - left - quadratic, quadratic])
+
+    def coplanar_edge_phases(self, offset: int, *, tol: float = 1e-12) -> FloatArray:
+        """Candidate coplanar phases in [0, 2K) for edge 0 and edge offset.
+
+        Adding 2K repeats the condition. On each monotone piece of the
+        quadratic, sign changes give roots; endpoint or stationary residuals
+        within tol are retained as candidates. Nearly multiple roots can
+        merge at this tolerance. Raises ValueError if the whole polynomial
+        is numerically indistinguishable from zero. Results use floating
+        point; the paper establishes the finite examples with rational bounds.
+        """
+        if not np.isfinite(tol) or tol <= 0:
+            raise ValueError("tol must be finite and positive")
+        polynomial = self.edge_coplanarity_polynomial(offset)
+        _, linear, quadratic = polynomial.coef
+        cuts = [0.0, 1.0]
+        if linear * (linear + 2 * quadratic) < 0:
+            cuts.insert(1, -linear / (2 * quadratic))
+        values = polynomial(cuts)
+        if np.max(np.abs(values)) <= tol:
+            raise ValueError("coplanarity polynomial is numerically zero on [0, 1]")
+        samples = list(zip(cuts, values, strict=True))
+        roots = [x for x, y in samples if abs(y) <= tol]
+        for (left, low), (right, high) in pairwise(samples):
+            if min(low, high) < -tol and max(low, high) > tol:
+                roots.append(brentq(polynomial, left, right))
+
+        period = 2 * self.quarter_period
+        shift = (offset + 1) * self.step / 2
+        phases = []
+        for x in roots:
+            v = ellipkinc(np.arcsin(np.sqrt(x)), self.modulus**2)
+            phases.append((v - shift) % period)
+            if 0.0 < x < 1.0:
+                phases.append((-v - shift) % period)
+        return np.sort(np.asarray(phases, dtype=float))
+
+    def axial_coordinates(
+        self, phase: float = 0.0, *, torsion_angle: float | None = None
+    ) -> FloatArray:
+        """Return (radius, unwrapped azimuth, height) for vertices 0 through N.
+
+        Use the Jacobi cylindrical vertex formula for 0 < m <= N/2, in
+        unit-edge coordinates. Heights use the package's positive torsion
+        convention (opposite the heights in the Jacobi manuscript). The
+        final minus initial azimuth and height give the screw monodromy.
+        The default angle enforces axial closure. Supplying another angle
+        retains the cn curvature but permits axial drift and rotation.
+        """
+        if 2 * self.winding > self.n_hinges:
+            raise ValueError("axial_coordinates requires winding <= N/2")
+        phase = float(phase)
+        mu = self.torsion_angle if torsion_angle is None else float(torsion_angle)
+        if not np.isfinite(phase) or not 0.0 < mu < np.pi:
+            raise ValueError(
+                "phase must be finite and torsion_angle must lie in (0, pi)"
+            )
+        c, s = np.cos(mu), np.sin(mu)
+        k2 = self.modulus**2
+        sn_step, cn_step, dn_step, _ = ellipj(self.step, k2)
+        eta = dn_step / sn_step
+        invariant = 4.0 * k2 * (1.0 - k2) / eta**4
+        xi = self.multiplier - 2.0 * c
+        force = np.hypot(xi, np.sqrt(invariant)) / s
+        axis_term = 4.0 * invariant / force**2
+        denominator = self.amplitude**2 + axis_term
+        characteristic = self.amplitude**2 / denominator
+        complementary = axis_term / denominator
+        quarter = self.quarter_period
+        complete = (
+            quarter + characteristic * elliprj(0.0, 1.0 - k2, 1.0, complementary) / 3.0
+        )
+
+        def azimuth_phase(x: ArrayLike) -> FloatArray:
+            # Continue the incomplete third integral in Jacobi's argument x.
+            # Reducing modulo 2K avoids discontinuities at amplitude pi/2.
+            periods = np.floor((np.asarray(x) + quarter) / (2.0 * quarter))
+            reduced = x - 2.0 * quarter * periods
+            sn, cn, dn, _ = ellipj(reduced, k2)
+            third = (
+                reduced
+                + characteristic
+                * sn**3
+                * elliprj(cn**2, dn**2, 1.0, cn**2 + complementary * sn**2)
+                / 3.0
+            )
+            primitive = (2.0 * periods * complete + third) / denominator
+            return (
+                -eta
+                / force
+                * (xi * x + (2.0 * c * invariant - xi * axis_term) * primitive)
+            )
+
+        product = self.amplitude**2 * cn_step
+        initial_step = np.arctan2(
+            -force * (2.0 * invariant + xi * product),
+            4.0 * invariant + c * force**2 * product,
+        )
+        advance = initial_step - azimuth_phase(self.step)
+        indices = np.arange(self.n_hinges + 1)
+        arguments = phase + self.step * indices
+        cn = ellipj(arguments, k2)[1]
+        radius = np.sqrt((self.amplitude * cn) ** 2 + axis_term) / (s * force)
+        azimuth = indices * advance + azimuth_phase(arguments)
+        height = (
+            2.0
+            / (s * force)
+            * (
+                jacobi_zeta(arguments, self.modulus) / eta
+                - indices * (self.torsion_cosine - c)
+            )
+        )
+        return np.column_stack((radius, azimuth, height))
 
     def multiplier_vector(self, phase: float = 0.0) -> FloatArray:
         """Conserved multiplier vector ``M`` of the multiplier lemma.

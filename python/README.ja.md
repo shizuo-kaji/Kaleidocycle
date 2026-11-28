@@ -105,6 +105,9 @@ export_json(cycle, "classic_k6.json")
 
 ## Kaleidocycle Studio
 
+インストールしたパッケージから `python -m kaleidocycle.web` を実行すると，
+同梱の Studio がブラウザで開きます．組み込み例の読込み・コメントの数式表示・JSON の保存はオフラインでも利用できます．
+
 **[Kaleidocycle Studio をブラウザで開く](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
 [`web/`](web/) には，可積分階層によるアニメーションと，閉じた定捩率カライドサイクルの拘束付き編集のための
@@ -133,6 +136,9 @@ python -m http.server 8000   # このディレクトリで実行
 
 ## 共有サンプル
 
+Studio の **Browse examples** で主題を選び，族や現象の見出しを開くと，各例の中心線の縮図が並びます．
+検索欄は全主題が対象で，たとえば `K12`，`N=12`，`T(2,5)` から例を探せます．
+
 名前付きの配置は `data/kaleidocycles/` にまとめてあり，ノートブックとスタジオの両方がこのカタログを読みます．
 `load_sample(name)` で 1 つを読み込み，`sample_catalogue()` でカタログ全体を取得し，
 `export_sample()` でノートブックの結果をカタログに追加できます．
@@ -146,9 +152,15 @@ cycle = load_sample("generic_k15_noncritical")
 export_sample(
     cycle,
     "my_named_sample",
+    comment=r"反向きの閉鎖条件は $B_{n+15}=-B_n$。",
     metadata={"kind": "generic", "non_critical": True},
 )
 ```
+
+`load_sample()` と `import_json()` で読み込んだ説明は `cycle.comment` から編集でき，
+`export_json()` で JSON の `comment` に保存されます．Studio の **Edit example comment**
+では同じ説明を編集できます．インライン数式は `$…$`，独立した数式は `$$…$$` で囲み，
+**Export JSON** で保存します．数式はオフラインでも表示されます．
 
 `export_json()` は最上位に `name` も書き出します．明示的な `name=...` が優先され，
 次に `Kaleidocycle.name`，最後に出力ファイル名が使われます．サンプルを追加・変更したら
@@ -311,10 +323,15 @@ print(np.linalg.norm(configurations[-1].closure_residual))
 可積分変形の API は Cayley 曲率 `kappa = 2*tan(phi/2)` を使います．`sign=1`
 は周期的（oriented），`sign=-1` は反周期的（anti-oriented）な従法線を表します．
 正の mKdV フローはすべて `flow="mkdvN"`（または `flow=N`）でどちらの符号でも使えます．
-sine–Gordon フローは `sign=-1` のときだけ定義されます．インターフェースの全体は
+`sign=-1` では `flow="negative1"` が sine–Gordon 流，`flow="negative2"` が第二負流です．
+同じ指定法で高次の負階層も積分できます．インターフェースの全体は
 [可積分変形の API](api.md#integrable-deformation-api)（英語）にまとめています．
 
 ## 解析
+
+`principal_family(9).axial_coordinates(phase=0.3)` は，終点を含む一周期の各頂点を
+半径・連続に持ち上げた偏角・高さの順に返します．`torsion_angle=` を指定すると，
+同じ曲率列について，高さの閉条件を課す前の螺進運動も調べられます．
 
 ### レポートと停留性
 

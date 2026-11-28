@@ -272,6 +272,61 @@
       background: var(--panel-solid);
       cursor: pointer;
     }
+    .library-launch {
+      width: 100%; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; min-height: 44px; text-align: left; padding: 9px 12px;
+      color: var(--ink); border: 1px solid var(--line-strong); border-radius: 10px;
+      background: var(--panel-solid); font: inherit; cursor: pointer;
+    }
+    .library-launch:hover { border-color: var(--lime); }
+    .library-launch .browse-label { color: var(--lime); white-space: nowrap; font-size: 12px; }
+    .example-library {
+      width: min(760px, calc(100vw - 32px)); max-width: none;
+      padding: 0; color: var(--ink); background: var(--panel-solid);
+      border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow);
+    }
+    .example-library::backdrop { background: rgba(4, 9, 7, .7); }
+    .library-head { padding: 18px 20px 16px; border-bottom: 1px solid var(--line); }
+    .library-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .library-title h2 { margin: 0; font-size: 21px; font-weight: 560; }
+    .library-title button { width: 32px; height: 32px; }
+    .library-search {
+      width: 100%; padding: 9px 12px; border: 1px solid var(--line-strong);
+      border-radius: 8px; background: var(--base); color: var(--ink); font: inherit;
+    }
+    .library-body { display: grid; grid-template-columns: 185px minmax(0, 1fr); height: min(430px, 57dvh); }
+    .library-topics { padding: 12px 8px; overflow: auto; border-right: 1px solid var(--line); }
+    .library-topics button, .library-example {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      text-align: left; padding: 9px 10px; background: none; color: var(--ink);
+      border: 1px solid transparent; border-radius: 8px; font: inherit; cursor: pointer;
+    }
+    .library-topics button:hover, .library-example:hover { background: var(--surface-hover); }
+    .library-topics button[aria-pressed="true"] { color: var(--lime); background: rgba(201,242,140,.09); }
+    .library-topics small { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .library-results { min-width: 0; overflow-y: auto; padding: 14px 18px; }
+    .library-summary { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+    .library-results details { border-bottom: 1px solid var(--line); }
+    .library-results summary {
+      padding: 11px 3px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--mint);
+    }
+    .library-results summary small { float: right; font-weight: 450; color: var(--muted); }
+    .library-results details[open] { padding-bottom: 7px; }
+    .library-results summary:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
+    .library-example[aria-current="true"] { border-color: var(--line-strong); }
+    .library-example span { min-width: 0; }
+    .library-example { justify-content: flex-start; }
+    .library-thumb { flex: none; width: 56px; height: 40px; background: var(--base); border-radius: 6px; }
+    .library-example small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+    .library-example .loaded { flex: none; margin-left: auto; color: var(--lime); font-size: 11px; }
+    .library-empty { margin: 16px 0; color: var(--muted); }
+    @media (max-width: 620px) {
+      .example-library { width: calc(100vw - 16px); }
+      .library-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: min(540px, 62dvh); }
+      .library-topics { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px 9px; border: 0; border-bottom: 1px solid var(--line); }
+      .library-topics button { width: auto; flex: none; white-space: nowrap; padding: 7px 8px; }
+      .library-head, .library-results { padding: 12px 14px; }
+    }
     input[type="range"] { width: 100%; height: 18px; margin: 0; cursor: pointer; }
     input[type="number"] {
       width: 100%;
@@ -366,6 +421,29 @@
       color: var(--muted);
       font-size: 11px;
       line-height: 1.5;
+    }
+    .example-comment {
+      margin: 10px 0;
+      color: var(--ink);
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      overflow-x: auto;
+    }
+    .example-comment math { white-space: normal; }
+    .comment-editor { margin-top: 10px; color: var(--muted); font-size: 12px; }
+    .comment-editor summary { cursor: pointer; }
+    .comment-editor textarea {
+      width: 100%;
+      margin: 8px 0 4px;
+      padding: 8px;
+      resize: vertical;
+      color: var(--ink);
+      background: #101713;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font: inherit;
     }
     .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
     .chip {
@@ -513,16 +591,25 @@
 
       <section class="card">
         <div class="card-title"><h3>Configuration</h3><span id="configurationTag">—</span></div>
-        <label class="control">
-          <span class="label-line"><span>Built-in sample</span></span>
-          <select id="sampleSelect" aria-label="Built-in sample"></select>
-        </label>
+        <div class="control">
+          <div class="label-line">Current model</div>
+          <button type="button" class="library-launch" id="browseExamples" aria-haspopup="dialog"
+                  aria-controls="exampleLibrary" disabled>
+            <span id="selectedExample">Loading…</span><span class="browse-label">Browse examples ›</span>
+          </button>
+        </div>
         <div class="button-grid control">
           <button class="ghost-button" id="openFile">Open JSON…</button>
           <button class="ghost-button" id="exportFile">Export JSON</button>
         </div>
         <input id="fileInput" type="file" accept=".json,application/json" hidden>
         <p class="model-description" id="modelDescription"></p>
+        <div class="example-comment" id="commentPreview" hidden></div>
+        <details class="comment-editor" id="commentEditor">
+          <summary>Edit example comment</summary>
+          <textarea id="exampleComment" aria-label="Example comment" aria-describedby="commentHelp" rows="4"></textarea>
+          <div id="commentHelp">Use $…$ for inline math or $$…$$ for a displayed equation. Export JSON to save.</div>
+        </details>
         <div class="chips" id="modelChips"></div>
       </section>
 
@@ -686,12 +773,32 @@
     </aside>
   </div>
 
+  <dialog id="exampleLibrary" class="example-library" aria-labelledby="exampleLibraryTitle" closedby="any">
+    <div class="library-head">
+      <div class="library-title">
+        <h2 id="exampleLibraryTitle">Example library</h2>
+        <button type="button" class="icon-button" id="closeLibrary" aria-label="Close example library">×</button>
+      </div>
+      <input id="exampleSearch" type="search" class="library-search" aria-label="Search all examples"
+             placeholder="Search by name, hinge count or knot type">
+    </div>
+    <div class="library-body">
+      <nav class="library-topics" id="exampleTopics" aria-label="Example topics"></nav>
+      <div class="library-results" id="exampleResults">
+        <p class="library-summary" id="exampleCount" role="status"></p>
+        <div id="exampleList"></div>
+      </div>
+    </div>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="vendor/three.min.js"></script>
   <script src="sample-fallback.js"></script>
   <script src="sim.js"></script>
   <script src="families.js"></script>
   <script src="printmodel.js"></script>
+  <script src="vendor/katex.min.js"></script>
+  <script src="vendor/katex-auto-render.min.js"></script>
+  <script src="example-library.js"></script>
   <script src="viewer.js"></script>
 </body>
 </html>

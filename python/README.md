@@ -109,6 +109,9 @@ the project environment.
 
 ## Kaleidocycle Studio
 
+Run `python -m kaleidocycle.web` after installation to open the bundled
+Studio. The examples, mathematical comments and JSON export work offline.
+
 **[Open Kaleidocycle Studio](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
 [`web/`](web/) contains a three.js studio for the integrable hierarchy and
@@ -157,9 +160,15 @@ cycle = load_sample("generic_k15_noncritical")
 export_sample(
     cycle,
     "my_named_sample",
+    comment=r"The anti-periodic hinges obey $B_{n+15}=-B_n$.",
     metadata={"kind": "generic", "non_critical": True},
 )
 ```
+
+Use `cycle.comment` to read or edit a sample's notes. The top-level JSON
+`comment` field round-trips through `import_json()` and `export_json()`.
+Studio renders equations between `$…$` or `$$…$$` even offline. Choose
+**Edit example comment** to change the notes and **Export JSON** to save them.
 
 `export_json()` also writes a top-level `name`: an explicit `name=...` wins,
 then `Kaleidocycle.name`, and finally the output filename is used. After adding
@@ -344,11 +353,17 @@ print(np.linalg.norm(configurations[-1].closure_residual))
 The integrable API uses the Cayley curvature `kappa = 2*tan(phi/2)`. `sign=1`
 means periodic/oriented binormals and `sign=-1` means
 anti-periodic/anti-oriented binormals. Every positive mKdV flow is available
-through `flow="mkdvN"` (or `flow=N`) for both signs; the sine–Gordon flow is
-defined only for `sign=-1`. The complete interface is described in the
+through `flow="mkdvN"` (or `flow=N`) for both signs. For `sign=-1`,
+`flow="negative1"` starts the negative hierarchy with sine–Gordon and
+`flow="negative2"` selects its second flow. The complete interface is described in the
 [integrable deformation API](api.md#integrable-deformation-api).
 
 ## Analysis
+
+`principal_family(9).axial_coordinates(phase=0.3)` returns one period of
+vertices in cylindrical coordinates, including the terminal vertex. Each row
+contains the radius, unwrapped azimuth and height. Pass `torsion_angle=` to
+evaluate a different screw motion of the same curvature profile.
 
 ### Reports and stationarity
 

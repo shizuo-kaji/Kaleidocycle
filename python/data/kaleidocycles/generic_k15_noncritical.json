@@ -1,5 +1,6 @@
 {
   "name": "generic_k15_noncritical",
+  "comment": "This anti-oriented numerical example has $B_{15}=-B_0$. At this configuration the computed hierarchy fields span five independent infinitesimal motions.",
   "hinges": [
     [
       0.9736676031122853,

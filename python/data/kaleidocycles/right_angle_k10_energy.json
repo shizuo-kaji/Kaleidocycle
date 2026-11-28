@@ -194,5 +194,6 @@
       3.552713678800501e-15,
       2.8985847995935073e-15
     ]
-  ]
+  ],
+  "comment": "Here $N=10$, $m=5$ and the closing angle is $\\Theta=-2\\pi$. The slider varies the elliptic phase in $\\kappa_n=A\\,\\mathrm{cn}(u+n\\delta;k)$."
 }

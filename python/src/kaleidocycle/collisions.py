@@ -25,16 +25,52 @@ from .integrable import (
     mkdv1_field,
     reconstruct_framed_polygon,
 )
-from .samples import default_sample_directory
+from .samples import bundled_data_directory
 
 FloatArray = NDArray[np.float64]
+
+
+def doubled_planar_binormals(directions: ArrayLike) -> FloatArray:
+    """Split each side of a closed planar equilateral M-gon into two unit edges.
+
+    Input rows are unit xy directions in traversal order. Alternating the
+    perpendicular hinge directions gives torsion pi/2 and sign (-1)**M.
+    """
+    planar = np.asarray(directions, dtype=float)
+    if planar.ndim != 2 or planar.shape[1] != 2 or len(planar) < 3:
+        raise ValueError("expected at least three planar directions of shape (M, 2)")
+    if not np.allclose(np.linalg.norm(planar, axis=1), 1.0, atol=1e-12, rtol=0):
+        raise ValueError("each planar direction must have unit length")
+    if np.linalg.norm(planar.sum(axis=0)) > 1e-12 * len(planar):
+        raise ValueError("the planar sides must form a closed polygon")
+    normal = np.array([0.0, 0.0, 1.0])
+    signs = (-1.0) ** np.arange(len(planar))
+    hinges = np.empty((2 * len(planar) + 1, 3))
+    hinges[:-1:2] = signs[:, None] * normal
+    directions_3d = np.column_stack((planar, np.zeros(len(planar))))
+    hinges[1::2] = signs[:, None] * np.cross(directions_3d, normal)
+    hinges[-1] = -signs[-1] * normal
+    return hinges
+
+
+def planar_crossing_binormals() -> FloatArray:
+    """Hinges of the analytic K10 transverse first-flow contact at time zero.
+
+    Each of the five directed sides of a planar polygon is split in two.
+    The binormals alternate between its plane and its normal. The resulting
+    anti-oriented chain has right-angle torsion and edges 1 and 5 cross.
+    """
+    a = np.sqrt(3.0) / 2.0
+    return doubled_planar_binormals(
+        [[1.0, 0.0], [-0.5, a], [5 / 13, -12 / 13], [-0.5, -a], [-5 / 13, 12 / 13]]
+    )
 
 
 def load_crossing_data(path: str | Path | None = None) -> dict[str, Any]:
     """Read the exact decimal centre, parameters and certificate matrix."""
     if path is None:
         path = (
-            default_sample_directory().parent
+            bundled_data_directory()
             / "counterexamples"
             / "mkdv_self_crossing_k12.json"
         )

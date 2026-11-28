@@ -965,8 +965,12 @@ def finite_motion_dof(
             R0 = _rigid_rotation_basis(h0)
             if R0.shape[1] > 0:
                 D = D - R0 @ (R0.T @ D)
-        norms = np.linalg.norm(D, axis=0, keepdims=True)
-        D_norm = D / np.where(norms > 1e-15, norms, 1.0)
+        # The corrector can return almost to the starting point along an
+        # obstructed infinitesimal direction. Normalising each column to
+        # length one amplifies its roundoff and small transverse residual
+        # into a spurious motion on the principal one-dimensional fibre.
+        scale = max(float(np.max(np.linalg.norm(D, axis=0))), 1e-15)
+        D_norm = D / scale
         _, sigma, _ = np.linalg.svd(D_norm, full_matrices=False)
         s_max = sigma[0] if sigma.size else 0.0
         finite_dof = int(np.sum(sigma > rank_tol * max(s_max, 1.0)))

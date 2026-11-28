@@ -36,3 +36,7 @@ lerna-debug.log*
 *.njsproj
 *.sln
 *.sw?
+# CAD exports written by python/notebooks/CADModelGeneration.ipynb
+python/notebooks/output/*.stl
+python/notebooks/output/*.step
+python/notebooks/output/*.3mf

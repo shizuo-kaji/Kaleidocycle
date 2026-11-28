@@ -83,12 +83,15 @@
     ]
   ],
   "n": 15,
+  "comment": "For $N=3m$, each three-edge cell traces a simple closed curve in the meridian plane. Its $m$ rotated copies lie on a torus. Here $(m,p)=(5,2)$ gives the cinquefoil $T(2,5)$ at every phase, with $\\mathrm{SL}=15/2$ in the package convention. The theta coordinates shown correspond to Jacobi phase $u=-K/3$.",
   "metadata": {
     "oriented": false,
     "n": 15,
     "name": "explicit_k15_knotted",
     "kind": "explicit",
-    "label": "Knotted K15 \u00b7 explicit theta solution",
+    "label": "Cinquefoil K15 \u00b7 three-edge cells",
+    "knot": "T(2,5)",
+    "self_linking": 7.5,
     "source": "notebooks/ExplicitConstructionWithTheta.ipynb",
     "description": "Knotted anti-oriented K15 theta-function solution with m=5; parameters from the explicit construction paper (Fig. K15_m5). Generated directly from theta binormals to retain the frame at zero curvature.",
     "theta_parameters": {

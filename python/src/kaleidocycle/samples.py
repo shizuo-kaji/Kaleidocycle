@@ -20,26 +20,34 @@ _CATALOG_FILENAME = "catalog.json"
 
 
 def default_sample_directory() -> Path:
-    """Return the repository's canonical ``data/kaleidocycles`` directory.
+    """Locate the built-in samples in an installed wheel or source checkout.
 
-    ``KALEIDOCYCLE_SAMPLE_DIR`` overrides discovery. Otherwise the current
-    directory and the installed module location are searched upwards for the
-    repository's ``pyproject.toml``. This works both from the repository root
-    and from a notebook whose working directory is ``notebooks/``.
+    Set ``KALEIDOCYCLE_SAMPLE_DIR`` to use a separate writable catalogue.
     """
 
     override = os.environ.get("KALEIDOCYCLE_SAMPLE_DIR")
     if override:
         return Path(override).expanduser().resolve()
 
-    candidates = [Path.cwd(), Path(__file__).resolve()]
+    return bundled_data_directory() / "kaleidocycles"
+
+
+def bundled_data_directory() -> Path:
+    """Locate the supplied examples and certificate inputs, including in wheels."""
+    bundled = Path(__file__).resolve().parent / "data"
+    if (bundled / "kaleidocycles" / _CATALOG_FILENAME).is_file():
+        return bundled
+
+    candidates = [Path(__file__).resolve(), Path.cwd()]
     for candidate in candidates:
         for parent in (candidate, *candidate.parents):
-            if (parent / "pyproject.toml").is_file():
-                return parent / "data" / "kaleidocycles"
-    raise FileNotFoundError(
-        "Could not locate data/kaleidocycles; set KALEIDOCYCLE_SAMPLE_DIR"
-    )
+            directory = parent / "data"
+            if (
+                (parent / "pyproject.toml").is_file()
+                and (directory / "kaleidocycles").is_dir()
+            ):
+                return directory
+    raise FileNotFoundError("Could not locate the bundled Kaleidocycle data")
 
 
 def _sample_directory(directory: str | Path | None) -> Path:
@@ -151,6 +159,7 @@ def export_sample(
     name: str,
     *,
     directory: str | Path | None = None,
+    comment: str | None = None,
     metadata: Mapping[str, Any] | None = None,
     default: bool = False,
     include_derived: bool = True,
@@ -176,6 +185,7 @@ def export_sample(
         hinges,
         output,
         name=name,
+        comment=comment,
         metadata=merged_metadata,
         include_derived=include_derived,
     )

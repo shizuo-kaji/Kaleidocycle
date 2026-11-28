@@ -1,7 +1,23 @@
-# A transverse self-crossing of the first mKdV flow
+# Verification data for the paper examples
+
+`half_twist_k9_anti.json` and `half_twist_k9_oriented.json` give unknots
+with one and two half-twists. From the Python project run
+`python scripts/verify_half_twist.py data/counterexamples/half_twist_k9_anti.json`,
+or pass the oriented file to check the second certificate.
+`oscillation_k11_acute.json` supplies an anti-oriented acute ring with one
+curvature sign change. Its checker is `scripts/verify_oscillation.py`.
+The catalogue also contains distinct reflection-symmetric examples of these
+phenomena, named `analytic_k9_anti_unknot`, `analytic_k9_oriented_unknot`
+and `analytic_k11_acute_oscillation`. Their existence proofs reduce
+closure to a single scalar equation in the respective manuscripts.
+
+## An acute transverse self-crossing of the first mKdV flow
 
 `mkdv_self_crossing_k12.json` specifies an anti-oriented K12 with torsion angle
 `mu = 6/5`. Edge indices are zero-based. Edges 0 and 6 meet at time zero.
+Proposition 4.10 of *Integrable deformations of kaleidocycles* proves the
+contact from a printed integer matrix, Taylor bounds and a contraction.
+Its five intervals for the prescribed turning angles include this example.
 All decimal strings in `center` and `inverse_jacobian` are exact certificate
 inputs; they must not be rounded or converted through binary floats before
 interval evaluation.

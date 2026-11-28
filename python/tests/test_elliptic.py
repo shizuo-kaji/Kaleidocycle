@@ -18,6 +18,7 @@ from kaleidocycle.elliptic import (
     jacobi_zeta,
     minimum_torsion_angle,
     principal_family,
+    right_angle_family,
     quadratic_inertia,
     torsion_hessian,
 )
@@ -27,8 +28,46 @@ from kaleidocycle.integrable import (
     first_hamiltonian,
     mkdv_hierarchy_field,
     qrt_invariant,
+    reconstruct_framed_polygon,
     variational_recurrence_residual,
 )
+
+
+@pytest.mark.parametrize(
+    ("family", "torsion_angle", "winding"),
+    [
+        (principal_family(7), None, 1),
+        (right_angle_family(10, 2), None, 2),
+        (elliptic_family(8, 3, 0.4), 0.67, None),
+    ],
+)
+def test_axial_formula_matches_frenet_reconstruction(
+    family, torsion_angle, winding
+) -> None:
+    for phase in (-9.1, 0.31, family.quarter_period + 1e-12):
+        radius, angle, height = family.axial_coordinates(
+            phase, torsion_angle=torsion_angle
+        ).T
+        assert np.all(radius > 0) and np.all(np.diff(angle) < 0)
+        if winding is not None:
+            assert angle[-1] - angle[0] == pytest.approx(-2 * np.pi * winding)
+            assert height[-1] == pytest.approx(height[0], abs=1e-12)
+        else:
+            assert abs(height[-1] - height[0]) > 1.0
+        axial = np.column_stack(
+            (radius * np.cos(angle), radius * np.sin(angle), height)
+        )
+        axial -= axial.mean(axis=0)
+        mu = family.torsion_angle if torsion_angle is None else torsion_angle
+        polygon = reconstruct_framed_polygon(
+            family.curvatures(phase), mu, sign=family.sign
+        )
+        target = polygon.vertices - polygon.vertices.mean(axis=0)
+        # A proper rotation checks chirality as well as all pairwise distances.
+        left, _, right = np.linalg.svd(axial.T @ target)
+        left[:, -1] *= np.linalg.det(left @ right)
+        np.testing.assert_allclose(axial @ left @ right, target, atol=1e-11)
+
 
 # mu_N / pi of the principal family, from the table in the paper's remark
 # comparing with Schoenke-Fried.
