@@ -7,6 +7,11 @@ constant-torsion kaleidocycles. It reconstructs the ring from Cayley curvature
 coordinates, evolves it with the integrable hierarchy and keeps direct edits on
 the closed-configuration locus.
 
+Choose or play a model at the top of the controls. **Motion** contains the
+flow settings, Model lab, shape editing and appearance. **Analysis** contains
+shape optimisation, plots and live diagnostics. **3D print** contains the fabrication settings
+and exports. Changing tabs keeps the current model and playback position.
+
 The interface uses British English throughout.
 
 ## Run it without a server
@@ -48,9 +53,17 @@ semi-discrete sine–Gordon flow. Order 2, displayed as `X(−2)`, matches
 `flow="negative2"` in Python. **Single step**, **Run flow** and **Reverse**
 use the selected field.
 
+**Animation rate** ranges from 1/128× to 32×. At 1×, playback requests 0.55
+units of flow time per second. Faster settings take several integration
+steps between redraws. For expensive flows the achieved speed depends on
+the time needed for each step. **Single step** uses a finer increment of
+0.0012 flow-time units at 1×.
+
 Time integration uses RK4. Negative flows compare a full step with two half
-steps to control the integration error. High orders can require very small
-time steps, even when the initial curvature velocity is small. The displayed
+steps to control the integration error. Positive flows also use this check
+when intermediate velocities change rapidly or the displacement exceeds its
+limit. High orders can require very small steps, even near a stationary
+configuration. The displayed
 `t` accumulates the accepted steps. A periodic constraint correction controls
 floating-point drift.
 
@@ -89,6 +102,10 @@ no optimisation:
 - **Torus knot.** The explicit oriented ring with `N = 3M` hinges and
   `M`-fold symmetry. Its centre line is the `(turns, M)` torus knot and its
   self-linking `M · turns` grows quadratically with `N`.
+  On loading this family, Studio fits the tetrahedra, twisted ribbon and edit
+  handles to the initial pose. The half-width leaves clearance between
+  non-neighbouring edges and accounts for the fold at each shared hinge.
+  Use **Motion → Appearance → Ribbon half-width** to narrow it further.
 
 The **Phase on the critical circle** slider moves `omega` over one period `4K`.
 This traverses the critical circle exactly, which the first mKdV flow `X(1)`
@@ -99,6 +116,21 @@ the AGM and the descending Landen transformation. Its closing moduli agree with
 The selected example, the closing index and the mirror setting are recorded in the
 URL hash (`#sample=…`, `#critical=N,m,j&phase=…`, `#knot=M,turns`, optionally
 `&mirror=1`), so **Copy link** (⧉) reproduces the current model.
+
+## Shape optimisation
+
+In **Analysis**, choose the objective and whether to minimise or maximise it,
+then start the run. The 3D model shows each accepted configuration. The chart
+plots the objective against the number of accepted steps, starting at step zero.
+You can pause, resume or restore the shape from the start of the run.
+
+The energy objectives keep the common torsion angle fixed. Choose the
+Bobenko–Suris bending energy E₁, the quadratic bending energy Σφ² (φ is the
+turning angle at each vertex), or the second Hamiltonian E₂. Choosing
+**Torsion μ** varies the common angle in radians. Each step preserves ring
+closure and the frame boundary condition for the selected orientation.
+The search is local. A stationary starting shape can finish at step zero.
+Use **Motion → Model information & files → Export JSON** to save a resulting pose.
 
 ## Analysis plots
 
@@ -116,6 +148,12 @@ URL hash (`#sample=…`, `#critical=N,m,j&phase=…`, `#knot=M,turns`, optionall
 `sigma ↦ (−1)^N sigma` and `SL ↦ N/2 − SL`. The torsion Hessian inertia swaps its
 first two entries.
 
+Use the selector beneath **Kaleidocycle Studio** to switch between **Tetrahedra**,
+**Twisted ribbon** and **Printable links**. Each ribbon link has constant width
+and twists from one hinge axis to the next. On an anti-oriented ring its two
+edges exchange sides after one circuit. **Ribbon half-width** sets the half-width
+in units of the centre-line edge length.
+
 The Appearance card can colour links along the ring, by curvature (a diverging
 map of `kappa[n]` at each hinge), alternately, or in one colour. **Remove rigid
 drift** shows each frame by the rotation that best matches the previous one
@@ -126,13 +164,13 @@ The view tools reset the camera (`V`), toggle turntable rotation (`A`), save a
 PNG, record a WebM/MP4 clip of the canvas, copy a link, and list the keyboard
 shortcuts (`?`). `Space` runs or pauses the flow, `.` takes a single step, `B`
 reverses it, `[`/`]` change the hierarchy order, `R` resets the shape, and
-`P` shows the printable links.
+`P` switches between the printable links and the last geometric view.
 
 ## 3D-printable links
 
 The **3D print** card builds the twisted-plate links of
-`src/kaleidocycle/cad.py` in the browser and shows the assembled ring in place
-of the tetrahedra (**Show printable links**, `P`). The links follow the flow,
+`src/kaleidocycle/cad.py` in the browser and previews the assembled ring
+(**Show printable links**, `P`). The links follow the flow,
 the phase slider and vertex editing; a change of torsion (the slider, the Model
 lab or another sample) rebuilds them. All N links share the current torsion
 angle `mu` and the print settings:
@@ -209,7 +247,7 @@ many feasible seeds using separation, spatial extent and three-dimensionality,
 so they read as open rings instead of collapsed tangles. K15 is the default
 because it exposes a five-dimensional span of independent hierarchy motions.
 
-Choose **Browse examples** in the Configuration card and select a topic.
+Choose **Browse examples** at the top of the controls and select a topic.
 Expand a family or phenomenon to see its examples and previews of their
 saved centre lines. Search all topics by name,
 hinge count (for example `K12` or `N=12`), or knot type such as `T(2,5)`.
@@ -288,6 +326,7 @@ python scripts/build_web_samples.py
 
 - `index.html` — British-English interface and responsive styling.
 - `viewer.js` — three.js rendering, camera gestures, picking and UI wiring.
+- `optimizer-ui.js` — optimisation controls and objective history.
 - `example-library.js` — topic and family navigation, catalogue search and centre-line previews.
 - `sim.js` — server-independent curvature model, constraints, flows,
   criticality diagnostics and display alignment; it can also be loaded by Node

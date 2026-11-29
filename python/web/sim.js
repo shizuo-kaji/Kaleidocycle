@@ -35,15 +35,48 @@
     const candidates = [];
     for (const u of [0, 1]) candidates.push([u, clamp((br + u * ab) / bb)]);
     for (const v of [0, 1]) candidates.push([clamp((v * ab - ar) / aa), v]);
-    const determinant = aa * bb - ab * ab;
-    if (determinant > 1e-14 * aa * bb) {
-      const u = (ab * br - bb * ar) / determinant;
-      const v = (aa * br - ab * ar) / determinant;
+    // Cross products retain the angle of nearly parallel, intersecting edges.
+    const normal = cross(edgeA, edgeB);
+    const determinant = dot(normal, normal);
+    if (determinant > 0) {
+      const u = dot(cross(edgeB, delta), normal) / determinant;
+      const v = dot(cross(edgeA, delta), normal) / determinant;
       if (u >= 0 && u <= 1 && v >= 0 && v <= 1) candidates.push([u, v]);
     }
     return Math.min(...candidates.map(([u, v]) =>
       norm(subtract(add(delta, scale(edgeA, u)), scale(edgeB, v))),
     ));
+  }
+
+  /** Conservative display half-width for a closed ring with a repeated terminal vertex. */
+  function knotDisplayHalfWidth(vertices, torsionAngle) {
+    const n = vertices.length - 1;
+    const edges = vertices.slice(0, -1).map((p, i) => subtract(vertices[i + 1], p));
+    const lengths = edges.map(norm);
+    if (lengths.some((length) => !(length > 0 && Number.isFinite(length)))) return 0;
+    const tangents = edges.map((edge, i) => scale(edge, 1 / lengths[i]));
+    const twist = Math.abs(torsionAngle);
+    let bound = Infinity;
+    for (let i = 0; i < n; i += 1) {
+      const prev = (i + n - 1) % n;
+      const bisector = norm(add(tangents[prev], tangents[i]));
+      const bend = norm(subtract(tangents[prev], tangents[i]));
+      if (bisector === 0) return 0; // Retraced centreline.
+      if (bend > 0 && twist > 0) {
+        // The hinge's separating plane has normal Tprev + Tnext. Along either
+        // link the hinge director rotates by at most |mu| per unit fraction.
+        // The resulting width bound uses cot(turn / 2) = |Tprev+Tnext|/|Tprev-Tnext|.
+        bound = Math.min(bound, Math.min(lengths[prev], lengths[i]) * bisector / (bend * twist));
+      }
+      for (let j = i + 2; j < n; j += 1) {
+        if (i === 0 && j === n - 1) continue;
+        // Each plate stays in the capsule of radius w about its centreline edge.
+        const distance = segmentDistance(vertices[i], vertices[i + 1], vertices[j], vertices[j + 1]);
+        if (distance <= 64 * Number.EPSILON * Math.max(lengths[i], lengths[j])) return 0;
+        bound = Math.min(bound, distance / 2);
+      }
+    }
+    return 0.75 * bound;
   }
 
   function gaussWrithe(vertices, contactTolerance = 1e-10) {
@@ -106,6 +139,8 @@
     a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8],
   ];
   const matrixColumn = (a, column) => [a[column], a[3 + column], a[6 + column]];
+  const matrixVector3 = (a, v) => [0, 3, 6].map((i) =>
+    a[i] * v[0] + a[i + 1] * v[1] + a[i + 2] * v[2]);
 
   function rotation1(angle) {
     const c = Math.cos(angle);
@@ -503,43 +538,41 @@
     return negativeHierarchyField(curvatures, 1, torsionAngle, sign);
   }
 
-  // An almost stationary initial velocity can hide stiff transverse directions
-  // in the higher negative flows. Bound every RK stage before evaluating its
-  // field, then compare a full step with two half steps before accepting it.
-  function adaptiveNegativeStep(start, field, requestedStep) {
-    const displacementLimit = 0.018;
-    const first = field(start);
-    const speed = Math.max(...first.map(Math.abs));
-    if (!Number.isFinite(speed) || !Number.isFinite(requestedStep)) {
-      throw new RangeError("The negative flow requires a finite velocity and time step.");
-    }
-    let step = Math.sign(requestedStep) * Math.min(
-      Math.abs(requestedStep), speed === 0 ? Infinity : displacementLimit / speed,
-    );
+  const displacementLimit = 0.018;
 
-    function trial(from, dt, firstStage) {
-      const stages = [firstStage];
-      for (const fraction of [0.5, 0.5, 1]) {
-        const slope = stages[stages.length - 1];
-        const displacement = Math.abs(dt * fraction) * Math.max(...slope.map(Math.abs));
-        if (!(displacement <= displacementLimit)) return { displacement };
-        const stage = from.map((x, i) => x + dt * fraction * slope[i]);
-        stages.push(field(stage));
-      }
-      const [k1, k2, k3, k4] = stages;
-      const delta = from.map((_, i) =>
-        dt * (k1[i] / 6 + k2[i] / 3 + k3[i] / 3 + k4[i] / 6),
-      );
-      const displacement = Math.max(...delta.map(Math.abs));
+  function rk4Trial(from, field, dt, firstStage, checkStageGrowth = false) {
+    const stages = [firstStage];
+    for (const fraction of [0.5, 0.5, 1]) {
+      const slope = stages[stages.length - 1];
+      const displacement = Math.abs(dt * fraction) * Math.max(...slope.map(Math.abs));
       if (!(displacement <= displacementLimit)) return { displacement };
-      return { next: from.map((x, i) => x + delta[i]) };
+      const stage = from.map((x, i) => x + dt * fraction * slope[i]);
+      stages.push(field(stage));
     }
+    const [k1, k2, k3, k4] = stages;
+    if (checkStageGrowth) {
+      // On a linear mode y'=λy, the second slope difference is dt*λ/2
+      // times the first. Growth here calls for a step-doubling error check,
+      // even when k1 is almost zero at a stationary ring.
+      const firstChange = Math.max(...k2.map((v, i) => Math.abs(v - k1[i])));
+      const secondChange = Math.max(...k3.map((v, i) => Math.abs(v - k2[i])));
+      if (secondChange > firstChange) return {};
+    }
+    const delta = from.map((_, i) =>
+      dt * (k1[i] / 6 + k2[i] / 3 + k3[i] / 3 + k4[i] / 6),
+    );
+    const displacement = Math.max(...delta.map(Math.abs));
+    if (!(displacement <= displacementLimit)) return { displacement };
+    return { next: from.map((x, i) => x + delta[i]) };
+  }
+
+  function adaptiveFlowStep(start, field, step, first) {
 
     for (let attempt = 0; attempt < 24; attempt += 1) {
       if (step / 2 === 0) break;
-      const full = trial(start, step, first);
-      const half = full.next && trial(start, step / 2, first);
-      const refined = half?.next && trial(half.next, step / 2, field(half.next));
+      const full = rk4Trial(start, field, step, first);
+      const half = full.next && rk4Trial(start, field, step / 2, first);
+      const refined = half?.next && rk4Trial(half.next, field, step / 2, field(half.next));
       if (!refined?.next) {
         const displacement = (refined || half || full).displacement;
         // The offending intermediate rate depends on the step itself. Dampen
@@ -559,7 +592,7 @@
       if (errorRatio <= 1) return { next: refined.next, step };
       step *= Math.min(0.5, 0.8 * errorRatio ** -0.2);
     }
-    throw new RangeError("The negative flow cannot take a reliable step at this precision.");
+    throw new RangeError("The flow cannot take a reliable step at this precision.");
   }
 
   const firstHamiltonian = (curvatures) =>
@@ -573,6 +606,27 @@
       (sum, value, index) => sum + value * forward[index],
       0,
     );
+  }
+
+  function objectiveValue(objective, curvatures, torsion, sign) {
+    switch (objective) {
+      case "bending": return curvatureAngles(curvatures).reduce((sum, phi) => sum + phi ** 2, 0);
+      case "e1": return firstHamiltonian(curvatures);
+      case "e2": return secondHamiltonian(curvatures, sign);
+      case "torsion": return torsion;
+      default: throw new RangeError(`Unknown optimization objective: ${objective}`);
+    }
+  }
+
+  // Gradients in turning-angle coordinates, with an additional common angle
+  // mu only when torsion is the objective. d(kappa_i)/d(phi_i) = D_i.
+  function objectiveGradient(objective, curvatures, sign) {
+    if (objective === "torsion") return [...curvatures.map(() => 0), 1];
+    if (objective === "bending") return curvatureAngles(curvatures).map((phi) => 2 * phi);
+    if (objective === "e1") return curvatures.map((kappa) => kappa / 2);
+    const prev = twistedShift(curvatures, -1, sign);
+    const next = twistedShift(curvatures, 1, sign);
+    return curvatureWeights(curvatures).map((weight, i) => weight * (prev[i] + next[i]) / 2);
   }
 
   /**
@@ -696,11 +750,100 @@
     return { frames, vertices };
   }
 
+  function closureData(configuration, sign) {
+    const target = configuration.frames[0].map((x, i) => (i % 3 === 0 ? x : sign * x));
+    const targetTranspose = transpose(target);
+    const relative = matrixMultiply(targetTranspose, configuration.frames.at(-1));
+    const residual = [
+      ...configuration.vertices.at(-1),
+      0.5 * (relative[7] - relative[5]),
+      0.5 * (relative[2] - relative[6]),
+      0.5 * (relative[3] - relative[1]),
+    ];
+    // The skew rotation residual also vanishes at a half turn. Keep the
+    // branch containing the target frame for the optimizer's feasibility check.
+    const nearTarget = relative[0] + relative[4] + relative[8] > 1;
+    return { targetTranspose, relative, residual, nearTarget };
+  }
+
+  function angleClosureJacobian(configuration, closure, sign, varyTorsion) {
+    const { frames, vertices } = configuration;
+    const n = vertices.length - 1;
+    const end = vertices[n];
+    const q = closure.relative;
+    const trace = q[0] + q[4] + q[8];
+    function column(translation, axis) {
+      const a = matrixVector3(closure.targetTranspose, axis);
+      const qa = matrixVector3(q, a);
+      return [...translation, ...a.map((v, j) => (trace * v - qa[j]) / 2)];
+    }
+    // Varying phi_i rotates the rest of the chain about hinge i. The
+    // coordinate phi_0 enters the terminal transition as phi_N = sign*phi_0.
+    const columns = new Array(n);
+    for (let i = 1; i <= n; i += 1) {
+      const axis = scale(matrixColumn(frames[i], 2), i === n ? sign : 1);
+      columns[i % n] = column(cross(axis, subtract(end, vertices[i])), axis);
+    }
+    if (varyTorsion) {
+      let translation = [0, 0, 0], axis = [0, 0, 0];
+      for (let i = 0; i < n; i += 1) {
+        const tangent = matrixColumn(frames[i], 0);
+        axis = add(axis, tangent);
+        translation = add(translation, cross(tangent, subtract(end, vertices[i])));
+      }
+      columns.push(column(translation, axis));
+    }
+    return transposeRectangular(columns);
+  }
+
   function centredVertices(configuration) {
     const period = configuration.vertices.length - 1;
     const centre = configuration.vertices.slice(0, period).reduce(add, [0, 0, 0]);
     const mean = scale(centre, 1 / period);
     return configuration.vertices.map((vertex) => subtract(vertex, mean));
+  }
+
+  /** Helicoid between two oriented hinge axes perpendicular to a straight link. */
+  function ribbonPlateMesh(start, end, startHinge, endHinge, halfWidth) {
+    const edge = subtract(end, start);
+    const length = norm(edge);
+    const tangent = normalise(edge);
+    const first = normalise(startHinge);
+    const last = normalise(endHinge);
+    const transverse = cross(tangent, first);
+    const twist = Math.atan2(dot(transverse, last), dot(first, last));
+    const lengthSegments = 16;
+    const widthSegments = 4;
+    const stride = widthSegments + 1;
+    const positions = [], normals = [], fractions = [], indices = [], boundary = [];
+    for (let row = 0; row <= lengthSegments; row += 1) {
+      const t = row / lengthSegments;
+      const centre = row === lengthSegments ? end : add(start, scale(edge, t));
+      const director = row === lengthSegments ? last : add(
+        scale(first, Math.cos(t * twist)), scale(transverse, Math.sin(t * twist)),
+      );
+      const normalAtCentre = cross(tangent, director);
+      for (let column = 0; column <= widthSegments; column += 1) {
+        const offset = halfWidth * (2 * column / widthSegments - 1);
+        positions.push(...add(centre, scale(director, offset)));
+        // Cross product of the derivatives of centre(t) + offset * director(t).
+        normals.push(...normalise(subtract(
+          scale(normalAtCentre, length), scale(tangent, offset * twist),
+        )));
+        fractions.push(t);
+        if (row < lengthSegments && column < widthSegments) {
+          const a = row * stride + column;
+          const b = a + stride;
+          indices.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      if (row < lengthSegments) {
+        const left = row * stride;
+        const right = left + widthSegments;
+        boundary.push(left, left + stride, right, right + stride);
+      }
+    }
+    return { positions, normals, fractions, indices, boundary };
   }
 
   function inferCycle(data) {
@@ -832,17 +975,7 @@
         this.sign,
         this.initialFrame,
       );
-      const lastVertex = configuration.vertices[configuration.vertices.length - 1];
-      const diagonal = [1, 0, 0, 0, this.sign, 0, 0, 0, this.sign];
-      const target = matrixMultiply(this.initialFrame, diagonal);
-      const lastFrame = configuration.frames[configuration.frames.length - 1];
-      const relative = matrixMultiply(transpose(target), lastFrame);
-      return [
-        ...lastVertex,
-        0.5 * (relative[7] - relative[5]),
-        0.5 * (relative[2] - relative[6]),
-        0.5 * (relative[3] - relative[1]),
-      ];
+      return closureData(configuration, this.sign).residual;
     }
 
     constraintJacobian(curvatures = this.curvatures, torsion = this.torsionAngle) {
@@ -989,6 +1122,104 @@
       return true;
     }
 
+    optimizationValue(objective) {
+      return objectiveValue(objective, this.curvatures, this.torsionAngle, this.sign);
+    }
+
+    /** Take one monotone projected-gradient step on the closed configuration space. */
+    optimizeStep(objective, direction) {
+      if (direction !== "min" && direction !== "max") {
+        throw new RangeError("Optimization direction must be min or max.");
+      }
+      const value = this.optimizationValue(objective);
+      const varyTorsion = objective === "torsion";
+      const base = curvatureAngles(this.curvatures);
+      if (varyTorsion) base.push(this.torsionAngle);
+      const closure = closureData(this.configuration, this.sign);
+      const jacobian = angleClosureJacobian(this.configuration, closure, this.sign, varyTorsion);
+      const gradient = objectiveGradient(objective, this.curvatures, this.sign);
+      const normalCorrection = leastNormCorrection(jacobian, matrixVector(jacobian, gradient));
+      const ascent = gradient.map((v, i) => v + normalCorrection[i]);
+      const slope = vectorNorm(ascent);
+      const tolerance = 2e-10;
+      if (slope <= 1e-8 * Math.max(1, vectorNorm(gradient))) {
+        const feasible = closure.nearTarget && vectorNorm(closure.residual) < tolerance;
+        const status = feasible ? "stationary" : "stalled";
+        return { status, value };
+      }
+
+      const sense = direction === "min" ? -1 : 1;
+      const unit = ascent.map((v) => sense * v / slope);
+      const accept = (curvatures, torsion, configuration, minimumGain) => {
+        const next = objectiveValue(objective, curvatures, torsion, this.sign);
+        if (!Number.isFinite(next) ||
+            sense * (next - value) <= Math.max(1e-12 * (1 + Math.abs(value)), minimumGain)) {
+          return null;
+        }
+        this.curvatures = curvatures;
+        this.torsionAngle = torsion;
+        this.configuration = configuration;
+        return { status: "advanced", value: next };
+      };
+      // The trust radius is an angle-coordinate distance in radians. Every
+      // trial, including the Newton restoration, stays local to the same chart.
+      let distance = Math.min(0.18, slope);
+      for (let attempt = 0; attempt < 15; attempt += 1, distance /= 2) {
+        let candidate = base.map((v, i) => v + distance * unit[i]);
+        let restoration = 0;
+        for (let iteration = 0; iteration < 10; iteration += 1) {
+          const torsion = varyTorsion ? candidate[this.n] : this.torsionAngle;
+          const angles = varyTorsion ? candidate.slice(0, this.n) : candidate;
+          if (!(torsion > 0 && torsion < Math.PI) ||
+              !angles.every((phi) => Math.abs(phi) < Math.PI)) break;
+          const curvatures = angles.map((phi) => 2 * Math.tan(phi / 2));
+          const configuration = reconstruct(curvatures, torsion, this.sign, this.initialFrame);
+          const trial = closureData(configuration, this.sign);
+          if (!trial.nearTarget) break;
+          // At a singular fibre a spurious linearized direction can have a
+          // quadratic closure defect. Shrinking that trial alone must not
+          // pass the feasibility test without actually reducing the defect.
+          const feasibilityTolerance = Math.min(tolerance, 1e-4 * distance ** 2);
+          if (vectorNorm(trial.residual) < feasibilityTolerance) {
+            const result = accept(curvatures, torsion, configuration, 1e-4 * distance * slope);
+            if (result) return result;
+            break;
+          }
+          const rows = angleClosureJacobian(configuration, trial, this.sign, varyTorsion);
+          const correction = leastNormCorrection(rows, trial.residual);
+          restoration += vectorNorm(correction);
+          if (!(restoration < distance / 2)) break;
+          candidate = candidate.map((v, i) => v + correction[i]);
+        }
+      }
+      // Even on singular fixed-torsion fibres the first mKdV orbit is
+      // feasible. E1 and E2 are constant on it, but quadratic bending can vary.
+      if (objective === "bending") {
+        const field = (kappa) => hierarchyField(kappa, 1, this.sign);
+        const initial = field(this.curvatures);
+        const weights = curvatureWeights(this.curvatures);
+        const rate = gradient.reduce((sum, v, i) => sum + v * initial[i] / weights[i], 0);
+        const speed = Math.max(...initial.map(Math.abs));
+        if (speed > 0 && Number.isFinite(speed) && Number.isFinite(rate) && rate !== 0) {
+          const step = sense * Math.sign(rate) * Math.min(0.05, 0.01 / speed);
+          const trial = rk4Trial(this.curvatures, field, step, initial);
+          if (trial.next) {
+            const configuration = reconstruct(
+              trial.next, this.torsionAngle, this.sign, this.initialFrame,
+            );
+            const restored = closureData(configuration, this.sign);
+            if (restored.nearTarget && vectorNorm(restored.residual) < tolerance) {
+              const result = accept(
+                trial.next, this.torsionAngle, configuration, 1e-4 * Math.abs(step * rate),
+              );
+              if (result) return result;
+            }
+          }
+        }
+      }
+      return { status: "stalled", value };
+    }
+
     vectorField(kind, order = 1, values = this.curvatures) {
       if (kind === "negative") {
         return negativeHierarchyField(values, order, this.torsionAngle, this.sign);
@@ -999,50 +1230,34 @@
     }
 
     advanceFlow(kind, order, requestedStep) {
-      if (kind === "negative" || kind === "sine-gordon") {
-        if (requestedStep === 0) return 0;
-        const accepted = adaptiveNegativeStep(
-          this.curvatures, (values) => this.vectorField(kind, order, values),
-          requestedStep,
-        );
-        this.curvatures = accepted.next;
-        this.flowTime += accepted.step;
-        this.update();
-        return accepted.step;
+      if (requestedStep === 0) return 0;
+      const start = this.curvatures;
+      const field = (values) => this.vectorField(kind, order, values);
+      const first = field(start);
+      const speed = Math.max(...first.map(Math.abs));
+      if (!Number.isFinite(speed) || !Number.isFinite(requestedStep)) {
+        throw new RangeError("The flow requires a finite velocity and time step.");
       }
-      const first = this.vectorField(kind, order);
-      const maximum = Math.max(...first.map(Math.abs), EPSILON);
-      const safeStep = Math.sign(requestedStep) * Math.min(
-        Math.abs(requestedStep),
-        0.018 / maximum,
+      const step = Math.sign(requestedStep) * Math.min(
+        Math.abs(requestedStep), speed === 0 ? Infinity : displacementLimit / speed,
       );
-      const substeps = Math.max(
-        1,
-        Math.min(8, Math.ceil((Math.abs(safeStep) * maximum) / 0.009)),
-      );
-      const step = safeStep / substeps;
-      for (let substep = 0; substep < substeps; substep += 1) {
-        const start = this.curvatures;
-        const k1 = this.vectorField(kind, order, start);
-        const atK2 = start.map(
-          (value, index) => value + 0.5 * step * k1[index],
-        );
-        const k2 = this.vectorField(kind, order, atK2);
-        const atK3 = start.map(
-          (value, index) => value + 0.5 * step * k2[index],
-        );
-        const k3 = this.vectorField(kind, order, atK3);
-        const atK4 = start.map((value, index) => value + step * k3[index]);
-        const k4 = this.vectorField(kind, order, atK4);
-        this.curvatures = start.map(
-          (value, index) => value +
-            (step / 6) *
-              (k1[index] + 2 * k2[index] + 2 * k3[index] + k4[index]),
-        );
+      let accepted;
+      if (kind !== "negative" && kind !== "sine-gordon") {
+        const substeps = Math.abs(step) * speed > displacementLimit / 2 ? 2 : 1;
+        let trial = { next: start };
+        for (let j = 0; j < substeps && trial.next; j += 1) {
+          const slope = j === 0 ? first : field(trial.next);
+          trial = rk4Trial(trial.next, field, step / substeps, slope, true);
+        }
+        if (trial.next) accepted = { next: trial.next, step };
       }
-      this.flowTime += safeStep;
+      accepted ??= adaptiveFlowStep(start, field, step, first);
+      const nextTime = this.flowTime + accepted.step;
+      if (!Number.isFinite(nextTime)) throw new RangeError("The flow time overflowed.");
+      this.curvatures = accepted.next;
+      this.flowTime = nextTime;
       this.update();
-      return safeStep;
+      return accepted.step;
     }
 
     diagnostics() {
@@ -1108,9 +1323,11 @@
     gaussWrithe,
     hierarchyField,
     inferCycle,
+    knotDisplayHalfWidth,
     negativeHierarchyField,
     reconstruct,
     recurrenceDiagnostics,
+    ribbonPlateMesh,
     secondHamiltonian,
     sineGordonField,
     twistedShift,

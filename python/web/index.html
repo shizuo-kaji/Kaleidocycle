@@ -93,7 +93,11 @@
       font-weight: 620;
       letter-spacing: 0.01em;
     }
-    .brand p { margin: 1px 0 0; color: var(--muted); font-size: 11px; }
+    #surfaceStyle {
+      display: block; width: auto; height: 30px; margin-top: 4px;
+      padding: 2px 6px; border-color: var(--line-strong);
+      font-size: 12px; color: var(--lime); pointer-events: auto;
+    }
 
     .view-tools {
       position: absolute;
@@ -199,30 +203,48 @@
       min-width: 0;
       height: 100%;
       overflow: hidden auto;
-      padding: 22px 20px 34px;
+      padding: 0 16px 24px;
       border-left: 1px solid var(--line);
       background: var(--panel);
       box-shadow: var(--shadow);
       scrollbar-width: thin;
       scrollbar-color: var(--line-strong) transparent;
     }
-    .panel-heading {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 12px;
-      margin: 0 2px 20px;
+    .studio-header {
+      margin: 0 -16px 14px;
+      padding: 16px 16px 0;
+      background: var(--panel-solid);
+      border-bottom: 1px solid var(--line);
     }
-    .eyebrow {
-      margin: 0 0 3px;
-      color: var(--lime);
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.13em;
-      text-transform: uppercase;
+    @media (min-width: 841px) and (min-height: 540px) {
+      .studio-header { position: sticky; top: 0; z-index: 3; }
+      .panel { scroll-padding-top: 170px; }
     }
-    .panel-heading h2 { margin: 0; font-size: 20px; font-weight: 570; }
-    .panel-heading .version { color: var(--faint); font: 10px ui-monospace, monospace; }
+    .studio-header .button-grid { margin: 8px 0; }
+    .studio-tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+    .studio-tabs button {
+      padding: 10px 4px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      color: var(--muted);
+    }
+    .studio-tabs button[aria-selected="true"] { border-color: var(--lime); color: var(--lime); }
+    .studio-tabs button:hover { color: var(--ink); }
+    .studio-tabs button:focus-visible, .panel [role="tabpanel"]:focus-visible,
+    .motion-options > summary:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
+    .motion-options { border-bottom: 1px solid var(--line); }
+    .motion-options > summary {
+      padding: 13px 2px;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .motion-options > summary::marker { color: var(--muted); }
+    .motion-options > summary small { float: right; color: var(--muted); font-weight: 400; }
+    .motion-options[open] { padding-bottom: 14px; }
 
     .card {
       margin: 0 0 12px;
@@ -328,6 +350,7 @@
       .library-head, .library-results { padding: 12px 14px; }
     }
     input[type="range"] { width: 100%; height: 18px; margin: 0; cursor: pointer; }
+    .rate-limits { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
     input[type="number"] {
       width: 100%;
       height: 36px;
@@ -467,7 +490,7 @@
       font: 500 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     .lab-info.error { color: var(--red); }
-    #analysisCanvas {
+    #analysisCanvas, #optimizerHistory {
       display: block;
       width: 100%;
       height: 196px;
@@ -476,6 +499,11 @@
       border-radius: 11px;
       background: var(--panel-solid);
     }
+    #optimizerHistory { height: 140px; }
+    .optimizer-fields { grid-template-columns: minmax(0, 1fr) 94px; }
+    .optimizer-fields select { padding-right: 4px; }
+    #optimizerStatus, #optimizerConstraint { color: var(--muted); }
+    .optimizer-readout { margin: 12px 0 0; }
 
     #helpOverlay {
       position: absolute;
@@ -542,7 +570,11 @@
         <div class="brand-mark">K</div>
         <div>
           <h1>Kaleidocycle Studio</h1>
-          <p>Constraint-aware integrable motion</p>
+          <select id="surfaceStyle" aria-label="Surface representation" title="Surface representation">
+            <option value="tetrahedra">Tetrahedra</option>
+            <option value="ribbon">Twisted ribbon</option>
+            <option value="print">Printable links</option>
+          </select>
         </div>
       </div>
 
@@ -581,196 +613,239 @@
     </main>
 
     <aside class="panel" aria-label="Kaleidocycle controls">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">Geometry laboratory</p>
-          <h2>Shape &amp; motion</h2>
+      <div class="studio-header">
+        <div class="label-line"><span>Current model</span><strong id="flowTime" title="Flow time">t = 0</strong></div>
+        <button type="button" class="library-launch" id="browseExamples" aria-haspopup="dialog"
+                aria-controls="exampleLibrary" disabled>
+          <span id="selectedExample">Loading…</span><span class="browse-label">Browse examples ›</span>
+        </button>
+        <div class="button-grid three control">
+          <button class="primary-button" id="playFlow" disabled>Run flow</button>
+          <button class="ghost-button" id="reverseFlow" disabled>Reverse</button>
+          <button class="ghost-button" id="stepFlow" disabled>Single step</button>
         </div>
-        <span class="version"></span>
+        <div class="studio-tabs" id="studioTabs" role="tablist" aria-label="Studio tools">
+          <button type="button" id="motionTab" role="tab" aria-selected="true" aria-controls="motionPanel" tabindex="0">Motion</button>
+          <button type="button" id="analysisTab" role="tab" aria-selected="false" aria-controls="analysisPanel" tabindex="-1">Analysis</button>
+          <button type="button" id="printTab" role="tab" aria-selected="false" aria-controls="printPanel" tabindex="-1">3D print</button>
+        </div>
       </div>
 
-      <section class="card">
-        <div class="card-title"><h3>Configuration</h3><span id="configurationTag">—</span></div>
-        <div class="control">
-          <div class="label-line">Current model</div>
-          <button type="button" class="library-launch" id="browseExamples" aria-haspopup="dialog"
-                  aria-controls="exampleLibrary" disabled>
-            <span id="selectedExample">Loading…</span><span class="browse-label">Browse examples ›</span>
-          </button>
-        </div>
-        <div class="button-grid control">
-          <button class="ghost-button" id="openFile">Open JSON…</button>
-          <button class="ghost-button" id="exportFile">Export JSON</button>
-        </div>
-        <input id="fileInput" type="file" accept=".json,application/json" hidden>
-        <p class="model-description" id="modelDescription"></p>
-        <div class="example-comment" id="commentPreview" hidden></div>
-        <details class="comment-editor" id="commentEditor">
-          <summary>Edit example comment</summary>
-          <textarea id="exampleComment" aria-label="Example comment" aria-describedby="commentHelp" rows="4"></textarea>
-          <div id="commentHelp">Use $…$ for inline math or $$…$$ for a displayed equation. Export JSON to save.</div>
-        </details>
-        <div class="chips" id="modelChips"></div>
-      </section>
-
-      <section class="card">
-        <div class="card-title"><h3>Model lab</h3><span>Exact families</span></div>
-        <div class="segmented" role="tablist" aria-label="Family">
-          <button id="labCriticalTab" class="active" role="tab" aria-selected="true">Critical circle</button>
-          <button id="labKnotTab" role="tab" aria-selected="false">Torus knot</button>
-        </div>
-        <div id="labCritical">
+      <div id="motionPanel" role="tabpanel" aria-labelledby="motionTab" tabindex="0">
+        <section class="card">
+          <div class="card-title"><h3>Integrable flow</h3></div>
           <label class="control">
-            <span class="label-line"><span>Hinges N</span><strong id="labNValue">9</strong></span>
-            <input id="labN" type="range" min="6" max="60" step="1" value="9">
+            <span class="label-line"><span>Flow family</span></span>
+            <select id="flowKind">
+              <option value="hierarchy">Positive mKdV hierarchy</option>
+              <option value="negative" data-anti-oriented>Negative hierarchy</option>
+              <option value="sine-gordon" data-anti-oriented>Semi-discrete sine–Gordon</option>
+            </select>
           </label>
-          <div class="field-grid control">
-            <label><span class="label-line"><span>Winding m</span></span><select id="labWinding" aria-label="Winding m"></select></label>
-            <label><span class="label-line"><span>Closing index j</span></span><select id="labLevel" aria-label="Closing index j"></select></label>
-          </div>
-          <label class="switch-row control"><span>Mirror dual (μ ↦ π − μ)</span><input id="labMirror" type="checkbox"></label>
-        </div>
-        <div id="labKnot" hidden>
-          <div class="field-grid control">
-            <label><span class="label-line"><span>Cells M (N = 3M)</span></span><select id="labCells" aria-label="Cells M"></select></label>
-            <label><span class="label-line"><span>Turns</span></span><select id="labTurns" aria-label="Turns"></select></label>
-          </div>
-          <label class="switch-row control"><span>Mirror dual</span><input id="labKnotMirror" type="checkbox"></label>
-        </div>
-        <p class="lab-info" id="labInfo"></p>
-        <div class="button-grid control">
-          <button class="primary-button" id="labGenerate">Generate</button>
-          <button class="ghost-button" id="labPrincipal" title="The global torsion minimum for this N">Principal family</button>
-        </div>
-        <label class="control" id="phaseControl">
-          <span class="label-line"><span>Phase on the critical circle</span><strong id="phaseValue">—</strong></span>
-          <input id="phase" type="range" min="0" max="1" step="0.0005" value="0" disabled>
-        </label>
-        <p class="hint">cn families κₙ = A cn(ω + nδ; k) close at the moduli where the closing angle Θ(k) = −2πj. The phase ω moves exactly along the critical circle.</p>
-      </section>
+          <label class="control" id="orderControl">
+            <span class="label-line"><span>Hierarchy order</span><strong id="flowOrderValue">X¹</strong></span>
+            <input id="flowOrder" type="range" min="1" max="8" step="1" value="1">
+          </label>
+          <label class="control">
+            <span class="label-line"><span>Animation rate</span><strong id="flowRateValue">1.00×</strong></span>
+            <input id="flowRate" type="range" min="-7" max="5" step="0.25" value="0"
+                   aria-label="Animation rate" aria-valuetext="1.00×" list="flowRateMarks">
+            <datalist id="flowRateMarks"><option value="0"></option></datalist>
+            <span class="rate-limits" aria-hidden="true"><span>1/128×</span><span>32×</span></span>
+          </label>
 
-      <section class="card">
-        <div class="card-title"><h3>Integrable flow</h3><span id="flowTime">t = 0</span></div>
-        <label class="control">
-          <span class="label-line"><span>Flow family</span></span>
-          <select id="flowKind">
-            <option value="hierarchy">Positive mKdV hierarchy</option>
-            <option value="negative" data-anti-oriented>Negative hierarchy</option>
-            <option value="sine-gordon" data-anti-oriented>Semi-discrete sine–Gordon</option>
-          </select>
-        </label>
-        <label class="control" id="orderControl">
-          <span class="label-line"><span>Hierarchy order</span><strong id="flowOrderValue">X¹</strong></span>
-          <input id="flowOrder" type="range" min="1" max="8" step="1" value="1">
-        </label>
-        <label class="control">
-          <span class="label-line"><span>Animation rate</span><strong id="flowRateValue">1.00×</strong></span>
-          <input id="flowRate" type="range" min="0.15" max="3" step="0.05" value="1">
-        </label>
-        <div class="button-grid three control">
-          <button class="primary-button" id="playFlow">Run flow</button>
-          <button class="ghost-button" id="reverseFlow">Reverse</button>
-          <button class="ghost-button" id="stepFlow">Single step</button>
-        </div>
-        <p class="hint" id="flowHint"></p>
-      </section>
+          <label class="control" id="phaseControl" hidden>
+            <span class="label-line"><span>Phase on the critical circle</span><strong id="phaseValue">—</strong></span>
+            <input id="phase" type="range" min="0" max="1" step="0.0005" value="0" disabled>
+          </label>
+          <p class="hint" id="flowHint"></p>
+        </section>
 
-      <section class="card">
-        <div class="card-title"><h3>Interactive geometry</h3><span id="editState">Ready</span></div>
-        <label class="control">
-          <span class="label-line"><span>Torsion angle μ</span><strong id="torsionValue">—</strong></span>
-          <input id="torsion" type="range" min="0.2" max="2.94" step="0.002">
-        </label>
-        <div class="button-grid three control">
-          <button class="ghost-button" id="resetShape">Reset shape</button>
-          <button class="ghost-button" id="setInitial">Use as initial</button>
-          <button class="ghost-button" id="mirrorShape" title="Mirror duality B[n] ↦ (−1)ⁿ B[n] (M)">Mirror</button>
-        </div>
-        <p class="hint">Pull a highlighted centre-line vertex to move the shape. <em>Mirror</em> applies B[n] ↦ (−1)ⁿB[n]: μ ↦ π − μ, σ ↦ (−1)ᴺσ and SL ↦ N/2 − SL.</p>
-      </section>
-
-      <section class="card" id="printCard">
-        <div class="card-title"><h3>3D print</h3><span id="printTag">Off</span></div>
-        <label class="switch-row control" title="Replace the tetrahedra by the printable twisted-plate links; they follow the flow, the phase slider and editing (P)"><span>Show printable links</span><input id="printShow" type="checkbox"></label>
-        <div class="field-grid print-grid control">
-          <label><span class="label-line"><span>Ribbon width (mm)</span></span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
-          <label><span class="label-line"><span>Edge length (mm)</span></span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
-          <label><span class="label-line"><span>Plate thickness (mm)</span></span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
-          <label><span class="label-line"><span>Hinges</span></span><select id="printHinge" aria-label="Hinges"><option value="pin">Pins</option><option value="cone">Snap-in cones</option></select></label>
-        </div>
-        <label class="switch-row control"><span>Captive print-in-place ring</span><input id="printRing" type="checkbox"></label>
-        <details class="print-fit control">
-          <summary>Hinge fit (tune after a test print)</summary>
-          <div class="field-grid print-grid">
-            <label title="Radial clearance between the pin corners and the bores of the bottom knuckles, which hold the pin. Raise it if the pin does not go in; lower it if the pin slides out."><span class="label-line"><span>Pin hold (mm)</span></span><input id="printPinFit" type="number" min="-0.3" max="0.5" step="0.01"></label>
-            <label title="Radial clearance between the pin corners and the bores of the top knuckles, which turn on the pin. Raise it if the hinge turns stiffly."><span class="label-line"><span>Pin turn (mm)</span></span><input id="printPinTurn" type="number" min="0" max="0.6" step="0.01"></label>
-            <label title="Axial gap between neighbouring knuckles. Empty: 0.4 mm for pins, 0.2 mm for cones."><span class="label-line"><span>Knuckle gap (mm)</span></span><input id="printKnuckleGap" type="number" min="0" max="2" step="0.05" placeholder="auto"></label>
-            <label title="Clearance between the knuckles and the plate edge bridged over them."><span class="label-line"><span>Plate-edge gap (mm)</span></span><input id="printEdgeGap" type="number" min="0" max="2" step="0.05"></label>
+        <details class="motion-options">
+          <summary>Model information &amp; files</summary>
+          <div class="label-line" id="configurationTag">—</div>
+          <div class="button-grid control">
+            <button class="ghost-button" id="openFile">Open JSON…</button>
+            <button class="ghost-button" id="exportFile">Export JSON</button>
           </div>
+          <input id="fileInput" type="file" accept=".json,application/json" hidden>
+          <p class="model-description" id="modelDescription"></p>
+          <div class="example-comment" id="commentPreview" hidden></div>
+          <details class="comment-editor" id="commentEditor">
+            <summary>Edit example comment</summary>
+            <textarea id="exampleComment" aria-label="Example comment" aria-describedby="commentHelp" rows="4"></textarea>
+            <div id="commentHelp">Use $…$ for inline math or $$…$$ for a displayed equation. Export JSON to save.</div>
+          </details>
+          <div class="chips" id="modelChips"></div>
         </details>
-        <p class="lab-info" id="printInfo">The geometry engine loads on first use.</p>
-        <div class="button-grid three control">
-          <button class="primary-button" id="printPlate" title="All links and their pins laid out around the centre of a 256 mm bed, as 3MF">Print plate</button>
-          <button class="ghost-button" id="printLink" title="One link as STL">Link STL</button>
-          <button class="ghost-button" id="printAssembly" title="The assembled ring in its current pose, as STL">Assembly</button>
-        </div>
-        <div class="button-grid control">
-          <button class="ghost-button" id="printCheck" title="Trace one cycle of the selected flow and measure the gaps between links that do not share a hinge">Check contacts</button>
-          <button class="ghost-button" id="printClosest" disabled title="Move the ring to the pose of the closest approach found by the check">Closest pose</button>
-        </div>
-        <p class="hint" id="printStatus">Links are twisted plates joined by hinge pins, as in <em>CADModelGeneration.ipynb</em>. All N links share the current torsion μ. STEP files need the Python package.</p>
-      </section>
 
-      <section class="card">
-        <div class="card-title"><h3>Analysis</h3><span id="analysisTag">Live</span></div>
-        <div class="segmented three" role="tablist" aria-label="Analysis view">
-          <button id="analysisProfile" class="active" role="tab" aria-selected="true">Curvature</button>
-          <button id="analysisPortrait" role="tab" aria-selected="false">Phase plane</button>
-          <button id="analysisClosing" role="tab" aria-selected="false">Closing Θ(k)</button>
-        </div>
-        <canvas id="analysisCanvas" aria-label="Analysis plot"></canvas>
-        <p class="hint" id="analysisHint"></p>
-      </section>
+        <details class="motion-options">
+          <summary>Model lab</summary>
+          <div class="segmented" role="tablist" aria-label="Family">
+            <button id="labCriticalTab" class="active" role="tab" aria-selected="true">Critical circle</button>
+            <button id="labKnotTab" role="tab" aria-selected="false">Torus knot</button>
+          </div>
+          <div id="labCritical">
+            <label class="control">
+              <span class="label-line"><span>Hinges N</span><strong id="labNValue">9</strong></span>
+              <input id="labN" type="range" min="6" max="60" step="1" value="9">
+            </label>
+            <div class="field-grid control">
+              <label><span class="label-line"><span>Winding m</span></span><select id="labWinding" aria-label="Winding m"></select></label>
+              <label><span class="label-line"><span>Closing index j</span></span><select id="labLevel" aria-label="Closing index j"></select></label>
+            </div>
+            <label class="switch-row control"><span>Mirror dual (μ ↦ π − μ)</span><input id="labMirror" type="checkbox"></label>
+          </div>
+          <div id="labKnot" hidden>
+            <div class="field-grid control">
+              <label><span class="label-line"><span>Cells M (N = 3M)</span></span><select id="labCells" aria-label="Cells M"></select></label>
+              <label><span class="label-line"><span>Turns</span></span><select id="labTurns" aria-label="Turns"></select></label>
+            </div>
+            <label class="switch-row control"><span>Mirror dual</span><input id="labKnotMirror" type="checkbox"></label>
+          </div>
+          <p class="lab-info" id="labInfo"></p>
+          <div class="button-grid control">
+            <button class="primary-button" id="labGenerate">Generate</button>
+            <button class="ghost-button" id="labPrincipal" title="The global torsion minimum for this N">Principal family</button>
+          </div>
 
-      <section class="card">
-        <div class="card-title"><h3>Diagnostics</h3><span>Live</span></div>
-        <div class="metrics">
-          <div class="metric"><span>Closure error</span><strong id="metricClosure">—</strong></div>
-          <div class="metric"><span>Monodromy error</span><strong id="metricMonodromy">—</strong></div>
-          <div class="metric"><span>Hamiltonian E₁</span><strong id="metricE1">—</strong></div>
-          <div class="metric"><span>Hamiltonian E₂</span><strong id="metricE2">—</strong></div>
-          <div class="metric" title="Gauss writhe; undefined at self-contact"><span class="math-label">Wr</span><strong id="metricWr">—</strong></div>
-          <div class="metric" title="Normalised self-linking SL = Wr + Nμ/(2π); 2·SL is the number of half-twists. Half-integer for anti-oriented cycles; undefined at self-contact"><span class="math-label">SL = Wr + Nμ/2π</span><strong id="metricLk">—</strong></div>
-          <div class="metric" title="Torsion angle as a multiple of π"><span class="math-label">μ / π</span><strong id="metricTorsion">—</strong></div>
-          <div class="metric" title="Relative residual of the stationary recurrence D(κₙ₋₁ + κₙ₊₁) = λκₙ with λ = 2cos μ + E₂/N; zero exactly at torsion-critical configurations"><span>Criticality</span><strong id="metricCritical">—</strong></div>
-        </div>
-      </section>
+          <p class="hint">cn families κₙ = A cn(ω + nδ; k) close at the moduli where the closing angle Θ(k) = −2πj. The phase ω moves exactly along the critical circle.</p>
+        </details>
 
-      <section class="card">
-        <div class="card-title"><h3>Appearance</h3><span>Display</span></div>
-        <label class="control">
-          <span class="label-line"><span>Colouring</span></span>
-          <select id="colourMode" aria-label="Colouring">
-            <option value="gradient">Gradient along the ring</option>
-            <option value="curvature">Curvature κₙ (diverging)</option>
-            <option value="alternating">Alternating links</option>
-            <option value="mono">Single colour</option>
-          </select>
-        </label>
-        <label class="control">
-          <span class="label-line"><span>Ribbon width</span><strong id="widthValue">0.70</strong></span>
-          <input id="ribbonWidth" type="range" min="0.2" max="1.15" step="0.01" value="0.7">
-        </label>
-        <label class="control">
-          <span class="label-line"><span>Surface opacity</span><strong id="opacityValue">0.86</strong></span>
-          <input id="surfaceOpacity" type="range" min="0.25" max="1" step="0.01" value="0.86">
-        </label>
-        <label class="switch-row control"><span>Show centre-line</span><input id="showCentreline" type="checkbox" checked></label>
-        <label class="switch-row"><span>Show hinge axes</span><input id="showHinges" type="checkbox" checked></label>
-        <label class="switch-row"><span>Show editing handles</span><input id="showHandles" type="checkbox" checked></label>
-        <label class="switch-row" title="Display each frame by the rotation closest to the previous one, so a motion is shown without its rigid drift"><span>Remove rigid drift</span><input id="stabilise" type="checkbox" checked></label>
-      </section>
+        <details class="motion-options">
+          <summary>Interactive geometry <small id="editState">Ready</small></summary>
+          <label class="control">
+            <span class="label-line"><span>Torsion angle μ</span><strong id="torsionValue">—</strong></span>
+            <input id="torsion" type="range" min="0.2" max="2.94" step="0.002">
+          </label>
+          <div class="button-grid three control">
+            <button class="ghost-button" id="resetShape">Reset shape</button>
+            <button class="ghost-button" id="setInitial">Use as initial</button>
+            <button class="ghost-button" id="mirrorShape" title="Mirror duality B[n] ↦ (−1)ⁿ B[n] (M)">Mirror</button>
+          </div>
+          <p class="hint">Pull a highlighted centre-line vertex to move the shape. <em>Mirror</em> applies B[n] ↦ (−1)ⁿB[n]: μ ↦ π − μ, σ ↦ (−1)ᴺσ and SL ↦ N/2 − SL.</p>
+        </details>
 
+        <details class="motion-options">
+          <summary>Appearance</summary>
+          <label class="control">
+            <span class="label-line"><span>Colouring</span></span>
+            <select id="colourMode" aria-label="Colouring">
+              <option value="gradient">Gradient along the ring</option>
+              <option value="curvature">Curvature κₙ (diverging)</option>
+              <option value="alternating">Alternating links</option>
+              <option value="mono">Single colour</option>
+            </select>
+          </label>
+          <label class="control">
+            <span class="label-line"><span>Ribbon half-width</span><strong id="widthValue">0.70</strong></span>
+            <input id="ribbonWidth" type="range" min="0.2" max="1.15" step="0.01" value="0.7">
+            <span class="hint" id="knotWidthHint" hidden>Fitted to the link spacing and hinge angles in the loaded pose.</span>
+          </label>
+          <label class="control">
+            <span class="label-line"><span>Surface opacity</span><strong id="opacityValue">0.86</strong></span>
+            <input id="surfaceOpacity" type="range" min="0.25" max="1" step="0.01" value="0.86">
+          </label>
+          <label class="switch-row control"><span>Show centre-line</span><input id="showCentreline" type="checkbox" checked></label>
+          <label class="switch-row"><span>Show hinge axes</span><input id="showHinges" type="checkbox" checked></label>
+          <label class="switch-row"><span>Show editing handles</span><input id="showHandles" type="checkbox" checked></label>
+          <label class="switch-row" title="Display each frame by the rotation closest to the previous one, so a motion is shown without its rigid drift"><span>Remove rigid drift</span><input id="stabilise" type="checkbox" checked></label>
+        </details>
+      </div>
+
+      <div id="analysisPanel" role="tabpanel" aria-labelledby="analysisTab" tabindex="0" hidden>
+        <section class="card" aria-labelledby="optimizerTitle">
+          <div class="card-title">
+            <h3 id="optimizerTitle">Shape optimisation</h3>
+            <span id="optimizerStatus" role="status">Ready</span>
+          </div>
+          <div class="field-grid optimizer-fields">
+            <label><span class="label-line">Objective</span>
+              <select id="optimizerObjective">
+                <option value="e1">E₁ · Bending energy</option>
+                <option value="bending">Quadratic bending Σφ²</option>
+                <option value="e2">E₂ · Second Hamiltonian</option>
+                <option value="torsion">Torsion μ (rad)</option>
+              </select>
+            </label>
+            <label><span class="label-line">Direction</span>
+              <select id="optimizerDirection">
+                <option value="min">Minimise</option>
+                <option value="max">Maximise</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint" id="optimizerConstraint"></p>
+          <div class="button-grid control">
+            <button type="button" class="primary-button" id="optimizerRun" disabled>Start optimisation</button>
+            <button type="button" class="ghost-button" id="optimizerRestore" disabled>Restore start</button>
+          </div>
+          <div class="label-line optimizer-readout">
+            <span>Objective value <strong id="optimizerValue">—</strong></span>
+            <span>Steps <strong id="optimizerIterations">0</strong></span>
+          </div>
+          <canvas id="optimizerHistory" role="img" aria-label="Objective history by step" hidden></canvas>
+          <p class="hint" id="optimizerNote" hidden></p>
+        </section>
+        <section class="card">
+          <div class="card-title"><h3>Plots</h3><span id="analysisTag">Live</span></div>
+          <div class="segmented three" role="tablist" aria-label="Analysis view">
+            <button id="analysisProfile" class="active" role="tab" aria-selected="true">Curvature</button>
+            <button id="analysisPortrait" role="tab" aria-selected="false">Phase plane</button>
+            <button id="analysisClosing" role="tab" aria-selected="false">Closing Θ(k)</button>
+          </div>
+          <canvas id="analysisCanvas" aria-label="Analysis plot"></canvas>
+          <p class="hint" id="analysisHint"></p>
+        </section>
+
+        <section class="card">
+          <div class="card-title"><h3>Diagnostics</h3><span>Live</span></div>
+          <div class="metrics">
+            <div class="metric"><span>Closure error</span><strong id="metricClosure">—</strong></div>
+            <div class="metric"><span>Monodromy error</span><strong id="metricMonodromy">—</strong></div>
+            <div class="metric"><span>Hamiltonian E₁</span><strong id="metricE1">—</strong></div>
+            <div class="metric"><span>Hamiltonian E₂</span><strong id="metricE2">—</strong></div>
+            <div class="metric" title="Gauss writhe; undefined at self-contact"><span class="math-label">Wr</span><strong id="metricWr">—</strong></div>
+            <div class="metric" title="Normalised self-linking SL = Wr + Nμ/(2π); 2·SL is the number of half-twists. Half-integer for anti-oriented cycles; undefined at self-contact"><span class="math-label">SL = Wr + Nμ/2π</span><strong id="metricLk">—</strong></div>
+            <div class="metric" title="Torsion angle as a multiple of π"><span class="math-label">μ / π</span><strong id="metricTorsion">—</strong></div>
+            <div class="metric" title="Relative residual of the stationary recurrence D(κₙ₋₁ + κₙ₊₁) = λκₙ with λ = 2cos μ + E₂/N; zero exactly at torsion-critical configurations"><span>Criticality</span><strong id="metricCritical">—</strong></div>
+          </div>
+        </section>
+      </div>
+
+      <div id="printPanel" role="tabpanel" aria-labelledby="printTab" tabindex="0" hidden>
+        <section class="card" id="printCard">
+          <div class="card-title"><h3>Printable links</h3><span id="printTag">Off</span></div>
+          <label class="switch-row control" title="Preview the printable links on the current ring (P)"><span>Show printable links</span><input id="printShow" type="checkbox"></label>
+          <div class="field-grid print-grid control">
+            <label><span class="label-line"><span>Ribbon width (mm)</span></span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
+            <label><span class="label-line"><span>Edge length (mm)</span></span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
+            <label><span class="label-line"><span>Plate thickness (mm)</span></span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
+            <label><span class="label-line"><span>Hinges</span></span><select id="printHinge" aria-label="Hinges"><option value="pin">Pins</option><option value="cone">Snap-in cones</option></select></label>
+          </div>
+          <label class="switch-row control"><span>Captive print-in-place ring</span><input id="printRing" type="checkbox"></label>
+          <details class="print-fit control">
+            <summary>Hinge fit (tune after a test print)</summary>
+            <div class="field-grid print-grid">
+              <label title="Radial clearance between the pin corners and the bores of the bottom knuckles, which hold the pin. Raise it if the pin does not go in; lower it if the pin slides out."><span class="label-line"><span>Pin hold (mm)</span></span><input id="printPinFit" type="number" min="-0.3" max="0.5" step="0.01"></label>
+              <label title="Radial clearance between the pin corners and the bores of the top knuckles, which turn on the pin. Raise it if the hinge turns stiffly."><span class="label-line"><span>Pin turn (mm)</span></span><input id="printPinTurn" type="number" min="0" max="0.6" step="0.01"></label>
+              <label title="Axial gap between neighbouring knuckles. Empty: 0.4 mm for pins, 0.2 mm for cones."><span class="label-line"><span>Knuckle gap (mm)</span></span><input id="printKnuckleGap" type="number" min="0" max="2" step="0.05" placeholder="auto"></label>
+              <label title="Clearance between the knuckles and the plate edge bridged over them."><span class="label-line"><span>Plate-edge gap (mm)</span></span><input id="printEdgeGap" type="number" min="0" max="2" step="0.05"></label>
+            </div>
+          </details>
+          <p class="lab-info" id="printInfo">The geometry engine loads on first use.</p>
+          <div class="button-grid three control">
+            <button class="primary-button" id="printPlate" title="All links and their pins laid out around the centre of a 256 mm bed, as 3MF">Print plate</button>
+            <button class="ghost-button" id="printLink" title="One link as STL">Link STL</button>
+            <button class="ghost-button" id="printAssembly" title="The assembled ring in its current pose, as STL">Assembly</button>
+          </div>
+          <div class="button-grid control">
+            <button class="ghost-button" id="printCheck" title="Trace one cycle of the selected flow and measure the gaps between links that do not share a hinge">Check contacts</button>
+            <button class="ghost-button" id="printClosest" disabled title="Move the ring to the pose of the closest approach found by the check">Closest pose</button>
+          </div>
+          <p class="hint" id="printStatus">Links are twisted plates joined by hinge pins, as in <em>CADModelGeneration.ipynb</em>. All N links share the current torsion μ. STEP files need the Python package.</p>
+        </section>
+      </div>
     </aside>
   </div>
 
@@ -800,6 +875,7 @@
   <script src="vendor/katex.min.js"></script>
   <script src="vendor/katex-auto-render.min.js"></script>
   <script src="example-library.js"></script>
+  <script src="optimizer-ui.js"></script>
   <script src="viewer.js"></script>
 </body>
 </html>

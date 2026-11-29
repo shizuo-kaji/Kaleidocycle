@@ -77,6 +77,7 @@
     analysisCanvas: element("analysisCanvas"),
     analysisHint: element("analysisHint"),
     analysisTag: element("analysisTag"),
+    surfaceStyle: element("surfaceStyle"),
     colourMode: element("colourMode"),
     ribbonWidth: element("ribbonWidth"),
     widthValue: element("widthValue"),
@@ -246,6 +247,7 @@
     checking: false,
     modelRef: null,
   };
+  let geometricSurface = "tetrahedra";
   let lastDisplay = null;
 
   let model;
@@ -254,6 +256,8 @@
   let currentSampleKey = "";
   let running = false;
   let direction = 1;
+  const flowTimePerSecond = 0.55;
+  const maxSolverStep = 0.008;
   let lastFrameTime = performance.now();
   let projectionCounter = 0;
   let pendingTorsion = null;
@@ -270,6 +274,26 @@
   let currentCircle = null;
   let currentPhase = 0;
   let generatedSource = null;
+  // The exact family and catalogue invariants describe the source configuration.
+  let optimizedPose = false;
+  let initialPoseOptimized = false;
+  let optimizationStartWasOptimized = false;
+  const optimizer = window.KaleidocycleOptimizer.create({
+    getModel: () => model,
+    onStart(isResume) {
+      setRunning(false);
+      pendingPhase = null;
+      pendingTorsion = null;
+      if (!isResume) optimizationStartWasOptimized = optimizedPose;
+    },
+    onChange() { showOptimizationPose(true); },
+    onRestore() { showOptimizationPose(optimizationStartWasOptimized); },
+  });
+  const ordinaryWidth = {
+    min: controls.ribbonWidth.min, max: controls.ribbonWidth.max,
+    step: controls.ribbonWidth.step, value: controls.ribbonWidth.value,
+  };
+  let knotWidthLimit = null;
 
   // Display-only rotation that removes rigid drift (raw → displayed).
   let displayRotation = IDENTITY.slice();
@@ -443,6 +467,8 @@
   function rebuildGeometry() {
     if (!model) return;
     const positions = [];
+    const normals = [];
+    const indices = [];
     const colours = [];
     const edgePositions = [];
     const hingePositions = [];
@@ -452,6 +478,8 @@
     const points = display.points.map(threeVector);
     const binormals = display.binormals.map(threeVector);
     const width = Number(controls.ribbonWidth.value);
+    const showPrint = printState.enabled && Boolean(printState.unit);
+    const showRibbon = geometricSurface === "ribbon" && !showPrint;
     // Root-mean-square curvature: typical values saturate the diverging map.
     const curvatureScale = Math.max(
       0.1,
@@ -476,6 +504,29 @@
       // Vertex colours are linear; the palette is specified in sRGB.
       const vertexColours = linkColours(index, curvatureScale).map((colour) =>
         colour.clone().convertSRGBToLinear());
+      hingePositions.push(...vertices[0].toArray(), ...vertices[1].toArray());
+      if (showRibbon) {
+        const patch = Mathematics.ribbonPlateMesh(
+          display.points[index], display.points[index + 1],
+          display.binormals[index], display.binormals[index + 1], width,
+        );
+        const base = positions.length / 3;
+        positions.push(...patch.positions);
+        normals.push(...patch.normals);
+        indices.push(...patch.indices.map((vertex) => base + vertex));
+        const colour = new THREE.Color();
+        for (const t of patch.fractions) {
+          colour.lerpColors(vertexColours[0], vertexColours[2], t);
+          colours.push(colour.r, colour.g, colour.b);
+        }
+        for (const vertex of patch.boundary) {
+          const offset = 3 * vertex;
+          edgePositions.push(
+            patch.positions[offset], patch.positions[offset + 1], patch.positions[offset + 2],
+          );
+        }
+        continue;
+      }
       triangleIndices.forEach((triangle) => {
         triangle.forEach((vertexIndex) => {
           positions.push(...vertices[vertexIndex].toArray());
@@ -486,10 +537,6 @@
       edgeIndices.forEach(([a, b]) => {
         edgePositions.push(...vertices[a].toArray(), ...vertices[b].toArray());
       });
-      hingePositions.push(
-        ...vertices[0].toArray(),
-        ...vertices[1].toArray(),
-      );
     }
 
     const surfaceGeometry = new THREE.BufferGeometry();
@@ -501,7 +548,12 @@
       "color",
       new THREE.Float32BufferAttribute(colours, 3),
     );
-    surfaceGeometry.computeVertexNormals();
+    if (showRibbon) {
+      surfaceGeometry.setIndex(indices);
+      surfaceGeometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    } else {
+      surfaceGeometry.computeVertexNormals();
+    }
     surfaceGeometry.computeBoundingSphere();
     replaceGeometry(mesh, surfaceGeometry);
 
@@ -531,8 +583,11 @@
       handle.userData.vertex = handleGroup.children.length;
       handleGroup.add(handle);
     }
+    const handleScale = knotWidthLimit === null ? 1
+      : Math.min(1, 0.6 * width / handleGeometry.parameters.radius);
     handleGroup.children.forEach((handle, index) => {
       handle.position.copy(points[index]);
+      handle.scale.setScalar(handleScale);
       handle.material =
         index === pointerState.hovered || index === pointerState.vertex
           ? handleHotMaterial
@@ -542,7 +597,8 @@
     hinges.visible = controls.hinges.checked;
     handleGroup.visible = controls.handles.checked;
     surfaceMaterial.opacity = Number(controls.opacity.value);
-    const showPrint = printState.enabled && Boolean(printState.unit);
+    // Give the double-sided ribbon a small depth offset in the shadow map.
+    keyLight.shadow.bias = showRibbon ? -0.0003 : 0;
     mesh.visible = !showPrint;
     edges.visible = !showPrint;
     printGroup.visible = showPrint;
@@ -796,9 +852,20 @@
   function setPrintEnabled(enabled) {
     printState.enabled = enabled;
     controls.printShow.checked = enabled;
+    controls.surfaceStyle.value = enabled ? "print" : geometricSurface;
     if (enabled) {
       setPrintTag(printState.unit ? "Live" : "Loading…");
-      ensurePrintUnit().catch((error) => console.error(error));
+      ensurePrintUnit().then((unit) => {
+        if (!unit && printState.enabled) {
+          setPrintEnabled(false);
+          toast(printState.error || "Could not build the printable links.");
+        }
+      }).catch((error) => {
+        if (printState.enabled) {
+          setPrintEnabled(false);
+          toast(error.message);
+        }
+      });
     } else {
       setPrintTag(printState.unit ? "Ready" : "Off");
     }
@@ -1012,6 +1079,7 @@
     if (!printState.closestState) return;
     setRunning(false);
     model.restore(printState.closestState);
+    optimizer.reset();
     currentCircle = null;
     updatePhaseControl();
     rebuildGeometry();
@@ -1301,7 +1369,7 @@
     });
     context.stroke();
     context.lineWidth = 1;
-    const active = currentCircle && currentCircle.n === n &&
+    const active = !optimizedPose && currentCircle && currentCircle.n === n &&
       currentCircle.family.winding === winding ? currentCircle.level : 0;
     roots.forEach((k, index) => {
       const [x, y] = toScreen(k, -2 * Math.PI * (index + 1));
@@ -1322,7 +1390,7 @@
   }
 
   function drawAnalysis() {
-    if (!model) return;
+    if (!model || element("analysisPanel").hidden) return;
     if (analysisMode === "portrait") drawPortrait();
     else if (analysisMode === "closing") drawClosing();
     else drawProfile();
@@ -1367,7 +1435,7 @@
   }
 
   function updateAbout() {
-    const metadata = modelMetadata || {};
+    const metadata = optimizedPose ? {} : modelMetadata;
     controls.comment.value = model.comment;
     renderComment();
     controls.description.textContent = metadata.description || "";
@@ -1468,6 +1536,7 @@
   // ---------------------------------------------------------------------
 
   function setRunning(next) {
+    if (next) optimizer.reset();
     running = Boolean(next);
     controls.play.textContent = running ? "Pause flow" : "Run flow";
     controls.play.classList.toggle("running", running);
@@ -1483,6 +1552,11 @@
     return `mKdV X(${order})`;
   }
 
+  function playbackRate() {
+    // Equal slider distances represent equal ratios; zero is normal speed.
+    return 2 ** controls.flowRate.valueAsNumber;
+  }
+
   function updateFlowControls() {
     const kind = controls.flowKind.value;
     const hierarchy = kind !== "sine-gordon";
@@ -1491,7 +1565,12 @@
     controls.orderControl.setAttribute("aria-hidden", String(!hierarchy));
     controls.flowOrderValue.textContent = kind === "negative"
       ? flowLabel() : `X(${controls.flowOrder.value})`;
-    controls.flowRateValue.textContent = `${Number(controls.flowRate.value).toFixed(2)}×`;
+    const rate = playbackRate();
+    const rateLabel = rate < 1 && Number.isInteger(controls.flowRate.valueAsNumber)
+      ? `1/${1 / rate}×`
+      : `${rate < 0.1 ? rate.toPrecision(2) : rate.toFixed(2)}×`;
+    controls.flowRateValue.textContent = rateLabel;
+    controls.flowRate.setAttribute("aria-valuetext", rateLabel);
     const hints = {
       hierarchy: "The flows X(j) commute and conserve E₁, E₂, μ and closure. " +
         "On a critical circle X(1) moves exactly along the phase circle.",
@@ -1506,7 +1585,8 @@
   }
 
   function updatePhaseControl() {
-    const enabled = Boolean(currentCircle);
+    const enabled = Boolean(currentCircle) && !optimizedPose;
+    element("phaseControl").hidden = !enabled;
     controls.phase.disabled = !enabled;
     if (!enabled) {
       controls.phaseValue.textContent = "—";
@@ -1538,10 +1618,74 @@
     }
   }
 
+  function updateWidthLabel() {
+    const width = Number(controls.ribbonWidth.value);
+    controls.widthValue.textContent = knotWidthLimit === null ? width.toFixed(2) : width.toPrecision(3);
+  }
+
+  function syncTorsionSlider() {
+    const angle = model.torsionAngle;
+    controls.torsion.min = String(Math.min(angle, Math.max(0.08, angle - 0.5)));
+    controls.torsion.max = String(Math.max(angle, Math.min(Math.PI - 0.08, angle + 0.5)));
+    controls.torsion.value = String(angle);
+  }
+
+  function showOptimizationPose(isOptimized) {
+    if (optimizedPose !== isOptimized) {
+      optimizedPose = isOptimized;
+      updateAbout();
+      const source = generatedSource ? "generated" : currentSampleMirror ? "mirror" :
+        currentSampleKey ? sampleSource : "file";
+      element("configurationTag").textContent = `N = ${model.n} · ${isOptimized ? "optimized" : source}`;
+    }
+    if (printState.closestState || printState.contacts.size) {
+      printState.contacts.clear();
+      printState.closestState = null;
+      controls.printClosest.disabled = true;
+      setPrintStatus("Run the contact check for this shape.");
+    }
+    projectionCounter = 0;
+    syncTorsionSlider();
+    updatePhaseControl();
+    rebuildGeometry();
+  }
+
+  function fitModelWidth() {
+    const slider = controls.ribbonWidth;
+    const isKnotFamily = modelMetadata.family_parameters?.family === "torus_knot";
+    knotWidthLimit = isKnotFamily ? Math.min(
+      Number(ordinaryWidth.max),
+      Mathematics.knotDisplayHalfWidth(model.configuration.vertices, model.torsionAngle),
+    ) : null;
+    element("knotWidthHint").hidden = !isKnotFamily;
+    slider.disabled = knotWidthLimit === 0;
+    if (knotWidthLimit === null) {
+      Object.assign(slider, ordinaryWidth);
+    } else if (knotWidthLimit === 0) {
+      Object.assign(slider, { min: "0", max: "0", step: "any", value: "0" });
+    } else {
+      // Keep the thumb usable even when the safe half-width is below 0.001.
+      const step = 10 ** (Math.floor(Math.log10(knotWidthLimit)) - 2);
+      const max = Math.floor(knotWidthLimit / step) * step;
+      Object.assign(slider, {
+        min: String(step), max: max.toPrecision(3), step: String(step),
+        value: String(Math.min(Number(ordinaryWidth.value), max)),
+      });
+    }
+    updateWidthLabel();
+  }
+
   function loadData(data, name, sampleKey = "", options = {}) {
     try {
       setRunning(false);
       model = new Mathematics.Model(data);
+      optimizedPose = false;
+      initialPoseOptimized = false;
+      optimizer.reset();
+      pendingTorsion = null;
+      pendingPhase = null;
+      pendingDragTarget = null;
+      projectionCounter = 0;
       modelMetadata = { ...(data.metadata || {}) };
       alternateMirrorComment = options.alternateComment ?? "";
       currentSampleKey = sampleKey;
@@ -1551,6 +1695,7 @@
         : options.circle;
       currentPhase = options.phase ?? Number(modelMetadata.family_parameters?.phase ?? 0);
       generatedSource = options.generated || null;
+      fitModelWidth();
       element("commentEditor").open = false;
       displayRotation = IDENTITY.slice();
       displayReference = null;
@@ -1565,12 +1710,7 @@
       if (controls.flowKind.selectedOptions[0].disabled) {
         controls.flowKind.value = "hierarchy";
       }
-      const torsionRadius = 0.5;
-      controls.torsion.min = String(Math.max(0.08, model.torsionAngle - torsionRadius));
-      controls.torsion.max = String(
-        Math.min(Math.PI - 0.08, model.torsionAngle + torsionRadius),
-      );
-      controls.torsion.value = String(model.torsionAngle);
+      syncTorsionSlider();
       element("selectedExample").textContent = sampleKey
         ? friendlyName(sampleKey, data) : modelMetadata.label || currentFileName;
       element("configurationTag").textContent = `N = ${model.n} · ${
@@ -1579,6 +1719,9 @@
       element("cycleStatus").textContent =
         `K${model.n} · ${model.sign === 1 ? "oriented" : "anti-oriented"}`;
       element("editState").textContent = "Ready";
+      for (const button of [controls.play, controls.reverse, controls.step]) {
+        button.disabled = false;
+      }
       pointerState.vertex = -1;
       pointerState.hovered = -1;
       updateFlowControls();
@@ -1825,33 +1968,34 @@
   function mirrorModel() {
     if (!model) return;
     const hingesNow = Families.mirrorHinges(model.hinges());
+    const sourceMetadata = optimizedPose ? {} : modelMetadata;
     const metadata = {
-      kind: modelMetadata.kind,
-      label: modelMetadata.label?.startsWith("Mirror of ")
-        ? modelMetadata.label.slice("Mirror of ".length)
-        : `Mirror of ${modelMetadata.label || model.name}`,
+      kind: sourceMetadata.kind,
+      label: sourceMetadata.label?.startsWith("Mirror of ")
+        ? sourceMetadata.label.slice("Mirror of ".length)
+        : `Mirror of ${sourceMetadata.label || model.name}`,
       description:
         "Mirror duality B[n] ↦ (−1)ⁿB[n] of the previous configuration: " +
         "μ ↦ π − μ, σ ↦ (−1)ᴺσ and SL ↦ N/2 − SL.",
       generated_in: "Kaleidocycle Studio",
     };
-    if (Array.isArray(modelMetadata.hessian_inertia)) {
-      const [positive, negative, zero] = modelMetadata.hessian_inertia;
+    if (Array.isArray(sourceMetadata.hessian_inertia)) {
+      const [positive, negative, zero] = sourceMetadata.hessian_inertia;
       metadata.hessian_inertia = [negative, positive, zero];
     }
-    if (modelMetadata.knot) {
-      metadata.knot = modelMetadata.knot.endsWith(" (mirror image)")
-        ? modelMetadata.knot.replace(" (mirror image)", "")
-        : `${modelMetadata.knot} (mirror image)`;
+    if (sourceMetadata.knot) {
+      metadata.knot = sourceMetadata.knot.endsWith(" (mirror image)")
+        ? sourceMetadata.knot.replace(" (mirror image)", "")
+        : `${sourceMetadata.knot} (mirror image)`;
     }
-    if (modelMetadata.family_parameters?.family === "torus_knot") {
+    if (sourceMetadata.family_parameters?.family === "torus_knot") {
       metadata.family_parameters = {
         ...modelMetadata.family_parameters,
         mirror: !modelMetadata.family_parameters.mirror,
       };
     }
     let circle = null;
-    if (currentCircle) {
+    if (currentCircle && !optimizedPose) {
       circle = Families.criticalCircle(
         currentCircle.n,
         currentCircle.family.winding,
@@ -1870,10 +2014,10 @@
       };
     }
     const mirrored = !(generatedSource?.mirror || currentSampleMirror);
-    const source = generatedSource
+    const source = generatedSource && !optimizedPose
       ? { ...generatedSource, mirror: !generatedSource.mirror }
       : null;
-    const sampleKey = currentSampleKey;
+    const sampleKey = optimizedPose ? "" : currentSampleKey;
     const ok = loadData(
       { name: `${model.name}_mirror`, n: model.n, hinges: hingesNow, metadata,
         comment: alternateMirrorComment },
@@ -1975,12 +2119,29 @@
     pointer.x = ((event.clientX - rectangle.left) / rectangle.width) * 2 - 1;
     pointer.y = -((event.clientY - rectangle.top) / rectangle.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
+    return rectangle;
   }
 
   function pickHandle(event) {
     if (!controls.handles.checked) return null;
-    pointerCoordinates(event);
-    return raycaster.intersectObjects(handleGroup.children, false)[0] || null;
+    const rect = pointerCoordinates(event);
+    const hit = raycaster.intersectObjects(handleGroup.children, false)[0];
+    if (hit || knotWidthLimit === null) return hit?.object || null;
+    // Small knot handles still have a screen-space target for dragging.
+    let nearest = null;
+    let bestDistance = (event.pointerType === "touch" ? 10 : 6) ** 2;
+    for (const handle of handleGroup.children) {
+      const point = handle.position.clone().project(camera);
+      if (point.z < -1 || point.z > 1) continue;
+      const dx = (point.x - pointer.x) * rect.width / 2;
+      const dy = (point.y - pointer.y) * rect.height / 2;
+      const distance = dx * dx + dy * dy;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        nearest = handle;
+      }
+    }
+    return nearest;
   }
 
   renderer.domElement.addEventListener("pointerdown", (event) => {
@@ -1992,10 +2153,11 @@
     pointerState.y = event.clientY;
     if (hit) {
       setRunning(false);
+      optimizer.reset();
       pointerState.mode = "vertex";
-      pointerState.vertex = hit.object.userData.vertex;
+      pointerState.vertex = hit.userData.vertex;
       const normal = camera.getWorldDirection(new THREE.Vector3());
-      pointerState.plane.setFromNormalAndCoplanarPoint(normal, hit.object.position);
+      pointerState.plane.setFromNormalAndCoplanarPoint(normal, hit.position);
       renderer.domElement.style.cursor = "grabbing";
       element("editState").textContent = `Moving vertex ${pointerState.vertex}`;
       rebuildGeometry();
@@ -2029,7 +2191,7 @@
       return;
     }
     const hit = pickHandle(event);
-    const nextHovered = hit ? hit.object.userData.vertex : -1;
+    const nextHovered = hit ? hit.userData.vertex : -1;
     if (nextHovered !== pointerState.hovered) {
       pointerState.hovered = nextHovered;
       renderer.domElement.style.cursor = hit ? "grab" : "default";
@@ -2130,7 +2292,7 @@
   controls.comment.addEventListener("input", () => {
     if (!model) return;
     model.comment = controls.comment.value;
-    if (currentSampleKey && !currentSampleMirror) {
+    if (currentSampleKey && !currentSampleMirror && !optimizedPose) {
       samples[currentSampleKey].comment = model.comment;
     }
     renderComment();
@@ -2138,17 +2300,27 @@
 
   controls.export.addEventListener("click", () => {
     const payload = model.toJSON();
-    payload.metadata = { ...payload.metadata, ...modelMetadata, ...{
+    const metadata = optimizedPose
+      ? { optimized_from: model.name, source_metadata: modelMetadata.source_metadata ?? modelMetadata }
+      : { ...payload.metadata, ...modelMetadata };
+    payload.metadata = {
+      ...metadata,
       name: payload.metadata.name,
       n: payload.metadata.n,
       oriented: payload.metadata.oriented,
       edited_in: "Kaleidocycle Studio",
-    } };
+    };
     download(
       new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
       `${currentFileName}_edited.json`,
     );
     toast("The current constrained configuration was exported.");
+  });
+
+  controls.surfaceStyle.addEventListener("change", () => {
+    const style = controls.surfaceStyle.value;
+    if (style !== "print") geometricSurface = style;
+    setPrintEnabled(style === "print");
   });
 
   if (Print) {
@@ -2181,6 +2353,8 @@
     controls.printClosest.addEventListener("click", showClosestPose);
   } else {
     controls.printCard.hidden = true;
+    element("printTab").hidden = true;
+    controls.surfaceStyle.querySelector('option[value="print"]').hidden = true;
   }
 
   controls.capture.addEventListener("click", () => {
@@ -2244,7 +2418,8 @@
     const link = window.location.href;
     try {
       await navigator.clipboard.writeText(link);
-      toast("A link to this model was copied.");
+      toast(optimizedPose ? "Copied the starting model link. Export JSON to save this pose."
+        : "A link to this model was copied.");
     } catch (error) {
       window.prompt("Copy this link:", link);
     }
@@ -2269,23 +2444,81 @@
   // Panel controls
   // ---------------------------------------------------------------------
 
-  function advanceSelectedFlow(step) {
+  const studioTabs = Array.from(element("studioTabs").querySelectorAll('[role="tab"]'))
+    .filter((tab) => !tab.hidden);
+
+  function selectStudioTab(nextTab) {
+    for (const tab of studioTabs) {
+      const selected = tab === nextTab;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      element(tab.getAttribute("aria-controls")).hidden = !selected;
+    }
+    nextTab.closest(".panel").scrollTop = 0;
+    if (nextTab.id === "analysisTab") {
+      drawAnalysis();
+      optimizer.resize();
+    } else {
+      optimizer.pause();
+    }
+  }
+
+  for (const [index, tab] of studioTabs.entries()) {
+    tab.addEventListener("click", () => selectStudioTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      const count = studioTabs.length;
+      const targetIndex = {
+        ArrowLeft: (index + count - 1) % count,
+        ArrowRight: (index + 1) % count,
+        Home: 0,
+        End: count - 1,
+      }[event.key];
+      if (targetIndex === undefined) return;
+      event.preventDefault();
+      const next = studioTabs[targetIndex];
+      next.focus();
+      selectStudioTab(next);
+    });
+  }
+
+  function advanceSelectedFlow(target, maxCalls, deadline = Infinity) {
+    const kind = controls.flowKind.value;
+    const order = Number(controls.flowOrder.value);
+    const sign = Math.sign(target);
+    let remaining = Math.abs(target);
+    let advanced = 0;
     try {
-      model.advanceFlow(controls.flowKind.value, Number(controls.flowOrder.value), step);
-      return true;
+      for (let call = 0; call < maxCalls && remaining > 0; call += 1) {
+        if (call > 0 && performance.now() >= deadline) break;
+        const requested = sign * Math.min(maxSolverStep, remaining);
+        const accepted = model.advanceFlow(kind, order, requested);
+        if (!(accepted * sign > 0) || !Number.isFinite(accepted)) {
+          throw new RangeError("The flow could not advance at this precision.");
+        }
+        advanced += accepted;
+        remaining -= Math.abs(accepted);
+        projectionCounter += 1;
+        if (projectionCounter === 12) {
+          projectionCounter = 0;
+          model.project(2);
+        }
+      }
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       setRunning(false);
       toast(error.message);
-      return false;
     }
+    return advanced;
   }
 
   function stepFlow() {
     setRunning(false);
-    const requested = direction * Number(controls.flowRate.value) * 0.0012;
-    if (!advanceSelectedFlow(requested)) return;
+    optimizer.reset();
+    const requested = direction * playbackRate() * 0.0012;
+    const calls = Math.ceil(Math.abs(requested) / maxSolverStep);
+    if (!advanceSelectedFlow(requested, calls)) return;
     model.project(3);
+    projectionCounter = 0;
     rebuildGeometry();
   }
 
@@ -2298,10 +2531,9 @@
   function resetShape() {
     setRunning(false);
     model.restore();
-    controls.torsion.value = String(model.torsionAngle);
+    optimizer.reset();
     currentPhase = Number(modelMetadata.family_parameters?.phase ?? currentPhase);
-    updatePhaseControl();
-    rebuildGeometry();
+    showOptimizationPose(initialPoseOptimized);
     toast("The initial configuration was restored.");
   }
 
@@ -2314,13 +2546,16 @@
 
   controls.torsion.addEventListener("input", () => {
     setRunning(false);
+    optimizer.reset();
     pendingTorsion = Number(controls.torsion.value);
     controls.torsionValue.textContent = `${pendingTorsion.toFixed(4)} rad`;
     element("editState").textContent = "Solving…";
   });
   controls.resetShape.addEventListener("click", resetShape);
   controls.setInitial.addEventListener("click", () => {
+    optimizer.reset();
     model.initialState = model.snapshot();
+    initialPoseOptimized = optimizedPose;
     model.flowTime = 0;
     updateDiagnostics();
     toast("The current shape is now the initial configuration.");
@@ -2348,8 +2583,9 @@
     generateFromLab();
   });
   controls.phase.addEventListener("input", () => {
-    if (!currentCircle) return;
+    if (!currentCircle || optimizedPose) return;
     setRunning(false);
+    optimizer.reset();
     pendingPhase = Number(controls.phase.value);
   });
   controls.phase.addEventListener("change", writeHash);
@@ -2359,7 +2595,8 @@
 
   controls.colourMode.addEventListener("change", rebuildGeometry);
   controls.ribbonWidth.addEventListener("input", () => {
-    controls.widthValue.textContent = Number(controls.ribbonWidth.value).toFixed(2);
+    if (knotWidthLimit === null) ordinaryWidth.value = controls.ribbonWidth.value;
+    updateWidthLabel();
     rebuildGeometry();
   });
   controls.opacity.addEventListener("input", () => {
@@ -2379,7 +2616,7 @@
     if (tag === "SELECT" || tag === "TEXTAREA") return;
     if (tag === "INPUT" && target.type !== "range" && target.type !== "checkbox") return;
     const key = event.key;
-    if (key === " " && tag !== "BUTTON" && target.type !== "checkbox") {
+    if (key === " " && tag !== "BUTTON" && tag !== "SUMMARY" && target.type !== "checkbox") {
       event.preventDefault();
       setRunning(!running);
     } else if (key === ".") stepFlow();
@@ -2415,6 +2652,7 @@
   const resizeObserver = new ResizeObserver(() => {
     resizeRenderer();
     drawAnalysis();
+    optimizer.resize();
   });
   resizeObserver.observe(viewport);
 
@@ -2452,11 +2690,15 @@
       model.dragVertex(pointerState.vertex, target);
       rebuildGeometry();
     }
-    if (running && elapsed > 0 &&
-        advanceSelectedFlow(direction * Number(controls.flowRate.value) * elapsed * 0.055)) {
-      projectionCounter += 1;
-      if (projectionCounter % 12 === 0) model.project(2);
-      rebuildGeometry();
+    optimizer.tick();
+    if (running && elapsed > 0) {
+      const scaledElapsed = playbackRate() * elapsed;
+      // Allow up to ten solver calls per 60 Hz frame at 1×, proportionally more at higher rates.
+      const maxCalls = Math.min(96, Math.ceil(600 * scaledElapsed));
+      const target = direction * flowTimePerSecond * scaledElapsed;
+      if (advanceSelectedFlow(target, maxCalls, performance.now() + 6)) {
+        rebuildGeometry();
+      }
     }
     if (autoRotate && pointerState.mode !== "orbit" && elapsed > 0) {
       cameraState.yaw += elapsed * 0.32;

@@ -1,0 +1,188 @@
+/* Shape optimisation controls and objective history for Kaleidocycle Studio. */
+(function initialiseOptimizer(global) {
+  "use strict";
+
+  const iterationLimit = 500;
+  const format = (value, digits = 8) => Number(value.toPrecision(digits)).toString();
+
+  function drawHistory(canvas, values) {
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    if (!width || !height || !values.length) return;
+    const ratio = Math.min(global.devicePixelRatio || 1, 2);
+    const pixels = Math.round(width * ratio), lines = Math.round(height * ratio);
+    if (canvas.width !== pixels) canvas.width = pixels;
+    if (canvas.height !== lines) canvas.height = lines;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.font = "10px ui-monospace, monospace";
+    const low = Math.min(...values), high = Math.max(...values);
+    const precision = low !== high && format(low, 5) === format(high, 5) ? 10 : 5;
+    const left = Math.max(ctx.measureText(format(low, precision)).width,
+      ctx.measureText(format(high, precision)).width) + 12;
+    const right = width - 12, top = 14, bottom = height - 24;
+    const count = values.length - 1;
+    const x = (i) => left + (right - left) * i / Math.max(1, count);
+    const y = (value) => high === low ? (top + bottom) / 2 :
+      bottom - (bottom - top) * (value - low) / (high - low);
+
+    ctx.fillStyle = "#a9b8ad";
+    ctx.strokeStyle = "rgba(169,184,173,0.25)";
+    ctx.lineWidth = 1;
+    ctx.textAlign = "right";
+    for (const value of high === low ? [low] : [high, low]) {
+      const level = y(value);
+      ctx.fillText(format(value, precision), left - 5, level + 3);
+      ctx.beginPath();
+      ctx.moveTo(left, level);
+      ctx.lineTo(right, level);
+      ctx.stroke();
+    }
+    ctx.textAlign = "left";
+    ctx.fillText("0", left, height - 6);
+    ctx.textAlign = "center";
+    ctx.fillText("Accepted step", (left + right) / 2, height - 6);
+    if (count) {
+      ctx.textAlign = "right";
+      ctx.fillText(String(count), right, height - 6);
+    }
+    ctx.strokeStyle = "#a2dfb1";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x(0), y(values[0]));
+    for (let i = 1; i <= count; i += 1) ctx.lineTo(x(i), y(values[i]));
+    ctx.stroke();
+    ctx.fillStyle = "#c9f28c";
+    ctx.beginPath();
+    ctx.arc(x(count), y(values[count]), 3, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+
+  function create({ getModel, onStart, onChange, onRestore }) {
+    const el = (id) => document.getElementById(id);
+    const panel = el("analysisPanel");
+    const objective = el("optimizerObjective"), direction = el("optimizerDirection");
+    const run = el("optimizerRun"), restore = el("optimizerRestore");
+    const status = el("optimizerStatus"), note = el("optimizerNote");
+    const constraint = el("optimizerConstraint");
+    const value = el("optimizerValue"), iterations = el("optimizerIterations");
+    const canvas = el("optimizerHistory");
+    let state = "Ready", start = null, history = [];
+    let lastCurvatures, lastTorsion;
+
+    function render() {
+      const model = getModel();
+      const active = state === "Running";
+      if (status.textContent !== state) status.textContent = state;
+      run.textContent = active ? "Pause" : state === "Paused" ? "Resume" : "Start optimisation";
+      run.classList.toggle("running", active);
+      run.disabled = !model;
+      objective.disabled = direction.disabled = active;
+      restore.disabled = !start || start.model !== model;
+      const current = history.length ? history.at(-1) : model?.optimizationValue(objective.value);
+      value.textContent = Number.isFinite(current) ? format(current) : "—";
+      constraint.textContent = !model ? "" : objective.value === "torsion"
+        ? "The common torsion angle varies on the closed ring."
+        : `Torsion is fixed at μ = ${format(model.torsionAngle, 6)} rad.`;
+      lastCurvatures = model?.curvatures;
+      lastTorsion = model?.torsionAngle;
+      const count = Math.max(0, history.length - 1);
+      iterations.textContent = String(count);
+      canvas.hidden = !history.length;
+      if (history.length) {
+        canvas.setAttribute("aria-label",
+          objective.selectedOptions[0].text + " from " + format(history[0]) +
+          " at step 0 to " + format(current) + " at step " + count);
+        drawHistory(canvas, history);
+      }
+    }
+
+    function reset() {
+      state = "Ready";
+      start = null;
+      history = [];
+      note.hidden = true;
+      render();
+    }
+
+    function pause() {
+      if (state === "Running") {
+        state = "Paused";
+        render();
+      }
+    }
+
+    function toggle() {
+      if (state === "Running") return pause();
+      const model = getModel();
+      if (!model) return;
+      const resume = state === "Paused" && start?.model === model;
+      onStart(resume);
+      if (!resume) {
+        start = { model, pose: model.snapshot(), flowTime: model.flowTime };
+        history = [model.optimizationValue(objective.value)];
+      }
+      state = "Running";
+      note.hidden = true;
+      render();
+    }
+
+    function tick() {
+      if (state !== "Running") {
+        if (!history.length && !panel.hidden) {
+          const model = getModel();
+          if (lastCurvatures !== model?.curvatures || lastTorsion !== model?.torsionAngle) render();
+        }
+        return;
+      }
+      const model = getModel();
+      if (model !== start.model) return reset();
+      let result;
+      try {
+        result = model.optimizeStep(objective.value, direction.value);
+      } catch (cause) {
+        state = "Stalled";
+        note.textContent = cause.message;
+        note.classList.add("error");
+        note.hidden = false;
+        render();
+        return;
+      }
+      if (result.status === "advanced") {
+        history.push(result.value);
+        if (history.length - 1 >= iterationLimit) state = "Iteration limit";
+        onChange();
+      } else {
+        state = result.status === "stationary" ? "Stationary" : "Stalled";
+        note.textContent = state === "Stationary"
+          ? "The constrained gradient is zero within tolerance."
+          : "The search found no improving step within the closure tolerance.";
+        note.classList.remove("error");
+        note.hidden = false;
+      }
+      render();
+    }
+
+    run.addEventListener("click", toggle);
+    restore.addEventListener("click", () => {
+      if (!start || getModel() !== start.model) return reset();
+      start.model.restore(start.pose);
+      start.model.flowTime = start.flowTime;
+      onRestore();
+      reset();
+    });
+    for (const select of [objective, direction]) {
+      select.addEventListener("change", () => {
+        // Keep the previous starting pose available until the next run begins.
+        state = "Ready";
+        history = [];
+        note.hidden = true;
+        render();
+      });
+    }
+    render();
+    return { tick, reset, pause, resize: render };
+  }
+
+  global.KaleidocycleOptimizer = Object.freeze({ create });
+})(window);

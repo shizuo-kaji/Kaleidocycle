@@ -107,15 +107,19 @@ export_json(cycle, "classic_k6.json")
 
 インストールしたパッケージから `python -m kaleidocycle.web` を実行すると，
 同梱の Studio がブラウザで開きます．組み込み例の読込み・コメントの数式表示・JSON の保存はオフラインでも利用できます．
+模型の左上で **Twisted ribbon** を選ぶと，ヒンジ間を一定幅のねじれた板でつないだ帯を表示します．
 反周期の例 `generic_k8_nonoriented` を開き，**Flow family** で **Negative hierarchy** を選ぶと，
 **Hierarchy order** で第1負流（sine–Gordon）から第8負流まで切り替えられます．
+**Motion → Animation rate** では再生速度を 1/128× から 32× まで調節できます．
+**Analysis → Shape optimisation** では，今の形から曲げエネルギー E₁，曲げ角の二乗和，第2ハミルトニアン E₂，または共通捩率角 μ を局所的に最小化・最大化できます．
+エネルギーの探索では μ を固定します．各ステップの形と目的関数の推移を同時に表示し，一時停止・再開・開始時の形への復元ができます．
 
 **[Kaleidocycle Studio をブラウザで開く](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
 [`web/`](web/) には，可積分階層によるアニメーションと，閉じた定捩率カライドサイクルの拘束付き編集のための
 three.js スタジオがあります．Model lab では楕円関数の臨界円，直角円，トーラス結び目のリングを
-ブラウザ上で厳密に構成でき，Analysis カードには曲率の分布，QRT 位相平面，閉じ角 `Theta(k)` のグラフを表示します．
-3D print カードでは [`cad.py`](src/kaleidocycle/cad.py) の印刷用ねじれ板リンクをブラウザ上で作り，
+ブラウザ上で厳密に構成でき，Analysis タブには曲率の分布，QRT 位相平面，閉じ角 `Theta(k)` のグラフを表示します．
+3D print タブでは [`cad.py`](src/kaleidocycle/cad.py) の印刷用ねじれ板リンクをブラウザ上で作り，
 組み上げたリングをフローで動かし，STL と 3MF の印刷プレートを保存し，運動を通してリンクの接触を検査できます．
 HTTP で配信すると，組み込みメニューはノートブックが `load_sample()` で読むのと同じ
 `data/kaleidocycles/` の JSON ファイルを読み込みます．

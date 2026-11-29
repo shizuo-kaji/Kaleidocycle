@@ -111,6 +111,7 @@ the project environment.
 
 Run `python -m kaleidocycle.web` after installation to open the bundled
 Studio. The examples, mathematical comments and JSON export work offline.
+Choose **Twisted ribbon** in the viewport to see the band twist between hinges.
 Open `generic_k8_nonoriented` and choose **Negative hierarchy** under **Flow
 family**. The order slider selects flows 1 through 8 on this ring, starting
 with sine–Gordon.
@@ -120,8 +121,8 @@ with sine–Gordon.
 [`web/`](web/) contains a three.js studio for the integrable hierarchy and
 constrained editing of closed constant-torsion kaleidocycles. Its Model lab
 builds exact elliptic critical circles, right-angle circles and torus-knot
-rings in the browser, and its Analysis card plots the curvature profile, the
-QRT phase plane and the closing angle `Theta(k)`. Its 3D print card builds the
+rings in the browser, and its Analysis tab plots the curvature profile, the
+QRT phase plane and the closing angle `Theta(k)`. Its 3D print tab builds the
 printable twisted-plate links of [`cad.py`](src/kaleidocycle/cad.py) in the
 browser, animates the assembled ring with the flow, saves STL and 3MF print
 plates, and checks the links for contacts through the motion. When it is

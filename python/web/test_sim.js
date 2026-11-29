@@ -27,6 +27,63 @@ const close = (actual, expected, tolerance = 2e-11) => {
 assert.deepEqual(K.twistedShift([1, 2, 3, 4], 1, -1), [2, 3, 4, -1]);
 assert.deepEqual(K.twistedShift([1, 2, 3, 4], -1, -1), [-4, 1, 2, 3]);
 
+// Opposite sides constrain the square at small torsion; the joints dominate at large torsion.
+const square = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]];
+close([K.knotDisplayHalfWidth(square, 0.5), K.knotDisplayHalfWidth(square, -3)], [0.375, 0.25]);
+const sharpSeam = [[0, 0, 0], [2, 0, 0], [2, 0.2, 0], [0, 0, 0]];
+close([K.knotDisplayHalfWidth(sharpSeam, 1)], [0.75 * 0.2 / (Math.sqrt(1.01) + 1)]);
+assert.equal(K.knotDisplayHalfWidth(sharpSeam, 0), Infinity);
+assert.equal(K.knotDisplayHalfWidth(
+  [[-1, 0, 0], [1, 0, 0], [-1, -1e-9, 0], [1, 1e-9, 0], [-1, 0, 0]], 1,
+), 0);
+
+// An obtuse twist must follow the signed hinge directions through the midpoint.
+const xyz = (values, vertex) => values.slice(3 * vertex, 3 * vertex + 3);
+for (const angle of [-3 * Math.PI / 4, 3 * Math.PI / 4]) {
+  const ribbon = K.ribbonPlateMesh(
+    [2, 1, 0], [2, 1, 3], [1, 0, 0], [Math.cos(angle), Math.sin(angle), 0], 0.6,
+  );
+  const columns = ribbon.fractions.findIndex((t) => t > 0);
+  ribbon.fractions.forEach((t, i) => {
+    const offset = 0.6 * (2 * (i % columns) / (columns - 1) - 1);
+    const cos = Math.cos(t * angle), sin = Math.sin(t * angle);
+    close(xyz(ribbon.positions, i), [2 + offset * cos, 1 + offset * sin, 3 * t]);
+    const normal = [-3 * sin, 3 * cos, -offset * angle];
+    close(xyz(ribbon.normals, i), normal.map((x) => x / Math.hypot(...normal)));
+  });
+  const strips = ribbon.fractions.length / columns - 1;
+  assert.equal(ribbon.indices.length, 6 * strips * (columns - 1));
+  assert.equal(ribbon.boundary.length, 4 * strips);
+  for (let row = 0; row < strips; row += 1) {
+    const a = row * columns;
+    assert.deepEqual(ribbon.boundary.slice(4 * row, 4 * row + 4), [
+      a, a + columns, a + columns - 1, a + 2 * columns - 1,
+    ]);
+  }
+}
+
+for (const name of ["generic_k9_oriented.json", "generic_k8_nonoriented.json"]) {
+  const ring = new K.Model(fixture(name));
+  const points = ring.displayVertices();
+  const hinges = ring.hinges();
+  const plates = points.slice(0, -1).map((point, i) =>
+    K.ribbonPlateMesh(point, points[i + 1], hinges[i], hinges[i + 1], 0.7));
+  for (let i = 0; i < plates.length; i += 1) {
+    const plate = plates[i], next = plates[(i + 1) % ring.n];
+    const seam = plate.fractions.indexOf(1);
+    const columns = plate.fractions.length - seam;
+    for (let j = 0; j < columns; j += 1) {
+      const nextColumn = i === ring.n - 1 && ring.sign === -1 ? columns - 1 - j : j;
+      close(xyz(plate.positions, seam + j), xyz(next.positions, nextColumn));
+    }
+  }
+  const first = plates[0];
+  const midColumn = Math.floor(first.fractions.findIndex((t) => t > 0) / 2);
+  const incoming = xyz(first.normals, first.fractions.indexOf(1) + midColumn);
+  const outgoing = xyz(plates[1].normals, midColumn);
+  assert.ok(Math.hypot(...incoming.map((x, i) => x - outgoing[i])) > 0.01);
+}
+
 const curvature = [0.3, -0.8, 1.2, 0.1, -0.4, 0.7];
 close(K.hierarchyField(curvature, 1, -1), [
   -0.051125, 0.522, 0.612, -0.802, 0.312, 0.056125,
@@ -118,6 +175,32 @@ const previousTime = continuum.flowTime;
 assert.throws(() => continuum.advanceFlow("negative", 2, Number.MIN_VALUE), /precision/);
 assert.deepEqual(continuum.snapshot(), previousState);
 assert.equal(continuum.flowTime, previousTime);
+
+// Even positive fields nearly vanish on this right-angle crossing, but their
+// transverse derivatives grow rapidly. Check several steps in each direction.
+const crossedRing = new K.Model(fixture("right_angle_k10_crossed.json"));
+const crossedInitial = crossedRing.diagnostics();
+for (const order of [6, 8, 10]) {
+  for (const requested of [-0.008, 0.008]) {
+    crossedRing.restore();
+    let time = 0;
+    for (let i = 0; i < 12; i += 1) {
+      const step = crossedRing.advanceFlow("hierarchy", order, requested);
+      assert.ok(step / requested > 0 && step / requested < 1);
+      time += step;
+    }
+    assert.equal(crossedRing.flowTime, time);
+    const result = crossedRing.diagnostics();
+    assert.ok(result.closure < 1e-9 && result.monodromy < 1e-9);
+    close([result.hamiltonian1, result.hamiltonian2],
+      [crossedInitial.hamiltonian1, crossedInitial.hamiltonian2]);
+  }
+}
+const crossedState = crossedRing.snapshot();
+const crossedTime = crossedRing.flowTime;
+assert.throws(() => crossedRing.advanceFlow("hierarchy", 10, Infinity), /finite/);
+assert.deepEqual(crossedRing.snapshot(), crossedState);
+assert.equal(crossedRing.flowTime, crossedTime);
 
 const model = new K.Model(fixture("generic_k15_noncritical.json"));
 const annotated = new K.Model({ ...model.toJSON(), comment: String.raw`曲率 $\kappa_n$` });
@@ -255,6 +338,13 @@ assert.equal(F.closingLevelCount(9, 3), 1);
 // Explicit torus-knot ring: SL = cells * turns, and its mirror.
 const knot = exact(F.torusKnotHinges(5, 2));
 assert.equal(knot.sign, 1);
+for (const [cells, turns] of [[5, 2], [15, 7]]) {
+  for (const mirror of [false, true]) {
+    const generated = exact(F.torusKnotHinges(cells, turns, { mirror }));
+    const width = K.knotDisplayHalfWidth(generated.displayVertices(), generated.torsionAngle);
+    assert.ok(width > 0 && width < 0.7);
+  }
+}
 close([knot.diagnostics().linking], [10], 1e-10);
 assert.ok(knot.curvatures.every((value) => value > 0));
 const knotMirror = exact(F.torusKnotHinges(5, 2, { mirror: true }));
@@ -270,6 +360,81 @@ close(moving.curvatures, principal.family.curvatures(2.0), 1e-10);
 
 // The generic sample is far from the critical locus.
 assert.ok(model.diagnostics().criticality > 0.1);
+
+// Python references: quadratic bending from the tangent vectors, the two
+// Hamiltonians from the Cayley curvatures, and the common torsion angle.
+const objectiveNames = ["bending", "e1", "e2", "torsion"];
+for (const [file, sign, expected] of [
+  ["generic_k9_oriented.json", 1, [15.64996527113376, 4.460255464666299, -3.087348133081715, 1.5738397893045293]],
+  ["generic_k15_noncritical.json", -1, [22.462284739821943, 6.4928514643465665, -4.479670502119651, 1.2795247943569545]],
+]) {
+  const ring = new K.Model(fixture(file));
+  close(objectiveNames.map((objective) => ring.optimizationValue(objective)), expected);
+  const initialTorsion = ring.torsionAngle;
+  for (const objective of objectiveNames) {
+    for (const direction of ["min", "max"]) {
+      ring.restore();
+      for (let i = 0; i < 5; i += 1) {
+        const before = ring.optimizationValue(objective);
+        const result = ring.optimizeStep(objective, direction);
+        const label = `${file}: ${direction} ${objective}, step ${i + 1}`;
+        assert.equal(result.status, "advanced", label);
+        close([result.value], [ring.optimizationValue(objective)]);
+        assert.ok(direction === "min" ? result.value < before : result.value > before, label);
+        if (objective !== "torsion") assert.equal(ring.torsionAngle, initialTorsion, label);
+        assert.equal(ring.sign, sign, label);
+        const hinges = ring.hinges();
+        close(hinges.at(-1), hinges[0].map((x) => sign * x), 1e-7);
+        for (let j = 0; j < ring.n; j += 1) {
+          const cosine = hinges[j].reduce((sum, x, k) => sum + x * hinges[j + 1][k], 0);
+          close([cosine], [Math.cos(ring.torsionAngle)], 1e-11);
+        }
+        const diagnostics = ring.diagnostics();
+        assert.ok(diagnostics.closure < 1e-7 && diagnostics.monodromy < 1e-7, label);
+      }
+    }
+  }
+}
+
+// At a torsion-critical configuration the first-order step must leave the
+// entire ring in place, including the integration clock and reference state.
+const torsionMinimum = new K.Model(fixture("principal_k7_minimum.json"));
+const stationaryState = torsionMinimum.snapshot();
+for (const direction of ["min", "max"]) {
+  const result = torsionMinimum.optimizeStep("torsion", direction);
+  assert.equal(result.status, "stationary");
+  close([result.value], [stationaryState.torsionAngle]);
+  assert.deepEqual(torsionMinimum.snapshot(), stationaryState);
+  assert.deepEqual(torsionMinimum.initialState, stationaryState);
+  assert.equal(torsionMinimum.flowTime, 0);
+}
+
+// At the same singular fixed-torsion fibre, quadratic bending varies along
+// the principal circle even though both Hamiltonians are constant.
+const principalBending = torsionMinimum.optimizationValue("bending");
+const principalInvariants = torsionMinimum.diagnostics();
+for (const direction of ["min", "max"]) {
+  torsionMinimum.restore();
+  const result = torsionMinimum.optimizeStep("bending", direction);
+  assert.equal(result.status, "advanced");
+  assert.ok(direction === "min" ? result.value < principalBending : result.value > principalBending);
+  assert.equal(torsionMinimum.torsionAngle, stationaryState.torsionAngle);
+  assert.equal(torsionMinimum.flowTime, 0);
+  const next = torsionMinimum.diagnostics();
+  assert.ok(next.closure < 1e-10 && next.monodromy < 1e-10);
+  close([next.hamiltonian1, next.hamiltonian2],
+    [principalInvariants.hamiltonian1, principalInvariants.hamiltonian2]);
+}
+
+// A straight initial polygon has zero bending but does not close. There
+// is no feasible decreasing step. Preserve the input when reporting this.
+const straight = new K.Model(fixture("generic_k9_oriented.json"));
+straight.restore({ ...straight.snapshot(), curvatures: new Array(straight.n).fill(0) });
+const infeasibleState = straight.snapshot();
+const rejected = straight.optimizeStep("bending", "min");
+assert.equal(rejected.status, "stalled");
+assert.equal(rejected.value, 0);
+assert.deepEqual(straight.snapshot(), infeasibleState);
 
 // Horn alignment recovers a known rotation.
 const cloud = [[1, 0.2, -0.3], [-0.4, 1.1, 0.5], [0.3, -0.9, 0.8], [-0.9, -0.4, -1]];
