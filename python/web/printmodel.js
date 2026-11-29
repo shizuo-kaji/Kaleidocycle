@@ -155,7 +155,9 @@
     if (cfg.ribbon_width <= 0) throw new Error("ribbon width must be positive");
     if (cfg.body_thickness <= 0) throw new Error("plate thickness must be positive");
     if (cfg.hingeDiameter <= 0) throw new Error("hinge diameter must be positive");
-    if (cfg.hingeGap < 0) throw new Error("knuckle gap must be non-negative");
+    if (!Number.isFinite(cfg.hingeGap) || cfg.hingeGap < 0) {
+      throw new Error("knuckle gap must be a finite non-negative number");
+    }
     if (cfg.gap < 0) throw new Error("plate-edge gap must be non-negative");
     if (cfg.edge_length <= cfg.hingeDiameter + 2 * cfg.gap) {
       throw new Error("edge length must exceed the hinge diameter + 2 × plate-edge gap");
@@ -585,11 +587,13 @@
       return consume([cutter], (c) => body.subtract(c));
     }
 
-    /** One link with its pin, whole and trimmed at either hinge. */
+    /** One link with its captive ring and pin, whole and trimmed at either hinge. */
     function linkBodies(parts, pinSolid, cfg) {
+      const solids = [parts.plate];
+      if (parts.ring) solids.push(parts.ring);
       const all = pinSolid
-        ? consume([pinSolid.translate([0, 0, cfg.zBottomHinge])], (moved) => parts.plate.add(moved))
-        : parts.plate.translate([0, 0, 0]);
+        ? consume([pinSolid.translate([0, 0, cfg.zBottomHinge])], (pin) => Manifold.union([...solids, pin]))
+        : Manifold.union(solids);
       return {
         all,
         top: awayFromHinge(all, cfg, "top"),
@@ -997,12 +1001,18 @@
    * from the shared hinge: first on a 2-degree grid, then every 0.25 degrees
    * where the grid comes within the angular sampling error of ``limit``.
    */
-  async function linkGaps(bodies, cfg, { poses, angles, limit = MIN_CLEARANCE, searchLength = 3, onProgress } = {}) {
+  async function linkGaps(bodies, cfg, {
+    poses, angles, limit = MIN_CLEARANCE, searchLength = 3, onProgress,
+  } = {}) {
     const degree = Math.PI / 180;
     const coarse = 2 * degree;
     const fine = 0.25 * degree;
     // Every point of the moving link lies within this distance of the hinge.
     const reach = Math.hypot(0.5 * cfg.ribbon_width, cfg.edge_length + 2 * cfg.hingeRadius);
+    const margin = 0.5 * coarse * reach;
+    // minGap caps reported distances. Search through the angular sampling margin
+    // so every coarse cell that may cross the requested threshold is refined.
+    searchLength = Math.max(searchLength, limit + margin);
     const cells = new Map();
     for (const theta of angles) {
       const key = Math.round(theta / coarse);
@@ -1020,7 +1030,7 @@
       }
     };
     const n = poses[0].length;
-    const total = cells.size + poses.length;
+    const total = 2 * cells.size + poses.length;
     let done = 0;
     const tick = async () => {
       done += 1;
@@ -1033,14 +1043,15 @@
       adjacent.push({ theta, gap: adjacentAt(theta), cell });
       await tick();
     }
-    const margin = 0.5 * coarse * reach;
     const refined = [];
     for (const sample of adjacent) {
-      if (sample.gap >= limit + margin) continue;
-      for (let theta = sample.cell.lo; theta <= sample.cell.hi + 1e-12; theta += fine) {
-        refined.push({ theta, gap: adjacentAt(theta) });
+      if (sample.gap < limit + margin) {
+        for (let theta = sample.cell.lo; theta <= sample.cell.hi + 1e-12; theta += fine) {
+          refined.push({ theta, gap: adjacentAt(theta) });
+        }
+        refined.push({ theta: sample.cell.hi, gap: adjacentAt(sample.cell.hi) });
       }
-      refined.push({ theta: sample.cell.hi, gap: adjacentAt(sample.cell.hi) });
+      await tick();
     }
     const adjacentSamples = [...adjacent, ...refined];
     const adjacentClosest = adjacentSamples.reduce((best, item) => (!best || item.gap < best.gap ? item : best), null);
@@ -1072,6 +1083,7 @@
       nonAdjacent: pairs[0] || null,
       nonAdjacentContacts: pairs.filter((pair) => pair.gap < limit),
       fineStep: fine,
+      searchLength,
     };
   }
 

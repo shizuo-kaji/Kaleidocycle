@@ -76,7 +76,11 @@ function checkConfig() {
   assert.strictEqual(Print.config({ hinge_type: "cone" }).hingeGap, 0.2);
   assert.strictEqual(Print.config({ hinge_gap: 0.3 }).hingeGap, 0.3);
   Print.validate(cfg);
+  assert.throws(() => Print.validate(Print.config({ hinge_gap: NaN })), /knuckle gap/);
+  assert.throws(() => Print.validate(Print.config({ pin_fit_clearance: -1.5 })), /fit clearance/);
   assert.throws(() => Print.validate(Print.config({ pin_clearance: 0.6 })), /wall/);
+  assert.throws(() => Print.validate(Print.config({ hinge_type: "cone", snap_gap: -0.1 })), /snap gap/);
+  assert.throws(() => Print.validate(Print.config({ with_ring: true, ring_gap: 0 })), /ring gap/);
   assert.throws(() => Print.validate(Print.config({ edge_length: 6 })), /edge length/);
   assert.throws(() => Print.config({ nonsense: 1 }), /unknown/);
   const { bottom, top } = Print.knuckleIntervals(cfg);
@@ -176,6 +180,40 @@ async function checkClearance(builder) {
   assert.ok(mirror.nonAdjacent.gap >= 3);
 }
 
+async function checkAdjustableClearance(builder) {
+  // Four 1 mm cubes give the two non-neighbour pairs gaps of 4 and 6 mm.
+  const cube = builder.Manifold.cube([1, 1, 1]);
+  const identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const poses = [[0, 10, 5, 17].map((x) => Print.affine(identity, [x, 0, 0]))];
+  try {
+    const result = await Print.linkGaps({ all: cube }, Print.config(), {
+      poses, angles: [], limit: 5,
+    });
+    close(result.nonAdjacent.gap, 4, 1e-6, "closest gap beyond 3 mm");
+    assert.deepStrictEqual(result.nonAdjacentContacts.map(({ i, j }) => [i, j]), [[0, 2]]);
+  } finally {
+    cube.delete();
+  }
+
+  for (const hingeType of ["pin", "cone"]) {
+    const cfg = Print.config({ hinge_type: hingeType, with_ring: true, ring_gap: 0.8 });
+    const parts = builder.unit(cfg);
+    const pin = cfg.usesPins ? builder.pin(cfg) : null;
+    const bodies = builder.linkBodies(parts, pin, cfg);
+    try {
+      close(parts.ring.boundingBox().min[2], cfg.zPlateBottom + cfg.slit_rail_height + 0.8,
+        1e-6, hingeType + " captive ring gap");
+      close(bodies.all.volume(), parts.plate.volume() + parts.ring.volume() + (pin?.volume() || 0),
+        1e-5, hingeType + " clearance check includes every part");
+    } finally {
+      bodies.delete();
+      pin?.delete();
+      parts.ring.delete();
+      parts.plate.delete();
+    }
+  }
+}
+
 function inflate(archive) {
   const entries = {};
   let offset = 0;
@@ -260,6 +298,7 @@ async function checkFiles(builder) {
   checkParts(builder);
   await checkFiles(builder);
   await checkClearance(builder);
+  await checkAdjustableClearance(builder);
   console.log("web/printmodel.js: all print-model checks passed");
 })().catch((error) => {
   console.error(error);

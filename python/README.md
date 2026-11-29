@@ -547,10 +547,12 @@ python -m pip install -e ".[cad]"
 ```
 
 If `build123d` is already installed in your conda environment, no extra install
-is needed. Without Python, the same links can be built, animated, checked and
-saved as STL or 3MF in the 3D print card of
-[Kaleidocycle Studio](web/README.md#3d-printable-links); STEP output needs
-this package.
+is needed. In Studio, **3D print → Clearances & gaps (mm)** controls the
+knuckle and plate-edge gaps, the holding and turning clearances of pin hinges,
+the snap gap of cone hinges and the space around the optional captive ring.
+The preview and STL/3MF exports use these dimensions. **Minimum clearance (mm)**
+sets the distance flagged by **Check contacts** (default 0.4 mm). STEP export
+uses the Python package. [Studio print guide](web/README.md#3d-printable-links)
 
 ```python
 from kaleidocycle import (

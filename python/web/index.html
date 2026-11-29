@@ -426,13 +426,9 @@
       font: 520 12px ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     input[type="number"]::placeholder { color: var(--faint); }
-    details.print-fit summary {
-      color: var(--muted);
-      font-size: 11px;
-      cursor: pointer;
-      user-select: none;
-    }
-    details.print-fit[open] summary { margin-bottom: 8px; }
+    .print-fit { min-width: 0; margin: 14px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
+    .print-fit legend { padding: 0 7px 0 0; font-size: 12px; font-weight: 600; }
+    .print-contact-limit { display: grid; grid-template-columns: 1fr 84px; align-items: center; gap: 8px; }
     .print-grid { row-gap: 10px; }
     .analysis-toolbar { display: flex; align-items: end; gap: 12px; margin: 0 0 12px; }
     .analysis-toolbar > label:first-child { flex: 1; min-width: 0; }
@@ -1002,26 +998,29 @@
             <label><span class="label-line"><span>Hinges</span></span><select id="printHinge" aria-label="Hinges"><option value="pin">Pins</option><option value="cone">Snap-in cones</option></select></label>
           </div>
           <label class="switch-row control"><span>Captive print-in-place ring</span><input id="printRing" type="checkbox"></label>
-          <details class="print-fit control">
-            <summary>Hinge fit (tune after a test print)</summary>
+          <fieldset class="print-fit">
+            <legend>Clearances &amp; gaps (mm)</legend>
             <div class="field-grid print-grid">
-              <label title="Radial clearance between the pin corners and the bores of the bottom knuckles, which hold the pin. Raise it if the pin does not go in; lower it if the pin slides out."><span class="label-line"><span>Pin hold (mm)</span></span><input id="printPinFit" type="number" min="-0.3" max="0.5" step="0.01"></label>
-              <label title="Radial clearance between the pin corners and the bores of the top knuckles, which turn on the pin. Raise it if the hinge turns stiffly."><span class="label-line"><span>Pin turn (mm)</span></span><input id="printPinTurn" type="number" min="0" max="0.6" step="0.01"></label>
-              <label title="Axial gap between neighbouring knuckles. Empty: 0.4 mm for pins, 0.2 mm for cones."><span class="label-line"><span>Knuckle gap (mm)</span></span><input id="printKnuckleGap" type="number" min="0" max="2" step="0.05" placeholder="auto"></label>
-              <label title="Clearance between the knuckles and the plate edge bridged over them."><span class="label-line"><span>Plate-edge gap (mm)</span></span><input id="printEdgeGap" type="number" min="0" max="2" step="0.05"></label>
+              <label title="PIN_FIT_CLEARANCE · Radial clearance between the pin and the knuckles that hold it."><span class="label-line">Pin hold clearance</span><input id="printPinFit" type="number" step="0.01"></label>
+              <label title="PIN_CLEARANCE · Radial clearance between the pin and the knuckles that turn on it."><span class="label-line">Pin turn clearance</span><input id="printPinTurn" type="number" min="0" step="0.01"></label>
+              <label title="HINGE_GAP · Axial spacing between adjoining knuckles. Clear the field to use the hinge default."><span class="label-line">Knuckle gap</span><input id="printKnuckleGap" type="number" min="0" step="0.01"></label>
+              <label title="GAP · Clearance between a knuckle and the plate edge that passes over it."><span class="label-line">Plate-edge gap</span><input id="printEdgeGap" type="number" min="0" step="0.01"></label>
+              <label hidden title="SNAP_GAP · Axial relief behind the socketed knuckle so it can flex over the cone tip."><span class="label-line">Snap gap</span><input id="printSnapGap" type="number" min="0" step="0.01"></label>
+              <label hidden title="RING_GAP · Clearance around the captive ring in the plate slits."><span class="label-line">Ring gap</span><input id="printRingGap" type="number" min="0" step="0.01"></label>
             </div>
-          </details>
-          <p class="lab-info" id="printInfo">The geometry engine loads on first use.</p>
+          </fieldset>
+          <p class="lab-info" id="printInfo" hidden></p>
           <div class="button-grid three control">
             <button class="primary-button" id="printPlate" title="All links and their pins laid out around the centre of a 256 mm bed, as 3MF">Print plate</button>
             <button class="ghost-button" id="printLink" title="One link as STL">Link STL</button>
             <button class="ghost-button" id="printAssembly" title="The assembled ring in its current pose, as STL">Assembly</button>
           </div>
+          <label class="print-contact-limit control" title="Minimum required distance between links away from their shared hinge, used by Check contacts."><span>Minimum clearance (mm)</span><input id="printMinClearance" type="number" min="0" step="any" required></label>
           <div class="button-grid control">
-            <button class="ghost-button" id="printCheck" title="Trace one cycle of the selected flow and measure the gaps between links that do not share a hinge">Check contacts</button>
+            <button class="ghost-button" id="printCheck" title="Measure the separation of the links over one cycle of the selected flow">Check contacts</button>
             <button class="ghost-button" id="printClosest" disabled title="Move the ring to the pose of the closest approach found by the check">Closest pose</button>
           </div>
-          <p class="hint" id="printStatus">Links are twisted plates joined by hinge pins, as in <em>CADModelGeneration.ipynb</em>. All N links share the current torsion μ. STEP files need the Python package.</p>
+          <p class="hint" id="printStatus" role="status"></p>
         </section>
       </div>
     </aside>

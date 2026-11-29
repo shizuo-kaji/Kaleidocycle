@@ -239,31 +239,38 @@ reverses it, `[`/`]` change the hierarchy order, `R` resets the shape, and
 
 The **3D print** card builds the twisted-plate links of
 `src/kaleidocycle/cad.py` in the browser and previews the assembled ring
-(**Show printable links**, `P`). The links follow the flow,
-the phase slider and vertex editing; a change of torsion (the slider, the Model
-lab or another sample) rebuilds them. All N links share the current torsion
-angle `mu` and the print settings:
+(**Show printable links**, `P`). The links follow the flow, phase slider
+and vertex edits. Changing the torsion rebuilds them. All N links share
+the current torsion angle `mu`, ribbon width, edge length, plate thickness
+(2.4 mm by default) and hinge type. A captive ring can be printed in place.
 
-- ribbon width, edge length, plate thickness (2.4 mm by default), pin or
-  snap-in cone hinges, and the captive print-in-place ring;
-- the **hinge fit**: pin hold (0.09 mm), pin turn (0.3 mm), knuckle gap (empty
-  for 0.4 mm with pins, 0.2 mm with cones) and plate-edge gap (0.4 mm). These
-  are the `pin_fit_clearance`, `pin_clearance`, `hinge_gap` and `gap` of
-  `TwistedPlateConfig`, with the same defaults.
+**Clearances & gaps (mm)** sets the dimensions used by the preview and the
+STL and 3MF exports. The fields follow the selected hinge type and ring option.
+
+| Studio setting | Where the space is measured | Default (mm) | Python CAD setting |
+| --- | --- | --- | --- |
+| Knuckle gap | Along the hinge axis, between adjacent knuckles | Leave blank for 0.4 with pins or 0.2 with cones | `hinge_gap` |
+| Plate-edge gap | Between the hinge barrel and the mating plate edge | 0.4 | `gap` |
+| Pin hold clearance | From a pin corner to the bore that holds it | 0.09 | `pin_fit_clearance` |
+| Pin turn clearance | From a pin corner to the bore that turns around it | 0.3 | `pin_clearance` |
+| Snap gap | On the inner side of the cone socket, allowing the knuckle to flex during assembly | 2.25 | `snap_gap` |
+| Ring gap | Around the captive ring inside the plate slits | 0.5 | `ring_gap` |
 
 **Print plate** saves a vendor-neutral 3MF with all N links and their pins
 laid out around the centre of a 256 mm bed, **Link STL** one link in its
 printing orientation, and **Assembly** the assembled ring in its current pose
 as STL. STEP files need the Python package.
 
-**Check contacts** traces one cycle of the selected flow from the current pose
+Set **Minimum clearance (mm)** to the distance below which **Check contacts**
+flags a pair of links (default 0.4 mm). The check traces the selected flow from the current pose
 and measures, as `check_kaleidocycle_clearance` does, the smallest gap between
 links that do not share a hinge (in up to 72 poses) and between adjacent links
 away from their shared hinge. Two adjacent links are placed relative to each
 other by the fold angle at their hinge alone, so that gap is evaluated for
 every fold angle that occurs in the cycle: on a 2° grid, refined to 0.25°
-wherever it comes within the sampling error of the 0.4 mm limit. Links in
-contact turn red, and **Closest pose** moves the ring to the closest approach.
+wherever it comes within the sampling error of the selected limit. Links
+closer than that limit turn red. **Closest pose** moves the ring to the
+closest approach.
 The fit of the hinge itself is checked by the Python package.
 
 The geometry engine, manifold-3d (Apache-2.0), loads on first use from

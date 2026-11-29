@@ -496,8 +496,12 @@ anim.compute_scalar_property("max_curvature", func=max_curvature)
 ## 3Dプリント用CADモデル
 
 ねじれ板リンクのパラメトリック 3D CAD 出力（`.stl`，`.step`，`.3mf`）には，オプションの
-`build123d` を使います．Python がなくても，[Kaleidocycle Studio](web/README.md#3d-printable-links)（英語）の
-3D print カードで同じリンクを作り，動かし，接触を検査し，STL か 3MF で保存できます．STEP の出力にはこのパッケージが必要です．
+`build123d` を使います．Studio の **3D print → Clearances & gaps (mm)** では，ナックル間の軸方向の隙間と，
+ナックルと板の縁の隙間を調節できます．ピン式では保持側と回転側の穴のクリアランスを個別に設定できます．
+円錐式ではソケットが組立時にたわむための隙間，一体造形のリングを有効にするとリングと板の間の隙間も調節できます．
+設定した寸法はプレビューと STL・3MF 出力に反映されます．**Minimum clearance (mm)** は **Check contacts** で
+リンクどうしの接近を検出する距離のしきい値です（既定値 0.4 mm）．STEP の出力には Python パッケージを使います．
+[Studio の造形ガイド（英語）](web/README.md#3d-printable-links)
 
 ```bash
 python -m pip install -e ".[cad]"

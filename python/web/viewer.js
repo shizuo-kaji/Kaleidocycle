@@ -110,6 +110,9 @@
     printPinTurn: element("printPinTurn"),
     printKnuckleGap: element("printKnuckleGap"),
     printEdgeGap: element("printEdgeGap"),
+    printSnapGap: element("printSnapGap"),
+    printRingGap: element("printRingGap"),
+    printMinClearance: element("printMinClearance"),
     printInfo: element("printInfo"),
     printPlate: element("printPlate"),
     printLink: element("printLink"),
@@ -251,7 +254,7 @@
     contacts: new Set(),
     closestState: null,
     checking: false,
-    modelRef: null,
+    contactRevision: 0,
   };
   let geometricSurface = controls.surfaceStyle.value;
   let lastDisplay = null;
@@ -488,7 +491,7 @@
     const points = display.points.map(threeVector);
     const binormals = display.binormals.map(threeVector);
     const width = Number(controls.ribbonWidth.value);
-    const showPrint = printState.enabled && Boolean(printState.unit);
+    const showPrint = printState.enabled && Boolean(printState.unit) && !printState.error;
     const showRibbon = geometricSurface === "ribbon" && !showPrint;
     // Root-mean-square curvature: typical values saturate the diverging map.
     const curvatureScale = Math.max(
@@ -612,7 +615,7 @@
     mesh.visible = !showPrint;
     edges.visible = !showPrint;
     printGroup.visible = showPrint;
-    if (printState.enabled) updatePrintInstances(display, curvatureScale);
+    if (showPrint) updatePrintInstances(display, curvatureScale);
     updateDiagnostics();
   }
 
@@ -624,9 +627,10 @@
   const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   function printNumber(input, fallback) {
+    if (input.disabled) return undefined;
+    if (input.validity.badInput) return NaN;
     if (input.value === "") return fallback;
-    const value = Number(input.value);
-    return Number.isFinite(value) ? value : fallback;
+    return input.valueAsNumber;
   }
 
   function printOverrides() {
@@ -641,7 +645,37 @@
       pin_clearance: printNumber(controls.printPinTurn, defaults.pin_clearance),
       hinge_gap: printNumber(controls.printKnuckleGap, null),
       gap: printNumber(controls.printEdgeGap, defaults.gap),
+      snap_gap: printNumber(controls.printSnapGap, defaults.snap_gap),
+      ring_gap: printNumber(controls.printRingGap, defaults.ring_gap),
     };
+  }
+
+  function printContactLimit() {
+    const limit = controls.printMinClearance.valueAsNumber;
+    return Number.isFinite(limit) && limit > 0 ? limit : null;
+  }
+
+  function invalidatePrintContacts() {
+    printState.contactRevision++;
+    if (printState.checking || printState.closestState || printState.contacts.size) {
+      setPrintStatus("Run Check contacts again to update the result.");
+    }
+    printState.contacts.clear();
+    printState.closestState = null;
+    controls.printClosest.disabled = true;
+  }
+
+  function syncPrintFitFields() {
+    const pins = controls.printHinge.value === "pin";
+    for (const [input, active] of [
+      [controls.printPinFit, pins], [controls.printPinTurn, pins],
+      [controls.printSnapGap, !pins], [controls.printRingGap, controls.printRing.checked],
+    ]) {
+      input.closest("label").hidden = !active;
+      input.disabled = !active;
+    }
+    const gap = Print.CONSTANTS.default_hinge_gap[controls.printHinge.value];
+    controls.printKnuckleGap.placeholder = `Auto (${gap})`;
   }
 
   function setPrintTag(text) {
@@ -730,12 +764,6 @@
   function updatePrintInstances(display, curvatureScale) {
     const unit = printState.unit;
     if (!unit || !display) return;
-    if (printState.modelRef !== model) {
-      printState.modelRef = model;
-      printState.contacts.clear();
-      printState.closestState = null;
-      controls.printClosest.disabled = true;
-    }
     if (printState.instances.plate?.count !== model.n) createPrintMeshes();
     const placements = currentPlacements(display);
     const scale = 1 / unit.cfg.edge_length;
@@ -770,6 +798,14 @@
     }, delay);
   }
 
+  function reportPrintError(error) {
+    printState.error = error.message || String(error);
+    controls.printInfo.hidden = true;
+    setPrintTag("Check settings");
+    setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
+    rebuildGeometry();
+  }
+
   async function buildPrintUnit() {
     if (!model || !lastDisplay) return null;
     if (printState.building) return printState.building;
@@ -794,9 +830,9 @@
         parts = builder.unit(cfg);
         if (cfg.usesPins) pin = builder.pin(cfg);
       } catch (error) {
-        printState.error = error instanceof Error ? error.message : String(error);
-        setPrintTag("Check settings");
-        setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
+        parts?.plate.delete();
+        parts?.ring?.delete();
+        reportPrintError(error);
         return null;
       }
       const meshes = { plate: Print.meshArrays(parts.plate) };
@@ -819,10 +855,7 @@
       createPrintMeshes();
       updatePrintInfo();
       setPrintTag(printState.enabled ? "Live" : "Ready");
-      setPrintStatus(
-        "Links follow the flow, the phase slider and editing; a torsion change rebuilds them. " +
-          "Check contacts traces one cycle of the selected flow.",
-      );
+      setPrintStatus("");
       rebuildGeometry();
       return printState.unit;
     })();
@@ -838,7 +871,10 @@
     if (!model) return null;
     if (!lastDisplay) rebuildGeometry();
     const key = printKey(printOverrides(), currentPlacements()[0].alpha);
-    if (printState.unit?.key === key) return printState.unit;
+    if (!printState.error && printState.unit?.key === key) {
+      updatePrintInfo();
+      return printState.unit;
+    }
     clearTimeout(printState.timer);
     printState.timer = null;
     return buildPrintUnit();
@@ -852,7 +888,7 @@
     const hinge = cfg.usesPins
       ? `pin bores ${mm(2 * cfg.fixedBoreRadius)} / ${mm(2 * cfg.freeBoreRadius)} mm`
       : `${mm(cfg.cone_diameter)} mm snap-in cones`;
-    controls.printInfo.classList.remove("error");
+    controls.printInfo.hidden = false;
     controls.printInfo.textContent =
       `μ = ${cfg.torsionDegrees.toFixed(2)}° · link ${mm(cfg.ribbon_width)} × ${mm(cfg.edge_length)} mm, ` +
       `${mm(cfg.body_thickness)} mm plate · ${hinge}, knuckle gap ${mm(cfg.hingeGap)} mm · ` +
@@ -866,7 +902,7 @@
     if (enabled) {
       setPrintTag(printState.unit ? "Live" : "Loading…");
       ensurePrintUnit().then((unit) => {
-        if (!unit && printState.enabled) {
+        if (!unit && printState.enabled && !printState.builder) {
           setPrintEnabled(false);
           toast(printState.error || "Could not build the printable links.");
         }
@@ -877,7 +913,7 @@
         }
       });
     } else {
-      setPrintTag(printState.unit ? "Ready" : "Off");
+      setPrintTag(printState.error ? "Check settings" : printState.unit ? "Ready" : "Off");
     }
     rebuildGeometry();
   }
@@ -895,9 +931,9 @@
     buttons.forEach((button) => { button.disabled = true; });
     try {
       setPrintStatus(`${label}…`);
+      await nextTask();
       const unit = await ensurePrintUnit();
       if (!unit) return;
-      await nextTask();
       await action(unit);
     } catch (error) {
       console.error(error);
@@ -986,10 +1022,33 @@
   }
 
   function checkPrintContacts() {
+    if (!model) return;
+    const limit = printContactLimit();
+    if (limit === null) {
+      setPrintStatus("Enter a minimum contact clearance greater than 0 mm.", true);
+      controls.printMinClearance.focus();
+      return;
+    }
+    setRunning(false);
+    optimizer.pause();
+    const checkedModel = model;
+    const pose = model.configuration;
+    const revision = printState.contactRevision;
+    const kind = controls.flowKind.value;
+    const order = Number(controls.flowOrder.value);
+    const current = () => model === checkedModel && model.configuration === pose &&
+      printState.contactRevision === revision &&
+      controls.flowKind.value === kind && Number(controls.flowOrder.value) === order;
+    function cancelled() {
+      if (current()) return false;
+      if (printState.contactRevision === revision) {
+        setPrintStatus("Pose or flow changed. Run Check contacts again.");
+      }
+      return true;
+    }
+    printState.checking = true;
     return withPrintUnit("Tracing one cycle of the flow", async (unit) => {
-      setRunning(false);
-      const kind = controls.flowKind.value;
-      const order = Number(controls.flowOrder.value);
+      if (cancelled()) return;
       const copy = new Mathematics.Model({ n: model.n, hinges: model.hinges() });
       const trace = Print.traceCycle(copy, kind, order);
       const E = unit.cfg.edge_length;
@@ -1009,15 +1068,20 @@
         result = await Print.linkGaps(bodies, unit.cfg, {
           poses,
           angles: angleSets.flat(),
+          limit,
           onProgress: async (done, total) => {
             setPrintStatus(`Measuring the gaps between links: ${Math.round((100 * done) / total)} %…`);
             await nextTask();
+            if (!current()) throw new Error("Contact check interrupted");
           },
         });
+      } catch (error) {
+        if (cancelled()) return;
+        throw error;
       } finally {
         bodies.delete();
       }
-      const limit = Print.MIN_CLEARANCE;
+      if (cancelled()) return;
       const n = model.n;
       // Links in contact: non-adjacent pairs, and hinges that reach a contact angle.
       const contacts = new Set(result.nonAdjacentContacts.flatMap((pair) => [pair.i, pair.j]));
@@ -1057,7 +1121,7 @@
         : `${trace.states.length} steps of ${flow}, which did not return to the start`;
       const describe = (item, links) => {
         if (!item) return "—";
-        if (item.gap >= 3) return "more than 3 mm";
+        if (item.gap >= result.searchLength) return `at least ${Number(result.searchLength.toPrecision(12))} mm`;
         return `${item.gap.toFixed(2)} mm${links ? ` (links ${item.i + 1} and ${item.j + 1})` : ""}`;
       };
       const summary =
@@ -1082,7 +1146,7 @@
         );
       }
       rebuildGeometry();
-    });
+    }).finally(() => { printState.checking = false; });
   }
 
   function showClosestPose() {
@@ -1830,12 +1894,7 @@
 
   function showEditedPose(edit) {
     setPoseEdit(edit);
-    if (printState.closestState || printState.contacts.size) {
-      printState.contacts.clear();
-      printState.closestState = null;
-      controls.printClosest.disabled = true;
-      setPrintStatus("Run the contact check for this shape.");
-    }
+    invalidatePrintContacts();
     projectionCounter = 0;
     syncTorsionSlider();
     updatePhaseControl();
@@ -1885,6 +1944,7 @@
     try {
       setRunning(false);
       model = new Mathematics.Model(data);
+      invalidatePrintContacts();
       element("compareField").options[1].disabled = model.sign === 1;
       if (model.sign === 1) element("compareField").value = "hierarchy";
       clearFlowComparison();
@@ -2535,26 +2595,52 @@
 
   if (Print) {
     const defaults = Print.DEFAULTS;
-    controls.printWidth.value = String(defaults.ribbon_width);
-    controls.printEdge.value = String(defaults.edge_length);
-    controls.printThickness.value = String(defaults.body_thickness);
+    const dimensions = [
+      [controls.printWidth, defaults.ribbon_width], [controls.printEdge, defaults.edge_length],
+      [controls.printThickness, defaults.body_thickness], [controls.printEdgeGap, defaults.gap],
+      [controls.printPinFit, defaults.pin_fit_clearance], [controls.printPinTurn, defaults.pin_clearance],
+      [controls.printSnapGap, defaults.snap_gap], [controls.printRingGap, defaults.ring_gap],
+    ];
+    for (const [input, value] of dimensions) {
+      input.value = String(value);
+      input.placeholder = String(value);
+    }
     controls.printHinge.value = defaults.hinge_type;
     controls.printRing.checked = defaults.with_ring;
-    controls.printPinFit.value = String(defaults.pin_fit_clearance);
-    controls.printPinTurn.value = String(defaults.pin_clearance);
-    controls.printEdgeGap.value = String(defaults.gap);
-    const settingInputs = [
-      controls.printWidth, controls.printEdge, controls.printThickness, controls.printHinge,
-      controls.printRing, controls.printPinFit, controls.printPinTurn,
-      controls.printKnuckleGap, controls.printEdgeGap,
-    ];
-    settingInputs.forEach((input) => input.addEventListener("change", () => {
-      printState.contacts.clear();
-      printState.closestState = null;
-      controls.printClosest.disabled = true;
-      if (printState.enabled) schedulePrintBuild(60);
-      else setPrintTag(printState.unit ? "Ready" : "Off");
-    }));
+    controls.printMinClearance.value = String(Print.MIN_CLEARANCE);
+    syncPrintFitFields();
+
+    function applyPrintSettings() {
+      syncPrintFitFields();
+      invalidatePrintContacts();
+      clearTimeout(printState.timer);
+      printState.timer = null;
+      try {
+        Print.validate(Print.config(printOverrides()));
+      } catch (error) {
+        reportPrintError(error);
+        return;
+      }
+      printState.error = "";
+      setPrintStatus("");
+      controls.printInfo.hidden = true;
+      if (printState.enabled) {
+        setPrintTag("Updating…");
+        schedulePrintBuild();
+      } else setPrintTag("Off");
+    }
+
+    for (const [input] of dimensions) input.addEventListener("input", applyPrintSettings);
+    controls.printKnuckleGap.addEventListener("input", applyPrintSettings);
+    controls.printHinge.addEventListener("change", applyPrintSettings);
+    controls.printRing.addEventListener("change", applyPrintSettings);
+    controls.printMinClearance.addEventListener("input", () => {
+      invalidatePrintContacts();
+      const valid = printContactLimit() !== null;
+      controls.printMinClearance.setAttribute("aria-invalid", String(!valid));
+      setPrintStatus(valid ? "" : "Enter a minimum clearance greater than zero.", !valid);
+      if (printState.enabled) rebuildGeometry();
+    });
     controls.printShow.addEventListener("change", () => setPrintEnabled(controls.printShow.checked));
     controls.printPlate.addEventListener("click", exportPrintPlate);
     controls.printLink.addEventListener("click", exportPrintLink);
@@ -2843,8 +2929,13 @@
   controls.play.addEventListener("click", () => setRunning(!running));
   controls.reverse.addEventListener("click", reverseFlow);
   controls.step.addEventListener("click", stepFlow);
-  controls.flowKind.addEventListener("change", updateFlowControls);
-  controls.flowOrder.addEventListener("input", updateFlowControls);
+  function changeContactFlow() {
+    invalidatePrintContacts();
+    updateFlowControls();
+    if (printState.enabled) rebuildGeometry();
+  }
+  controls.flowKind.addEventListener("change", changeContactFlow);
+  controls.flowOrder.addEventListener("input", changeContactFlow);
   controls.flowRate.addEventListener("input", updateFlowControls);
 
   controls.torsion.addEventListener("input", () => {
