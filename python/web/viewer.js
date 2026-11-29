@@ -687,6 +687,14 @@
     controls.printStatus.classList.toggle("error", isError);
   }
 
+  function showPrintSettingsStatus() {
+    const validLimit = printContactLimit() !== null;
+    controls.printMinClearance.setAttribute("aria-invalid", String(!validLimit));
+    if (printState.error) setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
+    else if (!validLimit) setPrintStatus("Enter a minimum contact clearance greater than 0 mm.", true);
+    else setPrintStatus("");
+  }
+
   function loadPrintEngine() {
     if (printState.builder) return Promise.resolve(printState.builder);
     if (printState.loading) return printState.loading;
@@ -802,7 +810,7 @@
     printState.error = error.message || String(error);
     controls.printInfo.hidden = true;
     setPrintTag("Check settings");
-    setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
+    showPrintSettingsStatus();
     rebuildGeometry();
   }
 
@@ -855,7 +863,7 @@
       createPrintMeshes();
       updatePrintInfo();
       setPrintTag(printState.enabled ? "Live" : "Ready");
-      setPrintStatus("");
+      showPrintSettingsStatus();
       rebuildGeometry();
       return printState.unit;
     })();
@@ -1025,7 +1033,7 @@
     if (!model) return;
     const limit = printContactLimit();
     if (limit === null) {
-      setPrintStatus("Enter a minimum contact clearance greater than 0 mm.", true);
+      showPrintSettingsStatus();
       controls.printMinClearance.focus();
       return;
     }
@@ -2622,7 +2630,7 @@
         return;
       }
       printState.error = "";
-      setPrintStatus("");
+      showPrintSettingsStatus();
       controls.printInfo.hidden = true;
       if (printState.enabled) {
         setPrintTag("Updating…");
@@ -2636,9 +2644,7 @@
     controls.printRing.addEventListener("change", applyPrintSettings);
     controls.printMinClearance.addEventListener("input", () => {
       invalidatePrintContacts();
-      const valid = printContactLimit() !== null;
-      controls.printMinClearance.setAttribute("aria-invalid", String(!valid));
-      setPrintStatus(valid ? "" : "Enter a minimum clearance greater than zero.", !valid);
+      showPrintSettingsStatus();
       if (printState.enabled) rebuildGeometry();
     });
     controls.printShow.addEventListener("change", () => setPrintEnabled(controls.printShow.checked));
