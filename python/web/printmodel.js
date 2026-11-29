@@ -928,7 +928,7 @@
    * One cycle of the ring's motion under an integrable flow, as in
    * cad_check.trace_kaleidocycle_motion: steps until the curvature angles
    * return to their starting values.  ``model`` is a studio Model (it is
-   * moved; pass a copy).  Returns { states: [{ points, binormals }], periodic }.
+   * moved; pass a copy). Each pose retains the geometry, solver state and flow time.
    */
   function traceCycle(model, kind, order, { maxSteps = 6000 } = {}) {
     const angles = () => model.curvatures.map((k) => 2 * Math.atan(k / 2));
@@ -937,6 +937,7 @@
       points: model.displayVertices(),
       binormals: model.hinges(),
       state: typeof model.snapshot === "function" ? model.snapshot() : null,
+      flowTime: model.flowTime,
     });
     const states = [snapshot()];
     let leftStart = false;
@@ -998,64 +999,89 @@
    * (lists of placement matrices in millimetres).  Two adjacent links sit
    * relative to each other by the fold angle at their hinge only, so they are
    * compared once per fold angle in ``angles`` (all hinges, all poses), away
-   * from the shared hinge: first on a 2-degree grid, then every 0.25 degrees
-   * where the grid comes within the angular sampling error of ``limit``.
+   * from the shared hinge. Each angular bin is represented by a fold actually
+   * reached by the traced ring. The flat array has one angle per link, in trace
+   * order; poseIndices maps the subsampled whole-link poses into that same trace.
    */
   async function linkGaps(bodies, cfg, {
-    poses, angles, limit = MIN_CLEARANCE, searchLength = 3, onProgress,
+    poses, angles, poseIndices, limit = MIN_CLEARANCE, searchLength = 3, onProgress,
   } = {}) {
     const degree = Math.PI / 180;
     const coarse = 2 * degree;
     const fine = 0.25 * degree;
     // Every point of the moving link lies within this distance of the hinge.
     const reach = Math.hypot(0.5 * cfg.ribbon_width, cfg.edge_length + 2 * cfg.hingeRadius);
-    const margin = 0.5 * coarse * reach;
-    // minGap caps reported distances. Search through the angular sampling margin
-    // so every coarse cell that may cross the requested threshold is refined.
-    searchLength = Math.max(searchLength, limit + margin);
-    const cells = new Map();
-    for (const theta of angles) {
-      const key = Math.round(theta / coarse);
-      const cell = cells.get(key) || { lo: theta, hi: theta };
-      cell.lo = Math.min(cell.lo, theta);
-      cell.hi = Math.max(cell.hi, theta);
-      cells.set(key, cell);
+    // The representative is a trace sample and can be anywhere in its bin.
+    // minGap must search far enough to distinguish a safe bin from a possible hit.
+    searchLength = Math.max(searchLength, limit + coarse * reach);
+    function groupAngles(indices, spacing) {
+      const cells = new Map();
+      for (const index of indices) {
+        const theta = angles[index];
+        const key = Math.round(theta / spacing);
+        let cell = cells.get(key);
+        if (!cell) {
+          cell = { indices: [], representative: index, lo: index, hi: index };
+          cells.set(key, cell);
+        }
+        cell.indices.push(index);
+        if (Math.abs(theta - key * spacing) < Math.abs(angles[cell.representative] - key * spacing)) {
+          cell.representative = index;
+        }
+        if (theta < angles[cell.lo]) cell.lo = index;
+        if (theta > angles[cell.hi]) cell.hi = index;
+      }
+      return cells;
     }
-    const adjacentAt = (theta) => {
+    const n = poses[0].length;
+    const cells = groupAngles(angles.keys(), coarse);
+    const adjacentSamples = new Map();
+    const adjacentAt = (index) => {
+      const theta = angles[index];
+      if (adjacentSamples.has(theta)) return adjacentSamples.get(theta);
       const moved = bodies.bottom.transform(nextLinkMatrix(cfg, theta));
       try {
-        return bodies.top.minGap(moved, searchLength);
+        const i = index % n;
+        const sample = { theta, gap: bodies.top.minGap(moved, searchLength),
+          stateIndex: Math.floor(index / n), i, j: (i + 1) % n };
+        adjacentSamples.set(theta, sample);
+        return sample;
       } finally {
         moved.delete();
       }
     };
-    const n = poses[0].length;
-    const total = 2 * cells.size + poses.length;
+    const total = cells.size + poses.length;
     let done = 0;
     const tick = async () => {
       done += 1;
       if (onProgress && done % 4 === 0) await onProgress(done, total);
     };
 
-    const adjacent = [];
-    for (const [key, cell] of cells) {
-      const theta = Math.min(cell.hi, Math.max(cell.lo, key * coarse));
-      adjacent.push({ theta, gap: adjacentAt(theta), cell });
-      await tick();
-    }
-    const refined = [];
-    for (const sample of adjacent) {
-      if (sample.gap < limit + margin) {
-        for (let theta = sample.cell.lo; theta <= sample.cell.hi + 1e-12; theta += fine) {
-          refined.push({ theta, gap: adjacentAt(theta) });
+    for (const cell of cells.values()) {
+      const sample = adjacentAt(cell.representative);
+      const radius = Math.max(sample.theta - angles[cell.lo], angles[cell.hi] - sample.theta);
+      if (sample.gap < limit + radius * reach) {
+        for (const bin of groupAngles(cell.indices, fine).values()) {
+          const centre = adjacentAt(bin.representative);
+          const left = adjacentAt(bin.lo), right = adjacentAt(bin.hi);
+          // In a fine bin whose measured poses are clear, a near-threshold
+          // interior sample can still cross the limit. Check that ambiguity
+          // against the original folds rather than an interpolated angle.
+          const width = angles[bin.hi] - angles[bin.lo];
+          const smallest = Math.min(centre.gap, left.gap, right.gap);
+          if (smallest >= limit && smallest < limit + width * reach) {
+            for (let k = 0; k < bin.indices.length; k++) {
+              adjacentAt(bin.indices[k]);
+              if (onProgress && k % 32 === 31) await onProgress(done, total);
+            }
+          }
         }
-        refined.push({ theta: sample.cell.hi, gap: adjacentAt(sample.cell.hi) });
       }
       await tick();
     }
-    const adjacentSamples = [...adjacent, ...refined];
-    const adjacentClosest = adjacentSamples.reduce((best, item) => (!best || item.gap < best.gap ? item : best), null);
-    const contactAngles = adjacentSamples.filter((item) => item.gap < limit).map((item) => item.theta);
+    const measured = [...adjacentSamples.values()];
+    const adjacentClosest = measured.reduce((best, item) => (!best || item.gap < best.gap ? item : best), null);
+    const contactAngles = measured.filter((item) => item.gap < limit).map((item) => item.theta);
 
     const best = new Map();
     for (let p = 0; p < poses.length; p += 1) {
@@ -1067,7 +1093,9 @@
             const gap = all[i].minGap(all[j], searchLength);
             const key = `${i}/${j}`;
             const previous = best.get(key);
-            if (!previous || gap < previous.gap) best.set(key, { i, j, gap, pose: p });
+            if (!previous || gap < previous.gap) {
+              best.set(key, { i, j, gap, pose: p, stateIndex: poseIndices?.[p] ?? p });
+            }
           }
         }
       } finally {
@@ -1076,11 +1104,14 @@
       await tick();
     }
     const pairs = [...best.values()].sort((a, b) => a.gap - b.gap);
+    const nonAdjacent = pairs[0] || null;
     return {
+      closest: adjacentClosest && (!nonAdjacent || adjacentClosest.gap <= nonAdjacent.gap)
+        ? adjacentClosest : nonAdjacent,
       adjacent: adjacentClosest,
       adjacentContactAngles: contactAngles,
-      adjacentSamples: adjacentSamples.length,
-      nonAdjacent: pairs[0] || null,
+      adjacentSamples: measured.length,
+      nonAdjacent,
       nonAdjacentContacts: pairs.filter((pair) => pair.gap < limit),
       fineStep: fine,
       searchLength,

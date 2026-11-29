@@ -266,11 +266,12 @@ flags a pair of links (default 0.4 mm). The check traces the selected flow from 
 and measures, as `check_kaleidocycle_clearance` does, the smallest gap between
 links that do not share a hinge (in up to 72 poses) and between adjacent links
 away from their shared hinge. Two adjacent links are placed relative to each
-other by the fold angle at their hinge alone, so that gap is evaluated for
-every fold angle that occurs in the cycle: on a 2° grid, refined to 0.25°
-wherever it comes within the sampling error of the selected limit. Links
-closer than that limit turn red. **Closest pose** moves the ring to the
-closest approach.
+other by the fold angle at their hinge alone. When a measured gap falls below
+the limit, Studio pauses at the closest measured pose and opens the printable
+links in the viewport. The two highlighted links are numbered, and the
+viewport shows their gap in millimetres alongside the required clearance.
+After moving the ring, choose **Closest pose** to inspect the pair again.
+A passing check leaves the ring at its current pose.
 The fit of the hinge itself is checked by the Python package.
 
 The geometry engine, manifold-3d (Apache-2.0), loads on first use from

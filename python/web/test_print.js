@@ -144,19 +144,39 @@ function checkPlacements(trace, cfg) {
 }
 
 async function clearance(builder, data, overrides) {
-  const trace = Print.traceCycle(new Model(data), "hierarchy", 2);
+  const model = new Model(data);
+  model.flowTime = 0.75;
+  const trace = Print.traceCycle(model, "hierarchy", 2);
   assert.ok(trace.periodic, "the flow returns to its start");
+  assert.equal(trace.states[0].flowTime, 0.75);
+  assert.ok(trace.states[1].flowTime > trace.states[0].flowTime);
   const alpha = placementsOf(trace.states[0], 1)[0].alpha;
   const cfg = Print.config({ torsion_angle: alpha, ...overrides });
   const parts = builder.unit(cfg);
   const pin = builder.pin(cfg);
   const bodies = builder.linkBodies(parts, pin, cfg);
   const stride = Math.ceil(trace.states.length / 48);
-  const poses = trace.states.filter((_, i) => i % stride === 0).map((state) =>
-    placementsOf(state, cfg.edge_length).map((p) => Print.placementMatrix(p, 1, cfg.zBottomHinge)));
+  const poseIndices = trace.states.map((_, i) => i).filter(i => i % stride === 0);
+  const poses = poseIndices.map(i => placementsOf(trace.states[i], cfg.edge_length)
+    .map(p => Print.placementMatrix(p, 1, cfg.zBottomHinge)));
   const angles = trace.states.flatMap((state) => Print.foldAngles(placementsOf(state, 1), alpha));
   try {
-    return { trace, cfg, ...(await Print.linkGaps(bodies, cfg, { poses, angles })) };
+    const result = await Print.linkGaps(bodies, cfg, { poses, poseIndices, angles });
+    const { stateIndex, i, j, gap } = result.closest;
+    model.restore(trace.states[stateIndex].state);
+    const displayed = Print.linkPlacements(
+      model.displayVertices().map(point => point.map(x => x * cfg.edge_length)), model.hinges(),
+    );
+    const matrix = link => Print.placementMatrix(displayed[link], 1, cfg.zBottomHinge);
+    const adjacent = (i + 1) % model.n === j;
+    const left = (adjacent ? bodies.top : bodies.all).transform(matrix(i));
+    const right = (adjacent ? bodies.bottom : bodies.all).transform(matrix(j));
+    try {
+      close(left.minGap(right, result.searchLength), gap, 2e-5, "gap at the restored pose and links");
+    } finally {
+      left.delete(); right.delete();
+    }
+    return { trace, cfg, ...result };
   } finally {
     bodies.delete();
     parts.plate.delete();
@@ -187,12 +207,33 @@ async function checkAdjustableClearance(builder) {
   const poses = [[0, 10, 5, 17].map((x) => Print.affine(identity, [x, 0, 0]))];
   try {
     const result = await Print.linkGaps({ all: cube }, Print.config(), {
-      poses, angles: [], limit: 5,
+      poses, poseIndices: [13], angles: [], limit: 5,
     });
     close(result.nonAdjacent.gap, 4, 1e-6, "closest gap beyond 3 mm");
+    assert.equal(result.closest.stateIndex, 13);
+    assert.deepEqual([result.closest.i, result.closest.j], [0, 2]);
     assert.deepStrictEqual(result.nonAdjacentContacts.map(({ i, j }) => [i, j]), [[0, 2]]);
   } finally {
     cube.delete();
+  }
+
+  // These tips meet at a fold of 0, between sampled poses. The closest actual
+  // fold is the closing hinge of pose 1 at −0.008 rad, with a measurable gap.
+  const cfg = Print.config();
+  const tip = builder.Manifold.cube([0.02, 0.02, 0.02], true);
+  const top = tip.translate([0, 0, cfg.zTopHinge + 20]);
+  const bottom = tip.translate([0, 0, cfg.zBottomHinge + 20]);
+  try {
+    const result = await Print.linkGaps({ all: tip, top, bottom }, cfg, {
+      poses: [[0, 1, 2].map(x => Print.affine(identity, [x, 0, 0]))],
+      angles: [0.10, -0.11, 0.09, -0.014, 0.010, -0.008], limit: 0.05,
+    });
+    assert.equal(result.adjacentContactAngles.length, 0);
+    const { stateIndex, i, j, theta, gap } = result.closest;
+    assert.deepEqual([stateIndex, i, j, theta], [1, 2, 0, -0.008]);
+    assert.ok(gap > 0.1 && gap < 0.16);
+  } finally {
+    tip.delete(); top.delete(); bottom.delete();
   }
 
   for (const hingeType of ["pin", "cone"]) {

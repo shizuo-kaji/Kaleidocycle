@@ -551,7 +551,9 @@ is needed. In Studio, **3D print → Clearances & gaps (mm)** controls the
 knuckle and plate-edge gaps, the holding and turning clearances of pin hinges,
 the snap gap of cone hinges and the space around the optional captive ring.
 The preview and STL/3MF exports use these dimensions. **Minimum clearance (mm)**
-sets the distance flagged by **Check contacts** (default 0.4 mm). STEP export
+sets the distance flagged by **Check contacts** (default 0.4 mm). When a pair
+falls below this limit, the viewport shows the closest measured pose, labels
+the two links and displays their gap in millimetres. STEP export
 uses the Python package. [Studio print guide](web/README.md#3d-printable-links)
 
 ```python

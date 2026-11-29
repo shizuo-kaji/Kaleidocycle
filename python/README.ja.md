@@ -500,7 +500,9 @@ anim.compute_scalar_property("max_curvature", func=max_curvature)
 ナックルと板の縁の隙間を調節できます．ピン式では保持側と回転側の穴のクリアランスを個別に設定できます．
 円錐式ではソケットが組立時にたわむための隙間，一体造形のリングを有効にするとリングと板の間の隙間も調節できます．
 設定した寸法はプレビューと STL・3MF 出力に反映されます．**Minimum clearance (mm)** は **Check contacts** で
-リンクどうしの接近を検出する距離のしきい値です（既定値 0.4 mm）．STEP の出力には Python パッケージを使います．
+リンクどうしの接近を検出する距離のしきい値です（既定値 0.4 mm）．しきい値を下回ると，測定した隙間が最小の姿勢で停止し，
+ビューポートに該当する2本のリンク番号と隙間（mm）を表示します．模型を動かした後も **Closest pose** でその姿勢に戻れます．
+STEP の出力には Python パッケージを使います．
 [Studio の造形ガイド（英語）](web/README.md#3d-printable-links)
 
 ```bash

@@ -241,7 +241,17 @@
     ring: new THREE.MeshStandardMaterial({ color: 0xe8efe4, roughness: 0.5, metalness: 0.04 }),
     pin: new THREE.MeshStandardMaterial({ color: 0xd9c38f, roughness: 0.38, metalness: 0.32 }),
   };
-  const printContactColour = new THREE.Color(0xff5a4f).convertSRGBToLinear();
+  const printPairGroup = new THREE.Group();
+  printPairGroup.name = "contact-pair";
+  printPairGroup.visible = false;
+  printGroup.add(printPairGroup);
+  const pairMaterials = [0xff8a42, 0x49ceff].map((colour) =>
+    new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).convertSRGBToLinear(), roughness: 0.55 }));
+  const contextColour = new THREE.Color(0x788982).convertSRGBToLinear();
+  const contactOverlay = element("printContactOverlay");
+  const contactSummary = element("printContactSummary");
+  const pairMarkers = Array.from(element("printContactMarkers").children);
+  let labelledWitness = null;
   const printState = {
     enabled: false,
     loading: null,
@@ -251,8 +261,8 @@
     timer: null,
     building: null,
     error: "",
-    contacts: new Set(),
-    closestState: null,
+    closestApproach: null,
+    contactWitness: null,
     checking: false,
     contactRevision: 0,
   };
@@ -479,6 +489,9 @@
 
   function rebuildGeometry() {
     if (!model) return;
+    if (printState.contactWitness && printState.contactWitness.configuration !== model.configuration) {
+      printState.contactWitness = null;
+    }
     const positions = [];
     const normals = [];
     const indices = [];
@@ -606,9 +619,10 @@
           ? handleHotMaterial
           : handleMaterial;
     });
-    centreline.visible = controls.centreline.checked;
-    hinges.visible = controls.hinges.checked;
-    handleGroup.visible = controls.handles.checked;
+    const inspectingContact = showPrint && Boolean(printState.contactWitness);
+    centreline.visible = controls.centreline.checked && !inspectingContact;
+    hinges.visible = controls.hinges.checked && !inspectingContact;
+    handleGroup.visible = controls.handles.checked && !inspectingContact;
     surfaceMaterial.opacity = Number(controls.opacity.value);
     // Give the double-sided ribbon a small depth offset in the shadow map.
     keyLight.shadow.bias = showRibbon ? -0.0003 : 0;
@@ -616,6 +630,7 @@
     edges.visible = !showPrint;
     printGroup.visible = showPrint;
     if (showPrint) updatePrintInstances(display, curvatureScale);
+    updatePrintContactOverlay();
     updateDiagnostics();
   }
 
@@ -655,13 +670,19 @@
     return Number.isFinite(limit) && limit > 0 ? limit : null;
   }
 
+  function printGapText(gap, limit) {
+    if (gap > 0 && gap < 0.01) return `${gap.toPrecision(2)} mm`;
+    const rounded = gap.toFixed(2);
+    return gap < limit && Number(rounded) >= limit ? `< ${limit} mm` : `${rounded} mm`;
+  }
+
   function invalidatePrintContacts() {
     printState.contactRevision++;
-    if (printState.checking || printState.closestState || printState.contacts.size) {
+    if (printState.checking || printState.closestApproach) {
       setPrintStatus("Run Check contacts again to update the result.");
     }
-    printState.contacts.clear();
-    printState.closestState = null;
+    printState.contactWitness = null;
+    printState.closestApproach = null;
     controls.printClosest.disabled = true;
   }
 
@@ -747,6 +768,7 @@
   }
 
   function createPrintMeshes() {
+    printPairGroup.clear(); // The pair reuses the geometry of the regular instances.
     Object.values(printState.instances).forEach((instanced) => {
       printGroup.remove(instanced);
       instanced.geometry.dispose();
@@ -766,37 +788,126 @@
       instanced.frustumCulled = false;
       printState.instances[part] = instanced;
       printGroup.add(instanced);
+      instanced.userData.pair = pairMaterials.map((material) => {
+        const highlighted = new THREE.Mesh(instanced.geometry, material);
+        highlighted.name = part;
+        highlighted.matrixAutoUpdate = false;
+        printPairGroup.add(highlighted);
+        return highlighted;
+      });
     });
   }
 
   function updatePrintInstances(display, curvatureScale) {
     const unit = printState.unit;
     if (!unit || !display) return;
-    if (printState.instances.plate?.count !== model.n) createPrintMeshes();
+    if (printState.instances.plate?.instanceMatrix.count !== model.n) createPrintMeshes();
     const placements = currentPlacements(display);
     const scale = 1 / unit.cfg.edge_length;
     const zb = unit.cfg.zBottomHinge;
     const { plate, ring, pin } = printState.instances;
+    const witness = printState.contactWitness;
+    printPairGroup.visible = Boolean(witness);
+    for (const material of Object.values(printMaterials)) {
+      if (material.transparent === Boolean(witness)) continue;
+      material.transparent = Boolean(witness);
+      material.depthWrite = !witness;
+      material.opacity = witness ? 0.23 : 1;
+      material.needsUpdate = true;
+    }
+    let contextCount = 0;
+    function place(instanced, selected) {
+      if (!instanced) return;
+      if (selected < 0) instanced.setMatrixAt(contextCount, printMatrix);
+      else {
+        const highlighted = instanced.userData.pair[selected];
+        highlighted.matrix.copy(printMatrix);
+        highlighted.matrixWorldNeedsUpdate = true;
+      }
+    }
     placements.forEach((placement, index) => {
+      const selected = witness?.i === index ? 0 : witness?.j === index ? 1 : -1;
       printMatrix.fromArray(Print.placementMatrix(placement, scale, zb));
-      plate.setMatrixAt(index, printMatrix);
-      ring?.setMatrixAt(index, printMatrix);
+      place(plate, selected);
+      place(ring, selected);
       if (pin) {
         printMatrix.fromArray(Print.placementMatrix(placement, scale, zb, false));
-        pin.setMatrixAt(index, printMatrix);
+        place(pin, selected);
       }
-      const colour = printState.contacts.has(index)
-        ? printContactColour
-        : linkColours(index, curvatureScale)[0].clone().convertSRGBToLinear();
-      plate.setColorAt(index, colour);
+      if (selected < 0) {
+        const colour = witness ? contextColour : linkColours(index, curvatureScale)[0].clone().convertSRGBToLinear();
+        plate.setColorAt(contextCount++, colour);
+      }
     });
     [plate, ring, pin].forEach((instanced) => {
-      if (instanced) instanced.instanceMatrix.needsUpdate = true;
+      if (instanced) {
+        instanced.count = contextCount;
+        instanced.instanceMatrix.needsUpdate = true;
+      }
     });
     if (plate.instanceColor) plate.instanceColor.needsUpdate = true;
     // The torsion moved (slider, Model lab): rebuild the link.
     if (Math.abs(placements[0].alpha - unit.alpha) > 2e-4) schedulePrintBuild();
   }
+
+  function updatePrintContactOverlay() {
+    const witness = printGroup.visible && printState.contactWitness;
+    contactOverlay.hidden = !witness;
+    if (!witness) {
+      labelledWitness = null;
+      return;
+    }
+    const pair = [witness.i, witness.j];
+    if (labelledWitness !== witness) {
+      labelledWitness = witness;
+      contactSummary.querySelector(".link-a").textContent = `Link ${pair[0] + 1}`;
+      contactSummary.querySelector(".link-b").textContent = `Link ${pair[1] + 1}`;
+      element("printContactGap").textContent = `Gap ${printGapText(witness.gap, witness.limit)} · minimum ${witness.limit} mm`;
+      pairMarkers.forEach((g, i) => { g.querySelector("text").textContent = pair[i] + 1; });
+    }
+    const width = viewport.clientWidth, height = viewport.clientHeight;
+    camera.updateMatrixWorld();
+    const anchors = pair.map((i) => {
+      const p = threeVector(lastDisplay.points[i]).lerp(threeVector(lastDisplay.points[i + 1]), 0.5).project(camera);
+      return { x: (1 + p.x) * width / 2, y: (1 - p.y) * height / 2, visible: Math.abs(p.z) <= 1 };
+    });
+    anchors.forEach((p, i) => {
+      const g = pairMarkers[i];
+      g.style.visibility = p.visible ? "visible" : "hidden";
+      if (!p.visible) return;
+      // Keep both numbers readable even if the projected link centres coincide.
+      const left = (anchors[0].x <= anchors[1].x) === (i === 0);
+      const x = THREE.MathUtils.clamp(p.x + (left ? -32 : 32), 16, width - 16);
+      const y = THREE.MathUtils.clamp(p.y - 23, 16, height - 16);
+      const [line, dot, badge] = g.children;
+      line.setAttribute("x1", p.x); line.setAttribute("y1", p.y);
+      line.setAttribute("x2", x); line.setAttribute("y2", y);
+      dot.setAttribute("cx", p.x); dot.setAttribute("cy", p.y);
+      badge.setAttribute("transform", `translate(${x} ${y})`);
+    });
+  }
+
+  function framePrintContact() {
+    if (!printState.contactWitness || !printGroup.visible) return;
+    const box = new THREE.Box3();
+    for (const mesh of printPairGroup.children) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrix));
+    }
+    if (box.isEmpty()) return;
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+    const narrowFov = Math.atan(Math.tan(halfFov) * Math.min(1, camera.aspect));
+    cameraState.target.copy(sphere.center);
+    cameraState.distance = Math.max(2, 1.35 * sphere.radius / Math.sin(narrowFov));
+    updateCamera();
+    if (viewport.getBoundingClientRect().top < 0) viewport.scrollIntoView({ block: "start" });
+  }
+
+  element("dismissPrintContact").addEventListener("click", () => {
+    printState.contactWitness = null;
+    rebuildGeometry();
+  });
 
   function schedulePrintBuild(delay = 160) {
     clearTimeout(printState.timer);
@@ -857,8 +968,8 @@
         millis: performance.now() - start,
       };
       printState.error = "";
-      printState.contacts.clear();
-      printState.closestState = null;
+      printState.contactWitness = null;
+      printState.closestApproach = null;
       controls.printClosest.disabled = true;
       createPrintMeshes();
       updatePrintInfo();
@@ -1039,6 +1150,8 @@
     }
     setRunning(false);
     optimizer.pause();
+    invalidatePrintContacts();
+    if (printState.enabled) rebuildGeometry();
     const checkedModel = model;
     const pose = model.configuration;
     const revision = printState.contactRevision;
@@ -1058,6 +1171,8 @@
     return withPrintUnit("Tracing one cycle of the flow", async (unit) => {
       if (cancelled()) return;
       const copy = new Mathematics.Model({ n: model.n, hinges: model.hinges() });
+      copy.restore(model.snapshot());
+      copy.flowTime = model.flowTime;
       const trace = Print.traceCycle(copy, kind, order);
       const E = unit.cfg.edge_length;
       const zb = unit.cfg.zBottomHinge;
@@ -1075,6 +1190,7 @@
       try {
         result = await Print.linkGaps(bodies, unit.cfg, {
           poses,
+          poseIndices: sampledIndices,
           angles: angleSets.flat(),
           limit,
           onProgress: async (done, total) => {
@@ -1090,82 +1206,53 @@
         bodies.delete();
       }
       if (cancelled()) return;
-      const n = model.n;
-      // Links in contact: non-adjacent pairs, and hinges that reach a contact angle.
-      const contacts = new Set(result.nonAdjacentContacts.flatMap((pair) => [pair.i, pair.j]));
-      const near = (theta) => result.adjacentContactAngles.some(
-        (angle) => Math.abs(angle - theta) <= result.fineStep,
-      );
-      const hingesInContact = new Set();
-      angleSets.forEach((angles) => angles.forEach((theta, hinge) => {
-        if (near(theta)) hingesInContact.add(hinge);
-      }));
-      hingesInContact.forEach((hinge) => {
-        contacts.add(hinge);
-        contacts.add((hinge + 1) % n);
-      });
-      printState.contacts = contacts;
-      // Pose of the closest approach.
-      const adjacentFirst = result.adjacent &&
-        (!result.nonAdjacent || result.adjacent.gap <= result.nonAdjacent.gap);
-      let closestIndex = null;
-      if (adjacentFirst) {
-        let bestDistance = Infinity;
-        angleSets.forEach((angles, index) => angles.forEach((theta) => {
-          const distance = Math.abs(theta - result.adjacent.theta);
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            closestIndex = index;
-          }
-        }));
-      } else if (result.nonAdjacent) {
-        closestIndex = sampledIndices[result.nonAdjacent.pose];
+      const closest = result.closest;
+      if (closest && closest.gap < result.searchLength) {
+        const { state, flowTime } = trace.states[closest.stateIndex];
+        printState.closestApproach = { state, flowTime, ...closest, limit };
       }
-      printState.closestState = closestIndex === null ? null : trace.states[closestIndex].state;
-      controls.printClosest.disabled = !printState.closestState;
+      controls.printClosest.disabled = !printState.closestApproach;
       const flow = flowLabel(kind, order);
       const span = trace.periodic
         ? `one cycle of ${flow}`
         : `${trace.states.length} steps of ${flow}, which did not return to the start`;
       const describe = (item, links) => {
         if (!item) return "—";
-        if (item.gap >= result.searchLength) return `at least ${Number(result.searchLength.toPrecision(12))} mm`;
-        return `${item.gap.toFixed(2)} mm${links ? ` (links ${item.i + 1} and ${item.j + 1})` : ""}`;
+        if (item.gap >= result.searchLength) return `at least ${Math.floor(result.searchLength * 100) / 100} mm`;
+        return `${printGapText(item.gap, limit)}${links ? ` (links ${item.i + 1} and ${item.j + 1})` : ""}`;
       };
       const summary =
         `adjacent links away from their hinge ${describe(result.adjacent, false)}, ` +
         `other links ${describe(result.nonAdjacent, true)}`;
-      const adjacentHit = result.adjacentContactAngles.length > 0;
-      const otherHits = result.nonAdjacentContacts.length;
-      if (adjacentHit || otherHits) {
-        const counts = [
-          adjacentHit ? "adjacent links" : "",
-          otherHits ? `${otherHits} pair(s) of links that do not share a hinge` : "",
-        ].filter(Boolean).join(" and ");
+      if (closest && closest.gap < limit) {
+        showClosestPose();
         setPrintStatus(
-          `Contact over ${span}: ${counts} come closer than ${limit} mm (shown in red). ` +
-            `Closest: ${summary}. Narrow the ribbon or thin the plates.`,
+          `Contact over ${span}. Closest pair: links ${closest.i + 1} and ${closest.j + 1} ` +
+            `(${printGapText(closest.gap, limit)}, minimum ${limit} mm).`,
           true,
         );
       } else {
-        setPrintStatus(
-          `OK over ${span}: ${summary} (${limit} mm required). ` +
-            "The hinge fit itself is checked in Python.",
-        );
+        setPrintStatus(`OK over ${span}: ${summary} (${limit} mm required).`);
       }
-      rebuildGeometry();
     }).finally(() => { printState.checking = false; });
   }
 
   function showClosestPose() {
-    if (!printState.closestState) return;
+    const closest = printState.closestApproach;
+    if (!closest) return;
     setRunning(false);
-    model.restore(printState.closestState);
     optimizer.reset();
-    currentCircle = null;
-    updatePhaseControl();
-    rebuildGeometry();
-    toast("Moved to the pose of the closest approach.");
+    pendingTorsion = pendingPhase = pendingDragTarget = null;
+    projectionCounter = 0;
+    model.restore(closest.state);
+    model.flowTime = closest.flowTime;
+    if (closest.gap < closest.limit) {
+      const { i, j, gap, limit } = closest;
+      printState.contactWitness = { i, j, gap, limit, configuration: model.configuration };
+      setPrintEnabled(true);
+      framePrintContact();
+    } else rebuildGeometry();
+    writeHash();
   }
 
   function metric(value) {
@@ -1748,6 +1835,7 @@
       target.z + distance * cosine * Math.cos(yaw),
     );
     camera.lookAt(target);
+    updatePrintContactOverlay();
   }
 
   function preferredViewDirection(vertices) {
@@ -2398,7 +2486,7 @@
   }
 
   function pickHandle(event) {
-    if (!controls.handles.checked) return null;
+    if (!handleGroup.visible) return null;
     const rect = pointerCoordinates(event);
     const hit = raycaster.intersectObjects(handleGroup.children, false)[0];
     if (hit || !fittedWidth) return hit?.object || null;
@@ -2620,7 +2708,9 @@
 
     function applyPrintSettings() {
       syncPrintFitFields();
+      const wasInspecting = Boolean(printState.contactWitness);
       invalidatePrintContacts();
+      if (wasInspecting) rebuildGeometry();
       clearTimeout(printState.timer);
       printState.timer = null;
       try {
@@ -3026,7 +3116,7 @@
       controls.flowOrder.value = String(
         Math.max(1, Math.min(Number(controls.flowOrder.max), next)),
       );
-      updateFlowControls();
+      changeContactFlow();
     } else if (key === "r" || key === "R") resetShape();
     else if (key === "m" || key === "M") mirrorModel();
     else if (key === "v" || key === "V") resetCamera();
@@ -3047,6 +3137,7 @@
     renderer.setSize(width, height, false);
     camera.aspect = width / Math.max(1, height);
     camera.updateProjectionMatrix();
+    updatePrintContactOverlay();
   }
   const resizeObserver = new ResizeObserver(() => {
     resizeRenderer();
@@ -3064,6 +3155,7 @@
       const requested = pendingTorsion;
       pendingTorsion = null;
       const succeeded = model.setTorsion(requested);
+      if (succeeded) invalidatePrintContacts();
       controls.torsion.value = String(model.torsionAngle);
       element("editState").textContent = succeeded ? "Constraints restored" : "Limit reached";
       if (!succeeded) toast("That torsion value is not reachable on this local branch.");
@@ -3087,6 +3179,7 @@
       const target = pendingDragTarget;
       pendingDragTarget = null;
       model.dragVertex(pointerState.vertex, target);
+      invalidatePrintContacts();
       rebuildGeometry();
     }
     optimizer.tick();

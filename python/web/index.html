@@ -63,6 +63,30 @@
         linear-gradient(145deg, #111916 0%, #080c0a 72%);
     }
     #viewport > canvas { display: block; width: 100%; height: 100%; }
+    #printContactOverlay {
+      position: absolute; inset: 0; z-index: 3; pointer-events: none;
+      --link-a: #ff9a59; --link-b: #7fdcff;
+    }
+    #printContactSummary {
+      position: absolute; top: 80px; left: 24px;
+      padding: 8px 38px 8px 11px; border: 1px solid var(--line-strong); border-radius: 10px;
+      background: rgba(13, 19, 16, .94); font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    #printContactSummary strong { display: block; margin-bottom: 2px; }
+    #dismissPrintContact {
+      position: absolute; top: 3px; right: 3px; width: 30px; height: 30px;
+      border: 0; border-radius: 7px; color: var(--muted); background: transparent;
+      pointer-events: auto; cursor: pointer; font-size: 18px;
+    }
+    #dismissPrintContact:hover { background: var(--surface-hover); color: var(--ink); }
+    #printContactOverlay .link-a { color: var(--link-a); }
+    #printContactOverlay .link-b { color: var(--link-b); }
+    #printContactMarkers { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #printContactMarkers line { stroke: currentColor; stroke-width: 2; }
+    #printContactMarkers circle { fill: currentColor; stroke: #111915; stroke-width: 1.5; }
+    #printContactMarkers text { font: 700 13px system-ui, sans-serif; text-anchor: middle; fill: #111915; }
+    #printContactOverlay:not([hidden]) ~ .gesture-hint { visibility: hidden; }
 
     .brand {
       position: absolute;
@@ -630,6 +654,7 @@
       .panel { height: auto; overflow: visible; border: 0; border-top: 1px solid var(--line); }
       .gesture-hint { top: 84px; bottom: auto; max-width: calc(100% - 110px); }
       .viewport-readouts { inset: 85px 12px 12px 12px; gap: 5px; }
+      #printContactSummary { left: 12px; }
       .configuration-dock { width: min(230px, calc(100% - 55px)); }
       #configurationPlot { max-height: 102px; }
     }
@@ -678,6 +703,17 @@
         </dl>
       </div>
 
+      <div id="printContactOverlay" hidden>
+        <svg id="printContactMarkers" aria-hidden="true">
+          <g class="link-a"><line/><circle r="3"/><g><circle r="14"/><text y="4.5"></text></g></g>
+          <g class="link-b"><line/><circle r="3"/><g><circle r="14"/><text y="4.5"></text></g></g>
+        </svg>
+        <div id="printContactSummary" role="status">
+          <strong>Closest pair · <span class="link-a"></span> &amp; <span class="link-b"></span></strong>
+          <span id="printContactGap"></span>
+          <button type="button" id="dismissPrintContact" aria-label="Dismiss contact highlight" title="Dismiss contact highlight">×</button>
+        </div>
+      </div>
       <div class="viewport-readouts">
         <div class="configuration-dock">
           <div class="dock-switches" role="group" aria-label="Viewport panels">
