@@ -136,16 +136,34 @@ Use **Motion → Model information & files → Export JSON** to save a resulting
 
 ## Configuration spaces and elliptic branches
 
+**Configuration space** in the lower-left corner of the 3D viewport toggles
+the fixed-torsion diagram. It opens by default on larger desktop screens.
+During **Run flow**, the dot follows the displayed pose and the trail shows
+its recent path. Click a position in the diagram to pause and move the ring
+there at the same torsion. With the diagram focused, the arrow keys move
+the pose and Shift increases the step.
+
+| Diagram | What you can explore |
+| --- | --- |
+| Phase circle | Click the exact elliptic orbit by phase. One turn returns every labelled hinge to its starting configuration modulo rigid motion. At a saddle in a higher-dimensional fibre, the circle shows the critical orbit within that fibre. |
+| Two periodic components | For a regular K7 with a verified first-flow period, each circle is one component at the selected torsion. Click either orbit, or use ↑ and ↓ to switch components. The two components join at minimum torsion. |
+| Torus period cell | Near the K8 minimum, Studio checks two independent numerical return vectors for the labelled ring. Opposite edges of the cell are identified. The cell can cover the torus more than once. |
+| Crossing sheets | At the K8 right-angle saddle, select either local sheet. Both sheets contain the critical orbit along the line `v = 0`. |
+| Local coordinates | Other regular one- and two-dimensional fibres use an interval or a square in tangent coordinates. Each selection is checked for closure. Playback recentres the chart at its boundary. Use **Recentre here** to continue exploring from a selected pose. |
+
+An isolated pose is shown as a point. For regular fibres above dimension two,
+the overlay reports the dimension. Where it cannot resolve a singular fibre,
+it reports the available rank information.
+
+Open **Mobility & K7/K8 examples** in the overlay to construct specific
+fibres. For K7, choose a component, a torsion up to π − 0.10 rad, and a
+fraction of its first-flow period. For K8, vary the two mKdV times at
+μ₈ + 0.01. **Measure current mobility** evaluates the fixed-torsion constraint
+rank and the span of the first two fields. At a minimum the linearised
+dimension can exceed the dimension of the actual fibre.
+
 The following experiments are in **Analysis** and run offline.
 
-- **Configuration space & mobility.** On the K7 cylinder choose the torsion,
-  either component, and a fraction of its measured first-flow period. At the
-  minimum the two components join. The theorem covers μ₇ < μ < π, and the
-  numerical slider stops at π − 0.10 rad. For K8, apply the two mKdV times
-  at μ₈ + 0.01. Two independent numerical return vectors wrap the diagram;
-  their cell may cover the torus more than once. **Measure current mobility**
-  evaluates the fixed-torsion constraint rank and the span of the first two fields.
-  At a minimum the linearised dimension can exceed the dimension of the actual fibre.
 - **Torsion Hessian & eigenmodes.** Load a critical circle and measure the
   constrained Hessian at the current phase. Compare its numerical inertia to
   (N − m − 3, m − 3, 1) and select an eigenmode to see its signed hinge tilts.

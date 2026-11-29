@@ -62,7 +62,7 @@
         radial-gradient(circle at 35% 28%, rgba(74, 112, 88, 0.18), transparent 32%),
         linear-gradient(145deg, #111916 0%, #080c0a 72%);
     }
-    #viewport canvas { display: block; width: 100%; height: 100%; }
+    #viewport > canvas { display: block; width: 100%; height: 100%; }
 
     .brand {
       position: absolute;
@@ -131,16 +131,68 @@
       backdrop-filter: blur(12px);
     }
 
-    .status-rack {
+    .viewport-readouts {
       position: absolute;
       z-index: 4;
-      left: 24px;
-      bottom: 22px;
+      inset: 92px 22px 22px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: flex-start;
+      gap: 9px;
+      pointer-events: none;
+    }
+    .status-rack {
       display: flex;
       flex-wrap: wrap;
       gap: 7px;
-      max-width: calc(100% - 48px);
-      pointer-events: none;
+      flex-shrink: 0;
+    }
+    .configuration-dock {
+      display: flex; flex-direction: column;
+      width: min(252px, calc(100% - 52px)); min-height: 0;
+      border: 1px solid var(--line-strong); border-radius: 14px;
+      color: var(--ink); background: rgba(17, 24, 20, .94);
+      box-shadow: 0 5px 26px #050a073b; backdrop-filter: blur(12px);
+      pointer-events: auto;
+    }
+    .configuration-dock:has(#configurationOverlay[hidden]) { width: auto; }
+    #toggleConfiguration {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex: none; width: 100%; padding: 9px 12px; border: 0; border-radius: 13px;
+      color: var(--ink); background: transparent; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    #toggleConfiguration:hover { background: var(--surface-hover); }
+    #toggleConfiguration::after {
+      content: ''; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1px 1px 0;
+      transform: translateY(2px) rotate(225deg);
+    }
+    #toggleConfiguration[aria-expanded="true"]::after { transform: translateY(-2px) rotate(45deg); }
+    #configurationOverlay { padding: 0 12px 3px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    #configurationSummary { margin: 0 0 5px; color: var(--mint); font-size: 11px; font-weight: 550; }
+    #configurationPlot {
+      display: block; width: 100%; max-height: 128px; border-radius: 7px;
+      background: #0c1510; color: var(--mint); user-select: none;
+    }
+    #configurationPlot[tabindex="0"] { cursor: crosshair; touch-action: manipulation; }
+    #configurationPlot:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
+    #configurationPlot text { fill: #a5b8ae; font: 9px ui-monospace, monospace; }
+    #configurationPlot .chart-grid { stroke: #385346; stroke-width: .7; }
+    #configurationPlot .chart-axis { fill: none; stroke: #79ae92; stroke-width: 1.3; }
+    #configurationPlot .chart-fibre { fill: none; stroke: var(--mint); stroke-width: 2; }
+    #configurationTrail { stroke: var(--lime); stroke-width: 1.85; fill: none; opacity: .78; }
+    #configurationMarker { fill: var(--lime); stroke: #17231b; stroke-width: 1.8; }
+    .configuration-position { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    #configurationCoordinates { margin: 5px 0 0; color: var(--lime); font: 10px ui-monospace, monospace; }
+    #configurationRecentre { flex: none; margin: 4px 0 0; padding: 2px 5px; border-radius: 5px; font-size: 10px; }
+    #configurationOverlay .hint { margin: 5px 0; color: var(--muted); }
+    #configurationSheetControl { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 11px; }
+    #configurationSheet { height: 27px; font-size: 11px; }
+    #configurationFeedback { color: var(--amber); font-size: 11px; }
+    #configurationFeedback:empty { display: none; }
+    #configurationOverlay #fibreSection { margin-top: 6px; border-top: 1px solid var(--line); border-bottom: 0; }
+    #configurationOverlay #fibreSection > summary {
+      padding: 7px 0; color: var(--muted); font-size: 11px; font-weight: 500;
     }
     .pill {
       min-height: 29px;
@@ -548,6 +600,7 @@
 
     @media (max-width: 1180px) {
       .gesture-hint { top: auto; bottom: 62px; max-width: calc(100% - 48px); text-align: center; }
+      .viewport-readouts:has(#configurationOverlay:not([hidden])) ~ .gesture-hint { opacity: 0; }
     }
 
     @media (max-width: 840px) {
@@ -556,7 +609,9 @@
       #viewport { height: 58vh; min-height: 420px; }
       .panel { height: auto; overflow: visible; border: 0; border-top: 1px solid var(--line); }
       .gesture-hint { top: 84px; bottom: auto; max-width: calc(100% - 110px); }
-      .status-rack { bottom: 18px; }
+      .viewport-readouts { inset: 85px 12px 12px 12px; gap: 5px; }
+      .configuration-dock { width: min(230px, calc(100% - 55px)); }
+      #configurationPlot { max-height: 102px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -603,12 +658,37 @@
         </dl>
       </div>
 
-      <div class="gesture-hint" id="gestureHint">Drag a vertex to sculpt · drag the background to orbit · scroll to zoom</div>
-      <div class="status-rack" aria-live="polite">
-        <div class="pill"><span class="signal"></span><strong id="cycleStatus">Loading</strong></div>
-        <div class="pill" id="closurePill">Closure <strong id="closureStatus">—</strong></div>
-        <div class="pill" id="flowPill">Flow <strong id="flowStatus">Paused</strong></div>
+      <div class="viewport-readouts">
+        <div class="configuration-dock">
+          <button type="button" id="toggleConfiguration" aria-expanded="false" aria-controls="configurationOverlay">Configuration space</button>
+          <section id="configurationOverlay" aria-labelledby="toggleConfiguration" hidden>
+            <h2 id="configurationSummary"></h2>
+            <label id="configurationSheetControl" hidden>Sheet <select id="configurationSheet"></select></label>
+            <svg id="configurationPlot" viewBox="0 0 220 124" role="group" aria-labelledby="configurationSummary" aria-describedby="configurationInstructions" hidden>
+              <g id="configurationAxes"></g>
+              <path id="configurationTrail"></path>
+              <circle id="configurationMarker" r="4.5" visibility="hidden"></circle>
+            </svg>
+            <div class="configuration-position">
+              <p id="configurationCoordinates" hidden></p>
+              <button type="button" class="ghost-button" id="configurationRecentre" hidden>Recentre here</button>
+            </div>
+            <p id="configurationDescription" class="hint"></p>
+            <p id="configurationInstructions" class="hint" hidden>Click the plot or use its arrow keys to move.</p>
+            <p id="configurationFeedback" role="status"></p>
+            <details class="motion-options" id="fibreSection">
+              <summary>Mobility &amp; K7/K8 examples</summary>
+              <div id="fibreLab"></div>
+            </details>
+          </section>
+        </div>
+        <div class="status-rack" aria-live="polite">
+          <div class="pill"><span class="signal"></span><strong id="cycleStatus">Loading</strong></div>
+          <div class="pill" id="closurePill">Closure <strong id="closureStatus">—</strong></div>
+          <div class="pill" id="flowPill">Flow <strong id="flowStatus">Paused</strong></div>
+        </div>
       </div>
+      <div class="gesture-hint" id="gestureHint">Drag a vertex to sculpt · drag the background to orbit · scroll to zoom</div>
       <div id="dropZone">Drop a kaleidocycle JSON file here</div>
       <div id="fatalError"></div>
     </main>
@@ -813,10 +893,6 @@
             <div class="metric" title="Relative residual of the stationary recurrence D(κₙ₋₁ + κₙ₊₁) = λκₙ with λ = 2cos μ + E₂/N; zero exactly at torsion-critical configurations"><span>Criticality</span><strong id="metricCritical">—</strong></div>
           </div>
         </section>
-        <details class="motion-options" id="fibreSection">
-          <summary>Configuration space &amp; mobility</summary>
-          <div id="fibreLab"></div>
-        </details>
         <details class="motion-options" id="hessianSection">
           <summary>Torsion Hessian &amp; eigenmodes</summary>
           <div id="hessianLab"></div>
@@ -907,6 +983,9 @@
   <script src="example-library.js"></script>
   <script src="optimizer-ui.js"></script>
   <script src="fibre-lab.js"></script>
+  <script src="configuration-chart.js"></script>
+  <script src="configuration-orbits.js"></script>
+  <script src="configuration-overlay.js"></script>
   <script src="axial-lab.js"></script>
   <script src="hessian-lab.js"></script>
   <script src="continuum-lab.js"></script>

@@ -254,6 +254,8 @@
   let model;
   let modelMetadata = {};
   let fibreLab, axialLab, continuumLab, hessianLab;
+  let configurationChart = null;
+  let fibrePreset = null;
   let alternateMirrorComment = "";
   let currentSampleKey = "";
   let running = false;
@@ -1094,12 +1096,104 @@
   }
 
   let lastDiagnostics = null;
+  const orbits = window.KaleidocycleConfigurationOrbits;
+  const atlas = window.KaleidocycleConfigurationChart;
+  const configurationOverlay = window.KaleidocycleConfigurationOverlay.create({
+    getChart: currentConfigurationChart, moveTo: moveToConfiguration,
+    recenter() { configurationChart = null; },
+  });
+
+  function mapForPose() {
+    const saddle = atlas.createSaddle(model);
+    if (saddle) return {
+      ...saddle, kind: "surface", title: "2D fibre · crossing sheets",
+      description: "Two local sheets meet along the critical orbit at v = 0.",
+      sheets: ["Sheet 1", "Sheet 2"],
+      sheet: () => saddle.sheetOf(model),
+    };
+    const circle = exactCircleForPose() || orbits.principalCircle(model);
+    if (circle) return orbits.phaseCircle(circle);
+    const local = atlas.create(model);
+    if (local.kind === "local") {
+      const periodic = orbits.periodic(model, fibrePreset?.q === model.curvatures ? fibrePreset : null);
+      if (periodic) return periodic;
+      return {
+        ...local, kind: local.dimension === 1 ? "curve" : "surface",
+        title: local.dimension + "D fibre · local coordinates",
+        description: "Coordinates in the tangent directions of this fixed-torsion fibre. The map recentres as the pose leaves the patch.",
+      };
+    }
+    if (local.kind === "point") return {
+      ...local, title: "0D fibre · isolated pose", description: "The closure constraints isolate this pose at its current torsion.",
+    };
+    return {
+      kind: "info", title: local.dimension == null ? "Unresolved fibre" : local.dimension + "D fibre",
+      description: local.reason + (local.linearisedDimension != null && local.dimension == null
+        ? " Linearised dimension: " + local.linearisedDimension + "." : ""),
+    };
+  }
+
+  // Keep each chart anchored while the model moves. A changed model, torsion
+  // or exhausted local chart needs a fresh coordinate system and trail.
+  function currentConfigurationChart() {
+    if (!model) return null;
+    const cache = configurationChart;
+    const closed = Math.max(lastDiagnostics.closure, lastDiagnostics.monodromy) < 3e-7;
+    const critical = lastDiagnostics.criticality < 1e-5;
+    if (cache && cache.model === model && Math.abs(cache.mu - model.torsionAngle) < 1e-10) {
+      if (cache.q === model.curvatures) return cache.chart;
+      if (cache.chart.kind === "info" && cache.closed === closed && cache.critical === critical) {
+        cache.q = model.curvatures;
+        return cache.chart;
+      }
+      const position = closed && cache.chart.coordinates?.(model);
+      if (position) {
+        cache.q = model.curvatures;
+        cache.position = position;
+        return cache.chart;
+      }
+    }
+    const chart = mapForPose();
+    const next = { model, mu: model.torsionAngle, q: model.curvatures, chart, closed, critical,
+      position: chart.coordinates?.(model) ?? null };
+    chart.position = () => next.position;
+    configurationChart = next;
+    return chart;
+  }
+
+  function moveToConfiguration(chart, coordinates, sheet) {
+    if (!model || currentConfigurationChart() !== chart || !chart.target) return false;
+    const target = chart.target(coordinates[0], coordinates[1] ?? 0, sheet);
+    if (!target) return false;
+    const configuration = Mathematics.reconstruct(target.curvatures, model.torsionAngle, model.sign, model.initialFrame);
+    const closure = Mathematics.closureData(configuration, model.sign);
+    if (!closure.nearTarget || !(Math.hypot(...closure.residual) < 3e-7)) return false;
+    setRunning(false);
+    optimizer.reset();
+    pendingTorsion = pendingDragTarget = pendingPhase = null;
+    model.curvatures = target.curvatures.slice();
+    model.configuration = configuration;
+    model.flowTime = 0;
+    const phase = currentCircle && orbits.phaseOf(currentCircle, model);
+    if (phase != null) currentPhase = phase * currentCircle.family.phasePeriod;
+    showEditedPose(phase != null ? "" : "edited");
+    element("editState").textContent = "Selected on the configuration space";
+    writeHash();
+    return true;
+  }
 
   function updateDiagnostics() {
     if (!model) return;
     const diagnostics = model.diagnostics();
     lastDiagnostics = diagnostics;
-    if (currentCircle && !poseEdit && !exactCircleForPose()) setPoseEdit("edited");
+    if (currentCircle && !poseEdit) {
+      const phase = orbits.phaseOf(currentCircle, model);
+      if (phase === null) setPoseEdit("edited");
+      else {
+        currentPhase = phase * currentCircle.family.phasePeriod;
+        updatePhaseControl();
+      }
+    }
     element("metricClosure").textContent = metric(diagnostics.closure);
     element("metricMonodromy").textContent = metric(diagnostics.monodromy);
     element("metricE1").textContent = metric(diagnostics.hamiltonian1);
@@ -1119,14 +1213,14 @@
     const critical = diagnostics.criticality < 1e-6;
     controls.analysisTag.textContent = critical ? "Critical" : "Not critical";
     drawAnalysis();
+    configurationOverlay.update();
+    updateFibreTools();
     updateResearchPanels();
     updateConservedAxis();
   }
 
   function exactCircleForPose() {
     if (!model || !currentCircle || poseEdit) return null;
-    if (Math.abs(model.torsionAngle - currentCircle.torsionAngle) > 1e-7 ||
-        lastDiagnostics?.criticality > 1e-6) return null;
     return currentCircle;
   }
 
@@ -1149,17 +1243,20 @@
     replaceGeometry(axisLine, new THREE.BufferGeometry().setFromPoints(ends));
   }
 
-  function updateResearchPanels() {
-    if (!model || element("analysisPanel").hidden) return;
-    if (element("fibreSection").open) {
+  function updateFibreTools() {
+    if (model && configurationOverlay.visible && element("fibreSection").open) {
       if (!fibreLab) {
         fibreLab = window.KaleidocycleFibreLab.create({
-          container: element("fibreLab"), getState: () => model,
-          loadShape: (data) => loadData(data, data.name || "fibre"),
+          container: element("fibreLab"), getState: () => model, getCircle: exactCircleForPose,
+          loadShape: (data, preset) => loadData(data, data.name || "fibre", "", { fibrePreset: preset }),
         });
       }
       fibreLab.update();
     }
+  }
+
+  function updateResearchPanels() {
+    if (!model || element("analysisPanel").hidden) return;
     if (element("hessianSection").open) {
       if (!hessianLab) {
         hessianLab = window.KaleidocycleHessianLab.create({
@@ -1758,6 +1855,7 @@
     try {
       setRunning(false);
       model = new Mathematics.Model(data);
+      fibrePreset = options.fibrePreset ? { ...options.fibrePreset, q: model.curvatures } : null;
       element("compareField").options[1].disabled = model.sign === 1;
       if (model.sign === 1) element("compareField").value = "hierarchy";
       element("flowComparison").textContent = "Apply both orders to copies of the same configuration.";
@@ -1773,7 +1871,7 @@
       currentSampleKey = sampleKey;
       currentFileName = name.replace(/\.json$/i, "") || model.name;
       currentCircle = options.circle === undefined
-        ? circleFromMetadata(modelMetadata)
+        ? circleFromMetadata(modelMetadata) || orbits.principalCircle(model)
         : options.circle;
       currentPhase = options.phase ?? Number(modelMetadata.family_parameters?.phase ?? 0);
       generatedSource = options.generated || null;
@@ -2383,6 +2481,9 @@
     const metadata = poseEdit
       ? { [poseEdit === "optimized" ? "optimized_from" : "edited_from"]: model.name, source_metadata: modelMetadata.source_metadata ?? modelMetadata }
       : { ...payload.metadata, ...modelMetadata };
+    if (!poseEdit && currentCircle && metadata.family_parameters?.family === "cn") {
+      metadata.family_parameters = { ...metadata.family_parameters, phase: currentPhase };
+    }
     payload.metadata = {
       ...metadata,
       name: payload.metadata.name,
@@ -2618,7 +2719,9 @@
     toast("The initial configuration was restored.");
   }
 
-  for (const id of ["fibreSection", "axialSection", "continuumSection", "hessianSection"]) {
+  element("fibreSection").addEventListener("toggle", updateFibreTools);
+  element("toggleConfiguration").addEventListener("click", updateFibreTools);
+  for (const id of ["axialSection", "continuumSection", "hessianSection"]) {
     element(id).addEventListener("toggle", updateResearchPanels);
   }
   element("showConservedAxis").addEventListener("change", updateConservedAxis);

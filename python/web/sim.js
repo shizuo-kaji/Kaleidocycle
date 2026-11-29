@@ -1403,7 +1403,9 @@
 
   global.Kaleidocycle = Object.freeze({
     Model,
+    angleClosureJacobian,
     bestRotation,
+    closureData,
     curvatureAngles,
     firstHamiltonian,
     gaussWrithe,

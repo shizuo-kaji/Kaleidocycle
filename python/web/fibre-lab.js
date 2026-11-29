@@ -62,14 +62,14 @@
   function measure(model) {
     const rank = model.n <= denseRankLimit ? fixedTorsionRank(model) : null;
     const first = model.vectorField('mkdv', 1), second = model.vectorField('mkdv', 2);
-    const coefficient = dot(first, second) / dot(first, first);
-    const transverse = second.map((x, i) => x - coefficient * first[i]);
     const secondSpeed = norm(second), firstSpeed = norm(first);
-    const sine = secondSpeed > 1e-9 * Math.max(1, firstSpeed)
-      ? norm(transverse) / secondSpeed : null;
+    const tolerance = 1e-8 * Math.max(1, firstSpeed, secondSpeed);
+    const coefficient = firstSpeed > tolerance ? dot(first, second) / dot(first, first) : 0;
+    const transverse = second.map((x, i) => x - coefficient * first[i]);
+    const sine = firstSpeed > tolerance && secondSpeed > tolerance ? norm(transverse) / secondSpeed : null;
     const diagnostics = model.diagnostics();
     return { rank, linearisedDimension: rank === null ? null : 3 * model.n - 3 - rank, sine,
-      span: norm(transverse) > 1e-8 * Math.max(1, norm(first), norm(second)) ? 2 : 1,
+      span: Number(firstSpeed > tolerance) + Number(norm(transverse) > tolerance),
       criticality: diagnostics.criticality, closure: Math.max(diagnostics.closure, diagnostics.monodromy),
       linking: diagnostics.linking };
   }
@@ -159,42 +159,7 @@
     return [(b[1] * t1 - b[0] * t2) / det, (a[0] * t2 - a[1] * t1) / det];
   }
 
-  function draw(canvas, mode, phase, height, t1, t2) {
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width, h = canvas.height, tau = 2 * Math.PI;
-    ctx.clearRect(0, 0, w, h);
-    const project = ([x, y, z]) => [w / 2 + x * 49, h / 2 + (0.36 * y - z) * 42];
-    const point = (a, b) => mode === '7'
-      ? project([1.7 * Math.cos(a), 1.7 * Math.sin(a), b])
-      : project([(1.52 + 0.69 * Math.cos(b)) * Math.cos(a),
-        (1.52 + 0.69 * Math.cos(b)) * Math.sin(a), 0.69 * Math.sin(b)]);
-    function trace(evaluate, colour, width = 1) {
-      ctx.beginPath(); ctx.strokeStyle = colour; ctx.lineWidth = width;
-      for (let i = 0; i <= 100; i++) {
-        const p = evaluate(i / 100);
-        if (i === 0) ctx.moveTo(...p); else ctx.lineTo(...p);
-      }
-      ctx.stroke();
-    }
-    const lines = 'rgba(160,190,182,.36)';
-    for (let j = 0; j < 16; j++) trace((u) => point(j * tau / 16, mode === '7' ? 2 * u - 1 : tau * u), lines);
-    let selected;
-    if (mode === '7') {
-      for (const z of [-1, 0, 1]) trace((u) => point(tau * u, z), lines);
-      if (height) trace((u) => point(tau * u, -height), '#e3ac83', 2);
-      trace((u) => point(tau * u, height), '#c9f28c', 2);
-      selected = point(phase * tau, height);
-    } else {
-      for (let j = 0; j < 12; j++) trace((u) => point(u * tau, j * tau / 12), lines);
-      const [a, b] = cellCoordinates(t1, t2);
-      trace((u) => { const p = cellCoordinates(u * t1, 0); return point(p[0] * tau, p[1] * tau); }, '#e3ac83', 2);
-      trace((u) => { const p = cellCoordinates(t1, u * t2); return point(p[0] * tau, p[1] * tau); }, '#c9f28c', 2);
-      selected = point(a * tau, b * tau);
-    }
-    ctx.beginPath(); ctx.arc(...selected, 4.5, 0, tau); ctx.fillStyle = '#f6fbf9'; ctx.fill();
-  }
-
-  function create({ container, loadShape, getState }) {
+  function create({ container, loadShape, getState, getCircle }) {
     container.innerHTML = `
       <p class="hint">For N ≥ 7 the anti-oriented fibre at minimum torsion is one circle. Just above it the full fibre is S¹ × Sᴺ⁻⁷, with unknotted centre lines and SL = 3/2 (Corollary 7.5).</p>
       <label class="control"><span class="label-line">Configuration space</span><select data-field="mode"><option value="7">K7 · Two components</option><option value="8">K8 · Two flow directions</option></select></label>
@@ -206,14 +171,13 @@
       <label class="control"><span class="label-line">X¹ time <strong data-field="time1Label"></strong></span><input data-field="time1" type="range" min="-6" max="6" step="any" value="0" aria-label="First mKdV flow time"></label>
       <label class="control"><span class="label-line">X² time <strong data-field="time2Label"></strong></span><input data-field="time2" type="range" min="-6" max="6" step="any" value="0" aria-label="Second mKdV flow time"></label>
       <div class="button-grid control"><button type="button" class="ghost-button" data-field="returnA">Return A</button><button type="button" class="ghost-button" data-field="returnB">Return B</button></div></div>
-      <canvas data-field="diagram" width="300" height="146" style="width:100%; height:auto" role="img"></canvas>
-      <button type="button" class="primary-button" data-field="show">Load fibre configuration</button><p class="hint" data-field="readout" aria-live="polite"></p><p class="hint" data-field="chartStatus" aria-live="polite" hidden></p>
+      <button type="button" class="primary-button" data-field="show">Load fibre configuration</button><p class="hint" data-field="readout" aria-live="polite"></p>
       <button type="button" class="ghost-button" data-field="measure" title="Numerical rank of the binormal constraint Jacobian by pivoted elimination, relative tolerance 10⁻⁹">Measure current mobility</button><p class="hint" data-field="mobility" aria-live="polite"></p>`;
     const el = Object.fromEntries([...container.querySelectorAll('[data-field]')].map((e) => [e.dataset.field, e]));
     const min7 = F.criticalCircle(7, 3, 1).torsionAngle;
     const min8 = F.criticalCircle(8, 3, 1).torsionAngle;
     const torsion = () => min7 + (k7Upper - min7) * (Number(el.mu.value) / 200) ** 2;
-    let lastKey = '', cached, measuredModel, measuredCurvatures, chartModel, chartCurvatures;
+    let lastKey = '', cached, measuredModel, measuredCurvatures;
 
     function preview() {
       const seven = el.mode.value === '7', mu = torsion();
@@ -224,19 +188,20 @@
       el.componentField.hidden = el.side.disabled;
       el.time1Label.textContent = Number(el.time1.value).toFixed(4);
       el.time2Label.textContent = Number(el.time2.value).toFixed(4);
-      el.diagram.setAttribute('aria-label', seven ? 'K7 design cylinder. The selected component is green, the other orange.' : 'K8 numerical period torus. Orange follows the first flow and green follows the second.');
-      draw(el.diagram, el.mode.value, Number(el.phase.value), Number(el.side.value) * Math.sqrt((mu - min7) / (Math.PI - min7)), Number(el.time1.value), Number(el.time2.value));
+
     }
 
     function reportMobility() {
       const model = getState();
       if (!model) return;
       const result = measure(model);
+      const circle = getCircle?.();
       measuredModel = model; measuredCurvatures = model.curvatures;
       const full = 2 * model.n + 3;
-      const angle = result.sine === null ? 'X² is numerically zero here, so the angle is undefined.'
+      const angle = result.sine === null ? 'The angle is undefined when either field is numerically zero.'
         : `The sine of their angle is ${result.sine.toExponential(2)}.`;
-      const report = [`X¹ and X² span ${result.span} direction${result.span === 1 ? '' : 's'}.`, angle,
+      const report = [circle ? 'The hierarchy fields are tangent to the critical orbit.'
+        : `X¹ and X² span ${result.span} direction${result.span === 1 ? '' : 's'}.`, angle,
         `Recurrence residual ${result.criticality.toExponential(2)}.`];
       if (result.rank === null) {
         report.unshift(`The direct Jacobian rank calculation is available for up to ${denseRankLimit} hinges. This model has ${model.n}.`);
@@ -244,8 +209,15 @@
         report.unshift(`Measured rank Jc = ${result.rank} of ${full}. Linearised fixed-torsion dimension modulo rotations ${result.linearisedDimension}.`);
         if (result.closure < 2e-6) {
           report.push(`The variable-torsion design space has dimension ${model.n - 5}.`);
-          report.push(result.rank === full ? `The fixed-torsion fibre has ${model.n - 6} local degree${model.n === 7 ? '' : 's'} of freedom.`
-            : 'At a critical point some linearised directions can be obstructed at second order.');
+          if (circle) {
+            const saddle = circle.inertia && Math.min(circle.inertia[0], circle.inertia[1]) > 0;
+            report.push(saddle ? `The critical circle lies in a ${model.n - 6}D singular fibre.`
+              : 'The matched fixed-torsion component is a phase circle with one degree of freedom.');
+            if (result.rank === full) report.push('Rounding of the stored hinges affects the measured rank at this critical configuration.');
+          } else {
+            report.push(result.rank === full ? `The fixed-torsion fibre has ${model.n - 6} local degree${model.n === 7 ? '' : 's'} of freedom.`
+              : 'At a critical point some linearised directions can be obstructed at second order.');
+          }
         } else report.push('The current configuration has appreciable closure error.');
       }
       el.mobility.textContent = report.join(' ');
@@ -287,9 +259,10 @@
         data.name = label; data.metadata.label = label; data.metadata.name = label;
         const diagnostics = model.diagnostics();
         data.comment = `${label}. Torsion ${mu.toFixed(7)} rad. ${details}`;
-        if (loadShape(data) === false) throw new Error('The selected configuration could not be loaded.');
-        chartModel = getState(); chartCurvatures = chartModel?.curvatures;
-        el.chartStatus.hidden = true;
+        const times = n === 7 ? [Number(el.phase.value) * period, 0]
+          : [Number(el.time1.value), Number(el.time2.value)];
+        if (loadShape(data, { seed, times, period, error }) === false)
+          throw new Error('The selected configuration could not be loaded.');
         el.readout.textContent = `μ = ${mu.toFixed(7)} rad. ${details} Measured SL ${Number.isFinite(diagnostics.linking) ? diagnostics.linking.toFixed(4) : 'undefined'}.`;
         reportMobility();
       } catch (error) { el.readout.textContent = error.message; }
@@ -307,16 +280,11 @@
     preview();
     return { update() {
       const current = getState();
-      if (chartModel && (chartModel !== current || chartCurvatures !== current?.curvatures)) {
-        chartModel = null;
-        el.chartStatus.textContent = 'The diagram marks the selected fibre coordinates. The 3D pose has since changed.';
-        el.chartStatus.hidden = false;
-      }
       if (measuredModel && (measuredModel !== current || measuredCurvatures !== current?.curvatures)) {
         measuredModel = null; el.mobility.textContent = 'The shape has changed. Measure again for its current rank.';
       }
     } };
   }
 
-  global.KaleidocycleFibreLab = Object.freeze({ create, makeSeed, measure, measurePeriod, checkReturn, cellCoordinates, returns });
+  global.KaleidocycleFibreLab = Object.freeze({ create, makeSeed, measure, measurePeriod, advance, checkReturn, cellCoordinates, returns });
 })(typeof window === 'undefined' ? globalThis : window);

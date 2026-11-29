@@ -112,6 +112,12 @@ the project environment.
 Run `python -m kaleidocycle.web` after installation to open the bundled
 Studio. The examples, mathematical comments and JSON export work offline.
 Studio opens on Möbius K9 in **Twisted ribbon** view.
+Open **Configuration space** in the 3D viewport to follow the current pose
+during **Run flow**. Click the diagram to pause at a chosen configuration
+with the same torsion, or focus the diagram and move with the arrow keys.
+The overlay includes **Mobility & K7/K8 examples**. See the
+[guide to the diagrams](web/README.md#configuration-spaces-and-elliptic-branches).
+
 Open `generic_k8_nonoriented` and choose **Negative sine–Gordon hierarchy**
 under **Flow family**. On this ring, **Hierarchy order** runs from 1 through 8.
 Order 1 (`X(−1)`) is the semi-discrete sine–Gordon flow.
