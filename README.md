@@ -24,8 +24,9 @@ paper templates, and 3D-printable parts.
 
 **[Open Kaleidocycle Studio](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
-The studio runs the animation by mKdV hierarchy and semi-discrete sine–Gordon flows,
-and supports interactive editing of vertex positions and torsion-angles.
+The studio animates flows from the positive mKdV hierarchy and, for anti-oriented
+rings, the negative sine–Gordon hierarchy. You can also drag vertices and
+change the torsion angle.
 
 ## Repository Tour
 - [`python/`](python/) — Python scripts (package sources under

@@ -60,7 +60,6 @@
     flowHint: element("flowHint"),
     flowRate: element("flowRate"),
     flowRateValue: element("flowRateValue"),
-    orderControl: element("orderControl"),
     play: element("playFlow"),
     reverse: element("reverseFlow"),
     step: element("stepFlow"),
@@ -1617,9 +1616,7 @@
   }
 
   function flowLabel(kind = controls.flowKind.value, order = controls.flowOrder.value) {
-    if (kind === "sine-gordon") return "sine–Gordon";
-    if (kind === "negative") return `X(−${order})`;
-    return `mKdV X(${order})`;
+    return kind === "negative" ? `sine–Gordon X(−${order})` : `mKdV X(${order})`;
   }
 
   function playbackRate() {
@@ -1629,12 +1626,7 @@
 
   function updateFlowControls() {
     const kind = controls.flowKind.value;
-    const hierarchy = kind !== "sine-gordon";
-    controls.orderControl.hidden = !hierarchy;
-    controls.flowOrder.disabled = !hierarchy;
-    controls.orderControl.setAttribute("aria-hidden", String(!hierarchy));
-    controls.flowOrderValue.textContent = kind === "negative"
-      ? flowLabel() : `X(${controls.flowOrder.value})`;
+    controls.flowOrderValue.textContent = `X(${kind === "negative" ? "−" : ""}${controls.flowOrder.value})`;
     const rate = playbackRate();
     const rateLabel = rate < 1 && Number.isInteger(controls.flowRate.valueAsNumber)
       ? `1/${1 / rate}×`
@@ -1646,7 +1638,6 @@
         "On a critical circle X(1) moves exactly along the phase circle.",
       negative: "X(−1) is the semi-discrete sine–Gordon flow. Increase the order " +
         "to follow a higher negative flow on this anti-oriented ring.",
-      "sine-gordon": "The first negative flow X(−1) is defined for anti-oriented cycles.",
     };
     controls.flowHint.textContent = hints[kind];
     element("flowStatus").textContent = running
@@ -2740,7 +2731,6 @@
       controls.flowOrder.value = String(
         Math.max(1, Math.min(Number(controls.flowOrder.max), next)),
       );
-      if (controls.flowKind.value === "sine-gordon") controls.flowKind.value = "hierarchy";
       updateFlowControls();
     } else if (key === "r" || key === "R") resetShape();
     else if (key === "m" || key === "M") mirrorModel();

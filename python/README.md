@@ -112,9 +112,9 @@ the project environment.
 Run `python -m kaleidocycle.web` after installation to open the bundled
 Studio. The examples, mathematical comments and JSON export work offline.
 Studio opens on Möbius K9 in **Twisted ribbon** view.
-Open `generic_k8_nonoriented` and choose **Negative hierarchy** under **Flow
-family**. The order slider selects flows 1 through 8 on this ring, starting
-with sine–Gordon.
+Open `generic_k8_nonoriented` and choose **Negative sine–Gordon hierarchy**
+under **Flow family**. On this ring, **Hierarchy order** runs from 1 through 8.
+Order 1 (`X(−1)`) is the semi-discrete sine–Gordon flow.
 
 **[Open Kaleidocycle Studio](https://shizuo-kaji.github.io/Kaleidocycle/)**
 

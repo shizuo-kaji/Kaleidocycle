@@ -108,8 +108,8 @@ export_json(cycle, "classic_k6.json")
 インストールしたパッケージから `python -m kaleidocycle.web` を実行すると，
 同梱の Studio がブラウザで開きます．組み込み例の読込み・コメントの数式表示・JSON の保存はオフラインでも利用できます．
 起動時には Möbius K9 を **Twisted ribbon** で表示します．例を選んだときや Model lab で模型を生成したときに，模型の大きさ，辺の間隔，ヒンジの折れ角に合わせて帯幅が決まります．**Motion → Appearance → Ribbon half-width** で手動調整でき，再生中はその幅を保ちます．
-反周期の例 `generic_k8_nonoriented` を開き，**Flow family** で **Negative hierarchy** を選ぶと，
-**Hierarchy order** で第1負流（sine–Gordon）から第8負流まで切り替えられます．
+反周期の例 `generic_k8_nonoriented` を開き，**Flow family** で **Negative sine–Gordon hierarchy** を選ぶと，
+**Hierarchy order** で第1負流から第8負流まで切り替えられます．第1負流（`X(−1)`）が半離散 sine–Gordon 流です．
 **Motion → Animation rate** では再生速度を 1/128× から 32× まで調節できます．
 **Analysis → Shape optimisation** では，今の形から曲げエネルギー E₁，曲げ角の二乗和，第2ハミルトニアン E₂，または共通捩率角 μ を局所的に最小化・最大化できます．
 E₁ は **Bending at fixed μ** と **Bending with variable μ** を選べます．後者は論文と同じく，μ も動かす設計空間上の探索です．各ステップの形と目的関数の推移を同時に表示し，一時停止・再開・開始時の形への復元ができます．

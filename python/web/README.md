@@ -39,8 +39,8 @@ The state variable is the Cayley curvature
 kappa[n] = 2 tan(phi[n] / 2),
 ```
 
-with the twisted boundary condition `x[n + N] = sign x[n]`. The application
-implements the same positive semi-discrete mKdV hierarchy as
+with the twisted boundary condition `x[n + N] = sign x[n]`. Under **Flow
+family**, **Positive mKdV hierarchy** uses the same semi-discrete flows as
 `src/kaleidocycle/integrable.py`:
 
 - `X(1)` and `X(2)` use the explicit local formulae;
@@ -48,9 +48,9 @@ implements the same positive semi-discrete mKdV hierarchy as
   twisted-Floquet Hamiltonian and the common Poisson operator; and
 - the order control runs from 1 through the finite Cayley–Hamilton bound `N`.
 
-For an anti-oriented ring, choose **Negative hierarchy** under **Flow family**
-and select an order from 1 to `N`. Order 1, displayed as `X(−1)`, is the
-semi-discrete sine–Gordon flow. Order 2, displayed as `X(−2)`, matches
+For an anti-oriented ring, choose **Negative sine–Gordon hierarchy** under
+**Flow family** and select an order from 1 to `N`. Order 1, displayed as
+`X(−1)`, is the semi-discrete sine–Gordon flow. Order 2, displayed as `X(−2)`, matches
 `flow="negative2"` in Python. **Single step**, **Run flow** and **Reverse**
 use the selected field.
 

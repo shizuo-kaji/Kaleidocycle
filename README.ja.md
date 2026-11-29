@@ -28,7 +28,7 @@
 
 **[Kaleidocycle Studio をブラウザで開く](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
-mKdV 階層と半離散 sine–Gordon flow による変形をアニメーションします．頂点のドラッグや捩率角の変更によりインタラクティブに動かすこともできます．
+正の mKdV 階層に沿った変形をアニメーションします．反周期のリングでは，負の sine–Gordon 階層も選べます．頂点のドラッグや捩率角の変更によりインタラクティブに動かすこともできます．
 
 # リポジトリ構成
 - [`3d_model/`](3d_model/) には3Dプリンタで出力可能なモデルがあります.
