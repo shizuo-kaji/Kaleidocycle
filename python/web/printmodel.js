@@ -1009,8 +1009,13 @@
     const degree = Math.PI / 180;
     const coarse = 2 * degree;
     const fine = 0.25 * degree;
-    // Every point of the moving link lies within this distance of the hinge.
-    const reach = Math.hypot(0.5 * cfg.ribbon_width, cfg.edge_length + 2 * cfg.hingeRadius);
+    // The moving body rotates about its bottom X axis. Its real Y/Z extents
+    // include the captive ring and pin; axial overhang does not affect travel.
+    const bounds = angles.length ? bodies.bottom.boundingBox() : null;
+    const reach = bounds ? Math.hypot(
+      Math.max(Math.abs(bounds.min[1]), Math.abs(bounds.max[1])),
+      Math.max(Math.abs(bounds.min[2] - cfg.zBottomHinge), Math.abs(bounds.max[2] - cfg.zBottomHinge)),
+    ) : 0;
     // The representative is a trace sample and can be anywhere in its bin.
     // minGap must search far enough to distinguish a safe bin from a possible hit.
     searchLength = Math.max(searchLength, limit + coarse * reach);
@@ -1034,55 +1039,99 @@
       return cells;
     }
     const n = poses[0].length;
-    const cells = groupAngles(angles.keys(), coarse);
+    const cells = [...groupAngles(angles.keys(), coarse).values()]
+      .sort((a, b) => angles[a.representative] - angles[b.representative]);
+    const total = 2 * cells.length + poses.length;
+    let done = 0, lastProgress = -Infinity;
+    async function progress() {
+      if (onProgress && (performance.now() - lastProgress > 100 || done === total)) {
+        await onProgress(done, total);
+        lastProgress = performance.now();
+      }
+    }
+
+    // minGap enumerates triangle pairs within the supplied radius. A small
+    // trial radius gives the same exact answer whenever the distance is smaller.
+    function boundedGap(a, b, cap) {
+      if (cap === 0) return 0;
+      let radius = Math.min(3, cap);
+      while (radius < cap) {
+        const gap = a.minGap(b, radius);
+        if (gap < radius) return gap;
+        radius = Math.min(cap, 1.5 * radius);
+      }
+      return a.minGap(b, cap);
+    }
     const adjacentSamples = new Map();
-    const adjacentAt = (index) => {
+    const contactAngles = new Set();
+    let adjacentClosest = null;
+    function adjacentAt(index, reference, knownContact = false) {
       const theta = angles[index];
       if (adjacentSamples.has(theta)) return adjacentSamples.get(theta);
+      const travel = reference ? reach * Math.abs(theta - reference.theta) : Infinity;
+      if (knownContact) {
+        if (contactAngles.has(theta)) return reference;
+        contactAngles.add(theta);
+        if (reference.gap - travel >= adjacentClosest.gap) return reference;
+      }
       const moved = bodies.bottom.transform(nextLinkMatrix(cfg, theta));
       try {
+        // Rotating the link changes any point-to-surface distance by at most
+        // its distance from the hinge times the angular displacement.
+        const upper = reference && reference.gap < searchLength
+          ? reference.gap + travel + 1e-8 : searchLength;
+        const cap = Math.min(knownContact ? adjacentClosest.gap : searchLength, upper);
+        const gap = cap < searchLength ? bodies.top.minGap(moved, cap) : boundedGap(bodies.top, moved, cap);
+        if (knownContact && gap >= adjacentClosest.gap) return reference;
         const i = index % n;
-        const sample = { theta, gap: bodies.top.minGap(moved, searchLength),
-          stateIndex: Math.floor(index / n), i, j: (i + 1) % n };
+        const sample = { theta, gap, stateIndex: Math.floor(index / n), i, j: (i + 1) % n };
         adjacentSamples.set(theta, sample);
+        if (gap < limit) contactAngles.add(theta);
+        if (!adjacentClosest || gap < adjacentClosest.gap) adjacentClosest = sample;
         return sample;
       } finally {
         moved.delete();
       }
-    };
-    const total = cells.size + poses.length;
-    let done = 0;
-    const tick = async () => {
-      done += 1;
-      if (onProgress && done % 4 === 0) await onProgress(done, total);
-    };
+    }
 
-    for (const cell of cells.values()) {
-      const sample = adjacentAt(cell.representative);
+    let previousAngle;
+    for (const cell of cells) {
+      await progress();
+      previousAngle = adjacentAt(cell.representative, previousAngle);
+      done++;
+    }
+    // Examine cells with the smallest gaps first to establish a tight upper
+    // bound for the closest pose, then certify more distant cells geometrically.
+    const representative = cell => adjacentSamples.get(angles[cell.representative]);
+    for (const cell of cells.sort((a, b) => representative(a).gap - representative(b).gap)) {
+      const sample = representative(cell);
       const radius = Math.max(sample.theta - angles[cell.lo], angles[cell.hi] - sample.theta);
-      if (sample.gap < limit + radius * reach) {
+      const margin = radius * reach;
+      if (sample.gap < limit + margin) {
         for (const bin of groupAngles(cell.indices, fine).values()) {
-          const centre = adjacentAt(bin.representative);
-          const left = adjacentAt(bin.lo), right = adjacentAt(bin.hi);
-          // In a fine bin whose measured poses are clear, a near-threshold
-          // interior sample can still cross the limit. Check that ambiguity
-          // against the original folds rather than an interpolated angle.
+          await progress();
+          if (sample.gap + margin < limit) {
+            // This entire cell is in contact. Only a closer witness needs
+            // an exact distance; a proven in-contact angle is still recorded.
+            const centre = adjacentAt(bin.representative, sample, true);
+            adjacentAt(bin.lo, centre, true);
+            adjacentAt(bin.hi, centre, true);
+            continue;
+          }
+          const centre = adjacentAt(bin.representative, sample);
+          const left = adjacentAt(bin.lo, centre), right = adjacentAt(bin.hi, centre);
           const width = angles[bin.hi] - angles[bin.lo];
           const smallest = Math.min(centre.gap, left.gap, right.gap);
           if (smallest >= limit && smallest < limit + width * reach) {
-            for (let k = 0; k < bin.indices.length; k++) {
-              adjacentAt(bin.indices[k]);
-              if (onProgress && k % 32 === 31) await onProgress(done, total);
+            for (const index of bin.indices) {
+              await progress();
+              adjacentAt(index, centre);
             }
           }
         }
       }
-      await tick();
+      done++;
     }
-    const measured = [...adjacentSamples.values()];
-    const adjacentClosest = measured.reduce((best, item) => (!best || item.gap < best.gap ? item : best), null);
-    const contactAngles = measured.filter((item) => item.gap < limit).map((item) => item.theta);
-
     const best = new Map();
     for (let p = 0; p < poses.length; p += 1) {
       const all = poses[p].map((matrix) => bodies.all.transform(matrix));
@@ -1090,9 +1139,10 @@
         for (let i = 0; i < n; i += 1) {
           for (let j = i + 2; j < n; j += 1) {
             if (i === 0 && j === n - 1) continue;
-            const gap = all[i].minGap(all[j], searchLength);
+            await progress();
             const key = `${i}/${j}`;
             const previous = best.get(key);
+            const gap = boundedGap(all[i], all[j], previous?.gap ?? searchLength);
             if (!previous || gap < previous.gap) {
               best.set(key, { i, j, gap, pose: p, stateIndex: poseIndices?.[p] ?? p });
             }
@@ -1101,16 +1151,17 @@
       } finally {
         all.forEach((item) => item.delete());
       }
-      await tick();
+      done++;
     }
+    await progress();
     const pairs = [...best.values()].sort((a, b) => a.gap - b.gap);
     const nonAdjacent = pairs[0] || null;
     return {
       closest: adjacentClosest && (!nonAdjacent || adjacentClosest.gap <= nonAdjacent.gap)
         ? adjacentClosest : nonAdjacent,
       adjacent: adjacentClosest,
-      adjacentContactAngles: contactAngles,
-      adjacentSamples: measured.length,
+      adjacentContactAngles: [...contactAngles],
+      adjacentSamples: adjacentSamples.size,
       nonAdjacent,
       nonAdjacentContacts: pairs.filter((pair) => pair.gap < limit),
       fineStep: fine,
