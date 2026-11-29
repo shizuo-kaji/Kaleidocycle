@@ -77,9 +77,8 @@
     return "Each step decreases or increases E₁ locally over closed designs, according to the selected direction.";
   }
 
-  function create({ getModel, onStart, onChange, onRestore }) {
+  function create({ getModel, isVisible, onStart, onChange, onRestore }) {
     const el = (id) => document.getElementById(id);
-    const panel = el("analysisPanel");
     const objective = el("optimizerObjective"), direction = el("optimizerDirection");
     const run = el("optimizerRun"), restore = el("optimizerRestore");
     const status = el("optimizerStatus"), note = el("optimizerNote");
@@ -101,8 +100,8 @@
       const current = history.length ? history.at(-1) : model?.optimizationValue(objective.value);
       value.textContent = Number.isFinite(current) ? format(current) : "—";
       constraint.textContent = !model ? "" : ["torsion", "design-e1"].includes(objective.value)
-        ? "The common torsion angle varies on the closed ring."
-        : `Torsion is fixed at μ = ${format(model.torsionAngle, 6)} rad.`;
+        ? "Variable torsion μ"
+        : `Fixed μ = ${format(model.torsionAngle, 6)} rad`;
       selection.hidden = !model || objective.value !== "design-e1";
       if (!selection.hidden) selection.textContent = designEnergyResult(model);
       lastCurvatures = model?.curvatures;
@@ -150,12 +149,13 @@
 
     function tick() {
       if (state !== "Running") {
-        if (!history.length && !panel.hidden) {
+        if (!history.length && isVisible()) {
           const model = getModel();
           if (lastCurvatures !== model?.curvatures || lastTorsion !== model?.torsionAngle) render();
         }
         return;
       }
+      if (!isVisible()) return pause();
       const model = getModel();
       if (model !== start.model) return reset();
       let result;

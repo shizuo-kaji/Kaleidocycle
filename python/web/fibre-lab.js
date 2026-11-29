@@ -11,7 +11,6 @@
   // Two independent returns of the X¹,X² action at μ₈ + 0.01, obtained by
   // shooting on the full eight curvatures. Recheck both at the generated seed.
   const returns = [[3.320608519, 1.769807005], [1.199703365, -5.346354595]];
-  const k7Upper = Math.PI - 0.10;
   const denseRankLimit = 120;
 
   function numericalRank(rows, relativeTolerance = 1e-9) {
@@ -59,17 +58,34 @@
     return numericalRank(rows);
   }
 
-  function measure(model) {
-    const rank = model.n <= denseRankLimit ? fixedTorsionRank(model) : null;
-    const first = model.vectorField('mkdv', 1), second = model.vectorField('mkdv', 2);
+  function flowDirections(model, curvatures = model.curvatures) {
+    const first = model.vectorField('hierarchy', 1, curvatures);
+    const second = model.vectorField('hierarchy', 2, curvatures);
     const secondSpeed = norm(second), firstSpeed = norm(first);
     const tolerance = 1e-8 * Math.max(1, firstSpeed, secondSpeed);
     const coefficient = firstSpeed > tolerance ? dot(first, second) / dot(first, first) : 0;
     const transverse = second.map((x, i) => x - coefficient * first[i]);
     const sine = firstSpeed > tolerance && secondSpeed > tolerance ? norm(transverse) / secondSpeed : null;
+    return { sine, span: Number(firstSpeed > tolerance) + Number(norm(transverse) > tolerance) };
+  }
+
+  function liveConstraints(model, curvatures) {
+    const configuration = curvatures === model.curvatures ? model.configuration
+      : K.reconstruct(curvatures, model.torsionAngle, model.sign, model.initialFrame);
+    const closure = K.closureData(configuration, model.sign);
+    if (!closure.nearTarget || norm(closure.residual) > 3e-7) return null;
+    // The N turning angles already quotient rotations. Only the six endpoint
+    // constraints remain, so their nullity equals the full hinge Jacobian's
+    // nullity minus the three rotations.
+    const rows = K.angleClosureJacobian(configuration, closure, model.sign, false);
+    const linearisedDimension = model.n - numericalRank(rows);
+    return { linearisedDimension, rank: 3 * model.n - 3 - linearisedDimension };
+  }
+
+  function measure(model) {
+    const rank = model.n <= denseRankLimit ? fixedTorsionRank(model) : null;
     const diagnostics = model.diagnostics();
-    return { rank, linearisedDimension: rank === null ? null : 3 * model.n - 3 - rank, sine,
-      span: Number(firstSpeed > tolerance) + Number(norm(transverse) > tolerance),
+    return { rank, linearisedDimension: rank === null ? null : 3 * model.n - 3 - rank, ...flowDirections(model),
       criticality: diagnostics.criticality, closure: Math.max(diagnostics.closure, diagnostics.monodromy),
       linking: diagnostics.linking };
   }
@@ -159,132 +175,7 @@
     return [(b[1] * t1 - b[0] * t2) / det, (a[0] * t2 - a[1] * t1) / det];
   }
 
-  function create({ container, loadShape, getState, getCircle }) {
-    container.innerHTML = `
-      <p class="hint">For N ≥ 7 the anti-oriented fibre at minimum torsion is one circle. Just above it the full fibre is S¹ × Sᴺ⁻⁷, with unknotted centre lines and SL = 3/2 (Corollary 7.5).</p>
-      <label class="control"><span class="label-line">Configuration space</span><select data-field="mode"><option value="7">K7 · Two components</option><option value="8">K8 · Two flow directions</option></select></label>
-      <div data-field="seven"><label class="control"><span class="label-line">Torsion μ (rad) <strong data-field="angle"></strong></span><input data-field="mu" type="range" min="0" max="200" step="1" value="20" aria-label="K7 torsion angle"></label>
-      <label class="control" data-field="componentField"><span class="label-line">Component</span><select data-field="side"><option value="1">Positive alternating turning sum</option><option value="-1">Negative alternating turning sum</option></select></label>
-      <label class="control"><span class="label-line">Fraction of one X¹ period <strong data-field="phaseLabel"></strong></span><input data-field="phase" type="range" min="0" max="1" step="0.005" value="0" aria-label="Fraction of K7 orbit"></label>
-      <p class="hint">The labelled K7 design space is a cylinder. At every μ₇ &lt; μ &lt; π the two periodic orbits each have one degree of freedom, even though the torsion is noncritical. At regular configurations with N ≠ 7, one degree of freedom forces critical torsion. The numerical slider reaches π − 0.10 rad.</p></div>
-      <div data-field="eight" hidden><p class="hint">Near the K8 minimum, X¹ and X² span every shape velocity and act as translations on the torus (Corollary 7.7). At μ₈ + 0.01 rad, move along X¹ then X². The diagram wraps flow time using two independent numerical returns. Their cell can cover the fibre more than once.</p>
-      <label class="control"><span class="label-line">X¹ time <strong data-field="time1Label"></strong></span><input data-field="time1" type="range" min="-6" max="6" step="any" value="0" aria-label="First mKdV flow time"></label>
-      <label class="control"><span class="label-line">X² time <strong data-field="time2Label"></strong></span><input data-field="time2" type="range" min="-6" max="6" step="any" value="0" aria-label="Second mKdV flow time"></label>
-      <div class="button-grid control"><button type="button" class="ghost-button" data-field="returnA">Return A</button><button type="button" class="ghost-button" data-field="returnB">Return B</button></div></div>
-      <button type="button" class="primary-button" data-field="show">Load fibre configuration</button><p class="hint" data-field="readout" aria-live="polite"></p>
-      <button type="button" class="ghost-button" data-field="measure" title="Numerical rank of the binormal constraint Jacobian by pivoted elimination, relative tolerance 10⁻⁹">Measure current mobility</button><p class="hint" data-field="mobility" aria-live="polite"></p>`;
-    const el = Object.fromEntries([...container.querySelectorAll('[data-field]')].map((e) => [e.dataset.field, e]));
-    const min7 = F.criticalCircle(7, 3, 1).torsionAngle;
-    const min8 = F.criticalCircle(8, 3, 1).torsionAngle;
-    const torsion = () => min7 + (k7Upper - min7) * (Number(el.mu.value) / 200) ** 2;
-    let lastKey = '', cached, measuredModel, measuredCurvatures;
-
-    function preview() {
-      const seven = el.mode.value === '7', mu = torsion();
-      el.seven.hidden = !seven; el.eight.hidden = seven;
-      el.angle.textContent = mu.toFixed(6);
-      el.phaseLabel.textContent = Number(el.phase.value).toFixed(3);
-      el.side.disabled = Number(el.mu.value) === 0;
-      el.componentField.hidden = el.side.disabled;
-      el.time1Label.textContent = Number(el.time1.value).toFixed(4);
-      el.time2Label.textContent = Number(el.time2.value).toFixed(4);
-
-    }
-
-    function reportMobility() {
-      const model = getState();
-      if (!model) return;
-      const result = measure(model);
-      const circle = getCircle?.();
-      measuredModel = model; measuredCurvatures = model.curvatures;
-      const full = 2 * model.n + 3;
-      const angle = result.sine === null ? 'The angle is undefined when either field is numerically zero.'
-        : `The sine of their angle is ${result.sine.toExponential(2)}.`;
-      const report = [circle ? 'The hierarchy fields are tangent to the critical orbit.'
-        : `X¹ and X² span ${result.span} direction${result.span === 1 ? '' : 's'}.`, angle,
-        `Recurrence residual ${result.criticality.toExponential(2)}.`];
-      if (result.rank === null) {
-        report.unshift(`The direct Jacobian rank calculation is available for up to ${denseRankLimit} hinges. This model has ${model.n}.`);
-      } else {
-        report.unshift(`Measured rank Jc = ${result.rank} of ${full}. Linearised fixed-torsion dimension modulo rotations ${result.linearisedDimension}.`);
-        if (result.closure < 2e-6) {
-          report.push(`The variable-torsion design space has dimension ${model.n - 5}.`);
-          if (circle) {
-            const saddle = circle.inertia && Math.min(circle.inertia[0], circle.inertia[1]) > 0;
-            report.push(saddle ? `The critical circle lies in a ${model.n - 6}D singular fibre.`
-              : 'The matched fixed-torsion component is a phase circle with one degree of freedom.');
-            if (result.rank === full) report.push('Rounding of the stored hinges affects the measured rank at this critical configuration.');
-          } else {
-            report.push(result.rank === full ? `The fixed-torsion fibre has ${model.n - 6} local degree${model.n === 7 ? '' : 's'} of freedom.`
-              : 'At a critical point some linearised directions can be obstructed at second order.');
-          }
-        } else report.push('The current configuration has appreciable closure error.');
-      }
-      el.mobility.textContent = report.join(' ');
-    }
-
-    function load() {
-      const n = Number(el.mode.value), mu = n === 7 ? torsion() : min8 + k8Offset;
-      const side = n === 7 && Number(el.mu.value) > 0 ? Number(el.side.value) : 1;
-      const key = [n, mu, side].join('/');
-      try {
-        if (key !== lastKey) {
-          const model = makeSeed(n, mu, side);
-          const seed = model.snapshot();
-          if (n === 7) cached = { model, seed, ...measurePeriod(model) };
-          else {
-            const error = Math.max(...returns.map((v) => checkReturn(model, v)));
-            if (error > 1e-6) throw new Error('The numerical period cell failed its full-curvature return check.');
-            cached = { model, seed, error };
-          }
-          lastKey = key;
-        }
-        const { model, seed, period, error } = cached;
-        model.restore(seed);
-        let details, label;
-        if (n === 7) {
-          const t = Number(el.phase.value) * period;
-          advance(model, 1, t);
-          const alternating = K.curvatureAngles(model.curvatures).reduce((s, x, i) => s + (i % 2 ? -x : x), 0);
-          label = Number(el.mu.value) === 0 ? 'K7 minimum circle' : `K7 component ${side > 0 ? '+' : '−'}`;
-          details = `Alternating turning sum ${alternating.toFixed(5)} rad. X¹ period ${period.toFixed(6)}. Full-curvature return error ${error.toExponential(2)}.`;
-        } else {
-          advance(model, 1, Number(el.time1.value)); advance(model, 2, Number(el.time2.value));
-          label = 'K8 near-minimum torus';
-          const fromStart = norm(difference(model.curvatures, seed.curvatures));
-          details = `A = (3.32061, 1.76981), B = (1.19970, −5.34635). Largest return error ${error.toExponential(2)}. Curvature distance from start ${fromStart.toExponential(2)}.`;
-        }
-        checkClosed(model);
-        const data = model.toJSON();
-        data.name = label; data.metadata.label = label; data.metadata.name = label;
-        const diagnostics = model.diagnostics();
-        data.comment = `${label}. Torsion ${mu.toFixed(7)} rad. ${details}`;
-        const times = n === 7 ? [Number(el.phase.value) * period, 0]
-          : [Number(el.time1.value), Number(el.time2.value)];
-        if (loadShape(data, { seed, times, period, error }) === false)
-          throw new Error('The selected configuration could not be loaded.');
-        el.readout.textContent = `μ = ${mu.toFixed(7)} rad. ${details} Measured SL ${Number.isFinite(diagnostics.linking) ? diagnostics.linking.toFixed(4) : 'undefined'}.`;
-        reportMobility();
-      } catch (error) { el.readout.textContent = error.message; }
-    }
-
-    for (const control of [el.mu, el.phase, el.time1, el.time2]) {
-      control.addEventListener('input', preview);
-      control.addEventListener('change', () => { preview(); load(); });
-    }
-    for (const control of [el.mode, el.side]) control.addEventListener('change', () => { preview(); load(); });
-    [el.returnA, el.returnB].forEach((button, i) => button.addEventListener('click', () => {
-      el.time1.value = returns[i][0]; el.time2.value = returns[i][1]; preview(); load();
-    }));
-    el.show.addEventListener('click', load); el.measure.addEventListener('click', reportMobility);
-    preview();
-    return { update() {
-      const current = getState();
-      if (measuredModel && (measuredModel !== current || measuredCurvatures !== current?.curvatures)) {
-        measuredModel = null; el.mobility.textContent = 'The shape has changed. Measure again for its current rank.';
-      }
-    } };
-  }
-
-  global.KaleidocycleFibreLab = Object.freeze({ create, makeSeed, measure, measurePeriod, advance, checkReturn, cellCoordinates, returns });
+  global.KaleidocycleFibreLab = Object.freeze({
+    makeSeed, measure, flowDirections, liveConstraints, measurePeriod, advance, checkReturn, cellCoordinates, returns,
+  });
 })(typeof window === 'undefined' ? globalThis : window);

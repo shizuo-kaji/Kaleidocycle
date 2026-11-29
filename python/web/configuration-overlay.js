@@ -99,7 +99,7 @@
     }
   }
 
-  function create({ getChart, moveTo, recenter }) {
+  function create({ getChart, getMobility, moveTo, recenter }) {
     const byId = (id) => document.getElementById(id);
     const panel = byId("configurationOverlay"), toggle = byId("toggleConfiguration");
     const plot = byId("configurationPlot"), axes = byId("configurationAxes");
@@ -108,6 +108,9 @@
     const instructions = byId("configurationInstructions"), readout = byId("configurationCoordinates");
     const feedback = byId("configurationFeedback"), sheet = byId("configurationSheet");
     const recentreButton = byId("configurationRecentre");
+    const details = byId("mobilityDetails"), mobility = byId("configurationMobility");
+    const directions = byId("configurationFlowDirections"), rank = byId("configurationRank");
+    const linearised = byId("configurationLinearised");
     let chart = null, current = null, drawingSheet = 0, lastPoseSheet = null;
     let points = [], changedPosition = false;
 
@@ -118,6 +121,7 @@
       trail.removeAttribute("d"); marker.setAttribute("visibility", "hidden");
       summary.textContent = chart?.title || "Loading configuration…";
       description.textContent = chart?.description || "";
+      description.hidden = !chart?.description;
       const kind = chart?.kind || "info";
       plot.dataset.kind = kind;
       plot.toggleAttribute("hidden", kind === "info");
@@ -176,7 +180,20 @@
       if (panel.hidden) return;
       const next = getChart();
       if (chart !== next) configure(next);
+      const measured = chart && getMobility(chart, details.open);
+      setNumber(mobility, chart?.dimension);
+      setNumber(directions, measured?.span);
+      if (details.open) {
+        const constraints = measured?.constraints;
+        setNumber(linearised, constraints?.linearisedDimension);
+        setNumber(rank, constraints && constraints.rank + " / " + measured.totalConstraints);
+      }
       render();
+    }
+
+    function setNumber(element, value) {
+      const text = String(value ?? "—");
+      if (element.textContent !== text) element.textContent = text;
     }
 
     function select(target) {
@@ -222,6 +239,7 @@
       drawingSheet = Number(sheet.value); points = []; changedPosition = true; render();
     });
     recentreButton.addEventListener("click", () => { recenter(); update(); });
+    details.addEventListener("toggle", update);
     function show(open) {
       panel.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
@@ -229,7 +247,7 @@
     }
     toggle.addEventListener("click", () => show(panel.hidden));
     show(window.matchMedia("(min-width: 841px) and (min-height: 540px)").matches);
-    return { update, get visible() { return !panel.hidden; } };
+    return { update, show, get visible() { return !panel.hidden; } };
   }
 
   global.KaleidocycleConfigurationOverlay = Object.freeze({ create });

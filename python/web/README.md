@@ -9,9 +9,13 @@ the closed-configuration locus.
 
 Studio opens on Möbius K9 in **Twisted ribbon** view.
 Choose or play a model at the top of the controls. **Motion** contains the
-flow settings, Model lab, shape editing and appearance. **Analysis** contains
-shape optimisation, plots and live diagnostics. **3D print** contains the fabrication settings
-and exports. Changing tabs keeps the current model and playback position.
+flow settings, Model lab, shape editing and appearance. In **Analysis**,
+**Overview** shows the current plots and diagnostics. Use the **Analysis**
+button at the lower left of the viewport to keep **Motion** controls in the
+sidebar while you work. The sidebar **Analysis** tab opens the same tools
+with the same settings. Choose a tool with **Analysis view**, or turn on
+**Theory notes** for its mathematical background.
+**3D print** contains the fabrication settings and exports. Changing tabs keeps the current model and playback position.
 
 The interface uses British English throughout.
 
@@ -118,7 +122,7 @@ URL hash (`#sample=…`, `#critical=N,m,j&phase=…`, `#knot=M,turns`, optionall
 
 ## Shape optimisation
 
-In **Analysis**, choose the objective and whether to minimise or maximise it,
+Choose **Analysis → Shape optimisation**, then the objective and whether to minimise or maximise it,
 then start the run. The 3D model shows each accepted configuration. The chart
 plots the objective against the number of accepted steps, starting at step zero.
 You can pause, resume or restore the shape from the start of the run.
@@ -147,7 +151,7 @@ the pose and Shift increases the step.
 | --- | --- |
 | Phase circle | Click the exact elliptic orbit by phase. One turn returns every labelled hinge to its starting configuration modulo rigid motion. At a saddle in a higher-dimensional fibre, the circle shows the critical orbit within that fibre. |
 | Two periodic components | For a regular K7 with a verified first-flow period, each circle is one component at the selected torsion. Click either orbit, or use ↑ and ↓ to switch components. The two components join at minimum torsion. |
-| Torus period cell | Near the K8 minimum, Studio checks two independent numerical return vectors for the labelled ring. Opposite edges of the cell are identified. The cell can cover the torus more than once. |
+| Torus period cell | Follow a K8 motion across the cell near minimum torsion. Each pair of marked edges is identified. The cell can cover the torus more than once. |
 | Crossing sheets | At the K8 right-angle saddle, select either local sheet. Both sheets contain the critical orbit along the line `v = 0`. |
 | Local coordinates | Other regular one- and two-dimensional fibres use an interval or a square in tangent coordinates. Each selection is checked for closure. Playback recentres the chart at its boundary. Use **Recentre here** to continue exploring from a selected pose. |
 
@@ -155,19 +159,22 @@ An isolated pose is shown as a point. For regular fibres above dimension two,
 the overlay reports the dimension. Where it cannot resolve a singular fibre,
 it reports the available rank information.
 
-Open **Mobility & K7/K8 examples** in the overlay to construct specific
-fibres. For K7, choose a component, a torsion up to π − 0.10 rad, and a
-fraction of its first-flow period. For K8, vary the two mKdV times at
-μ₈ + 0.01. **Measure current mobility** evaluates the fixed-torsion constraint
-rank and the span of the first two fields. At a minimum the linearised
-dimension can exceed the dimension of the actual fibre.
+**Mobility** gives the degrees of freedom at fixed torsion, modulo rigid
+motion. **Flow directions** counts the independent directions of the first
+two mKdV fields, X(1) and X(2), at the current pose. Expand **Measurement
+details** for the linearised degrees of freedom and the constraint Jacobian
+rank. At a critical pose, the linearised count can exceed the mobility.
 
-The following experiments are in **Analysis** and run offline.
+Use **Browse examples** to open the two-component K7 or the near-minimum K8
+torus, then click the diagram to choose a pose. To change the torsion, use
+**Motion → Interactive geometry → Torsion angle μ**.
 
-- **Torsion Hessian & eigenmodes.** Load a critical circle and measure the
+Choose a tool from **Analysis view** to work with the current model. All views run offline.
+
+- **Hessian modes.** Load a critical circle and measure the
   constrained Hessian at the current phase. Compare its numerical inertia to
   (N − m − 3, m − 3, 1) and select an eigenmode to see its signed hinge tilts.
-- **Conserved axis & closed braids.** Load an elliptic circle. Overlay its axis
+- **Axis & braid.** Load an elliptic circle. Overlay its axis
   in 3D, inspect a vertex in cylindrical coordinates, and compare the axial
   braid diagram with the meridional projection. Projected crossings carry
   signs when the diagram is regular. In **Screw monodromy at fixed k**, vary
@@ -176,12 +183,13 @@ The following experiments are in **Analysis** and run offline.
   Generated circles report the all-phase knot type or self-intersection when
   the branch is classified. The crossing sum and SL on screen use Studio's
   orientation convention.
-- **Continuum limit.** Fix the winding and closing index and compare the finite
-  branch with the smooth closed rod at several hinge counts. The table shows
-  Nμ and its scaled second-order correction; the plots compare scaled curvature
-  and centre lines. Matching the initial frame and fitting a rigid motion give
-  different position errors. The smooth curve is integrated independently.
-- **Commuting flows & invariants.** Compose X(1) with X(2), or with sine–Gordon
+- **Continuum limit.** **Compare current branch** compares the selected elliptic
+  ring with its smooth limit at the current phase and four hinge counts.
+  For a mirror it compares the acute representative. At a right-angle endpoint
+  it starts with one extra hinge. Inspect the total torsion, curvature profile
+  or centre-line error. **Choose another branch** lets you enter a winding,
+  closing index and initial hinge count for any model.
+- **Commuting flows.** Compose X(1) with X(2), or with sine–Gordon
   on an anti-oriented ring, in both orders from one pose. The readout gives the
   curvature endpoint discrepancy, field speeds, the component transverse to
   X(1), the drift of the third spectral integral and the bending-energy bound
@@ -194,8 +202,9 @@ The following experiments are in **Analysis** and run offline.
 - **Phase plane**: the pairs `(kappa[n], kappa[n+1])` together with the QRT
   biquadric `(1 + x²/4)(1 + y²/4) − (lambda/4) x y = J`. At a critical
   configuration every pair lies on the curve; generic rings scatter off it.
-- **Closing Θ(k)**: the closing-angle curve for the Model lab's `N` and `m`,
-  with its crossings of `−2 pi j` and the current model highlighted.
+- **Closing Θ(k)** uses the current model’s elliptic branch by default and
+  highlights its closing index. Select **Branch → Model lab preview** to plot
+  another branch, including when the model has no identified elliptic branch.
 
 ## Mirror duality and display tools
 
@@ -336,7 +345,7 @@ The featured exact models, regenerated by
 | Planar resolutions K12 and K14 | Two and one half-twists on unknots, obtained by resolving planar crossings with the first mKdV flow |
 | Acute K11 with one curvature sign change | A regular anti-oriented example outside the torsion-critical locus |
 
-The Japanese paper proves the knot type at every phase for both the
+The knot type is known at every phase for both the
 five-lobed branch at `N = 11, 12, 14, 15, 16, 17` and the seven-lobed
 branch at `N = 17, 20`. For `N = 3m`, a three-edge cell gives the
 torus-knot type directly when the two winding numbers are coprime. The optimised

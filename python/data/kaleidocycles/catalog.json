@@ -187,6 +187,14 @@
       "non_critical": false
     },
     {
+      "name": "near_minimum_k8_torus",
+      "file": "near_minimum_k8_torus.json",
+      "n": 8,
+      "oriented": false,
+      "kind": "generic",
+      "non_critical": true
+    },
+    {
       "name": "oscillation_k11_acute",
       "file": "oscillation_k11_acute.json",
       "n": 11,
@@ -225,6 +233,14 @@
       "oriented": false,
       "kind": "critical",
       "non_critical": false
+    },
+    {
+      "name": "regular_k7_two_components",
+      "file": "regular_k7_two_components.json",
+      "n": 7,
+      "oriented": false,
+      "kind": "generic",
+      "non_critical": true
     },
     {
       "name": "right_angle_k10_crossed",

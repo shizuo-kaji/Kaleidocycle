@@ -52,10 +52,10 @@
     const saddle = circle.inertia && Math.min(circle.inertia[0], circle.inertia[1]) > 0;
     return {
       kind: 'circle',
+      dimension: saddle ? circle.n - 6 : 1,
+      exactCircle: circle,
       title: saddle ? 'Critical orbit' : 'Phase circle',
-      description: saddle
-        ? 'This circle is the critical orbit inside a ' + (circle.n - 6) + 'D singular fibre.'
-        : 'One degree of freedom at fixed torsion. One turn follows the full labelled phase.',
+      description: saddle ? 'Only the critical orbit is drawn.' : '',
       coordinates(model) {
         const fraction = phaseOf(circle, model);
         return fraction === null ? null : [fraction];
@@ -173,11 +173,10 @@
     }
     const chart = {
       kind: two ? 'torus' : 'circle',
+      dimension: two ? 2 : 1,
       title: two ? 'Torus · period cell' : 'Two periodic components',
-      description: two
-        ? 'Opposite edges are identified. Two independent returns of the labelled ring define this periodic cover.'
-        : 'At this torsion each component is one periodic orbit of X(1).',
-      axisLabels: two ? ['Period A', 'Period B'] : ['Phase'],
+      description: two ? 'Opposite edges connect.' : '',
+      axisLabels: two ? ['u', 'v'] : ['Phase'],
       coordinates(current) {
         const other = !two && alternatingSum(current) < 0;
         const q = other ? current.curvatures.map(v => -v) : current.curvatures;

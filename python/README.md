@@ -115,8 +115,10 @@ Studio opens on Möbius K9 in **Twisted ribbon** view.
 Open **Configuration space** in the 3D viewport to follow the current pose
 during **Run flow**. Click the diagram to pause at a chosen configuration
 with the same torsion, or focus the diagram and move with the arrow keys.
-The overlay includes **Mobility & K7/K8 examples**. See the
-[guide to the diagrams](web/README.md#configuration-spaces-and-elliptic-branches).
+**Mobility** shows the degrees of freedom at fixed torsion and **Flow directions**
+counts the independent directions of X(1) and X(2) at that pose. Open the
+two-component K7 or the near-minimum K8 torus from **Browse examples**.
+[Guide to the diagrams](web/README.md#configuration-spaces-and-elliptic-branches)
 
 Open `generic_k8_nonoriented` and choose **Negative sine–Gordon hierarchy**
 under **Flow family**. On this ring, **Hierarchy order** runs from 1 through 8.
@@ -127,8 +129,12 @@ Order 1 (`X(−1)`) is the semi-discrete sine–Gordon flow.
 [`web/`](web/) contains a three.js studio for the integrable hierarchy and
 constrained editing of closed constant-torsion kaleidocycles. Its Model lab
 builds exact elliptic critical circles, right-angle circles and torus-knot
-rings in the browser, and its Analysis tab plots the curvature profile, the
-QRT phase plane and the closing angle `Theta(k)`. Its 3D print tab builds the
+rings in the browser. The lower-left **Analysis** button opens the same
+workspace and settings as the sidebar tab, with **Motion** controls available
+alongside it. **Overview** plots the curvature profile, the QRT phase plane
+and the closing angle Θ(k). The closing plot follows the current elliptic
+branch. Select **Model lab preview** to examine another branch. **Theory notes**
+reveals the mathematical background. The 3D print tab builds the
 printable twisted-plate links of [`cad.py`](src/kaleidocycle/cad.py) in the
 browser, animates the assembled ring with the flow, saves STL and 3MF print
 plates, and checks the links for contacts through the motion. When it is

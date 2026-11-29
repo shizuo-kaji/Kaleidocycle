@@ -35,11 +35,9 @@
       const exponent = mirror && baseExponent ? -baseExponent : baseExponent;
       const selfLinking = exponent + circle.winding / 2;
       const knot = p === 1 ? 'unknot' : 'T(' + p + ',' + m + ')' + (mirror ? ' (mirror image)' : '');
-      const basis = p === 1 ? 'The one-turn projection is simple.' : threeEdges
-        ? 'Three edges form a meridional cell.' : 'This finite branch has an all-phase embedding proof.';
       return { embedded: true, exponent, selfLinking, knot,
-        description: basis + ' Every phase is an embedded ' + knot +
-          ', with axial crossing sum w = ' + exponent + ' and SL = ' + selfLinking + '.' };
+        description: 'Every phase is an embedded ' + knot + ', with axial crossing sum w = ' +
+          exponent + ' and SL = ' + selfLinking + '.' };
     }
     const limitType = Families.gcd(m, p) === 1
       ? ' For this fixed branch all sufficiently large hinge counts give ' +
@@ -250,42 +248,67 @@
 
   function create({ container, getCircle, getState }) {
     container.innerHTML = `
-      <p class="hint" data-slot="empty">Generate a critical circle in Model lab or load an elliptic example.</p>
+      <p class="hint" data-slot="empty">Select an elliptic critical circle to see its axis.</p>
       <div data-slot="body" hidden>
-        <p class="hint" data-slot="classification"></p>
         <label class="control"><span class="label-line">View</span><select data-slot="view">
-          <option value="braid">Axial braid diagram</option><option value="meridian">Meridian (radius, height)</option>
-          <option value="screw">Screw monodromy at fixed k</option></select></label>
+          <option value="braid">Axial braid</option><option value="meridian">Meridian (radius, height)</option>
+          <option value="screw">Screw monodromy</option></select></label>
         <canvas data-slot="canvas" role="img" aria-label="Axial diagram"
           style="width:100%;height:186px;display:block;margin-top:9px"></canvas>
         <div data-slot="projection">
-          <p class="hint" data-slot="braid"></p>
-          <p class="hint">The Japanese paper uses the opposite signs for the braid exponent and ribbon self-linking.</p>
+          <dl class="analysis-values">
+            <div><dt>Centre line</dt><dd data-slot="knot"></dd></div>
+            <div><dt>Axial turns</dt><dd data-slot="turns"></dd></div>
+            <div><dt>Crossings</dt><dd data-slot="crossings"></dd></div>
+            <div><dt>Signed sum w</dt><dd data-slot="exponent"></dd></div>
+            <div><dt>Self-linking SL</dt><dd data-slot="linking"></dd></div>
+          </dl>
+          <p class="hint" data-slot="crossingStatus" hidden></p>
           <label class="control"><span class="label-line">Vertex <strong data-slot="vertexNumber">0</strong></span>
             <input data-slot="vertex" type="range" min="0" max="1" value="0" step="1"></label>
-          <p class="hint" data-slot="coordinates"></p>
+          <dl class="analysis-values">
+            <div><dt>Radius r</dt><dd data-slot="radius"></dd></div>
+            <div><dt>Azimuth ψ/π</dt><dd data-slot="azimuth"></dd></div>
+            <div><dt>Height z</dt><dd data-slot="height"></dd></div>
+          </dl>
+          <details class="theory-note"><summary>Braid and winding</summary>
+            <p data-slot="classification"></p>
+            <p>Blue and amber mark positive and negative crossings. Azimuth and height are relative to vertex 0.</p>
+            <dl class="analysis-values"><div><dt>Edge azimuth step (rad)</dt><dd data-slot="steps"></dd></div></dl>
+          </details>
         </div>
         <div data-slot="experiment" hidden>
-          <label class="control"><span class="label-line">Trial torsion μ <strong data-slot="mu"></strong></span>
+          <label class="control"><span class="label-line">Trial torsion μ (diagram only) <strong data-slot="mu"></strong></span>
             <input data-slot="detune" type="range" min="-1" max="1" value="0" step=".002"></label>
-          <button type="button" class="ghost-button" data-slot="reset">Use closing torsion</button>
-          <p class="hint" data-slot="variation"></p>
+          <button type="button" class="ghost-button" data-slot="reset">Use model torsion</button>
+          <dl class="analysis-values">
+            <div><dt>Modulus k</dt><dd data-slot="modulus"></dd></div>
+            <div><dt>Rotation Θ/π</dt><dd data-slot="rotation"></dd></div>
+            <div><dt>Axial rise Δz</dt><dd data-slot="rise"></dd></div>
+            <div><dt>Slope ∂Θ/∂μ</dt><dd data-slot="slope"></dd></div>
+          </dl>
+          <details class="theory-note"><summary>Rotation and axial rise</summary>
+            <p>At fixed k the slope ∂Θ/∂μ equals −Δz. The dashed line marks the torsion of the closed model, where the axial rise vanishes.</p>
+          </details>
         </div>
       </div>`;
     const slots = Object.fromEntries([...container.querySelectorAll('[data-slot]')].map(x => [x.dataset.slot, x]));
-    let previousCircle = null, parameters = null, curve = [];
+    let previousCircle = null, previousModel = null, parameters = null, topology = null, curve = [];
     const render = () => {
       const circle = getCircle(), state = getState(), model = state?.model ?? state;
       const geometry = axisGeometry(circle, model);
       slots.empty.hidden = Boolean(geometry); slots.body.hidden = !geometry;
-      if (!geometry) { previousCircle = null; return; }
-      if (circle !== previousCircle) {
+      if (!geometry) { previousCircle = null; previousModel = null; return; }
+      if (circle !== previousCircle || model !== previousModel) {
         previousCircle = circle;
+        previousModel = model;
         slots.detune.value = 0; slots.vertex.value = 0;
         slots.vertex.max = circle.n;
         parameters = screwParameters(circle);
         curve = [];
-        slots.classification.textContent = classifyCircle(circle).description;
+        topology = classifyCircle(circle);
+        slots.knot.textContent = topology.knot || (topology.embedded === false ? 'Self-intersecting' : 'Unclassified');
+        slots.classification.textContent = topology.description;
       }
       const screw = slots.view.value === 'screw', meridian = slots.view.value === 'meridian';
       slots.projection.hidden = screw; slots.experiment.hidden = !screw;
@@ -305,28 +328,30 @@
           curve.sort((a, b) => a[0] - b[0]);
         }
         slots.mu.textContent = format(mu / Math.PI, 5) + 'π';
-        slots.variation.textContent = 'k = ' + format(circle.family.modulus, 6) +
-          ' · Θ/π = ' + format(theta / Math.PI, 5) + ' · axial rise Δz = ' + format(rise, 6) +
-          '. The measured slope ∂Θ/∂μ = ' + format(derivative, 6) + ' equals −Δz = ' +
-          format(-rise, 6) + '. The dashed line marks axial closure. Trial torsion applies to this diagram.';
+        slots.modulus.textContent = format(circle.family.modulus, 6);
+        slots.rotation.textContent = format(theta / Math.PI, 5);
+        slots.rise.textContent = format(rise, 6);
+        slots.slope.textContent = format(derivative, 6);
         slots.canvas.setAttribute('aria-label', 'Screw rotation versus trial torsion at fixed elliptic modulus');
         drawScrew(slots.canvas, curve, mu, theta, close);
       } else {
         const diagram = crossingDiagram(geometry.projected);
-        const topology = classifyCircle(circle);
         const index = Number(slots.vertex.value);
         const at = geometry.coordinates[index];
         const steps = geometry.coordinates.slice(1).map((p, i) => p.angle - geometry.coordinates[i].angle);
         const count = diagram.exponent !== null && topology.embedded !== false;
-        const description = count ? 'Crossings ' + diagram.hits.length + ', signed sum w = ' + diagram.exponent +
-          ', SL = w + ' + circle.winding + '/2 = ' + (diagram.exponent + circle.winding / 2) + '.'
-          : 'Crossing sum unavailable. ' + (topology.embedded === false
-            ? 'The centre line self-intersects.' : diagram.reason + ' Try a nearby phase.');
-        slots.braid.textContent = 'Axial turns ' + format(geometry.turns) + ' · edge angles ' +
-          format(Math.min(...steps)) + '…' + format(Math.max(...steps)) + ' rad. ' + description;
+        slots.turns.textContent = format(geometry.turns);
+        slots.crossings.textContent = count ? diagram.hits.length : '—';
+        slots.exponent.textContent = count ? diagram.exponent : '—';
+        slots.linking.textContent = count ? diagram.exponent + circle.winding / 2 : '—';
+        slots.crossingStatus.hidden = count;
+        slots.crossingStatus.textContent = count ? '' : topology.embedded === false
+          ? 'The centre line intersects itself at this phase.' : diagram.reason;
+        slots.steps.textContent = format(Math.min(...steps)) + ' … ' + format(Math.max(...steps));
         slots.vertexNumber.textContent = index;
-        slots.coordinates.textContent = 'r = ' + format(at.radius) + ' · ψ = ' + format(at.angle / Math.PI) +
-          'π · z = ' + format(at.height) + ' (height relative to vertex 0).';
+        slots.radius.textContent = format(at.radius);
+        slots.azimuth.textContent = format(at.angle / Math.PI);
+        slots.height.textContent = format(at.height);
         slots.canvas.setAttribute('aria-label', meridian ? 'Meridional projection of the centre line'
           : 'Braid projected along the conserved axis with overpasses marked at crossings');
         drawProjection(slots.canvas, geometry, diagram, meridian, index);

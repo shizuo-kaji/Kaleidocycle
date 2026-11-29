@@ -205,22 +205,28 @@
 
   function create({ container, getSelection }) {
     container.innerHTML = `
-      <div class="field-grid">
-        <label>Winding m<select data-control="winding"></select></label>
-        <label>Closing index j<select data-control="branch"></select></label>
-      </div>
-      <label class="control" style="display:block">Starting hinge count N<input type="number" max="120" step="1" data-control="start"></label>
-      <div class="button-grid control">
-        <button type="button" class="primary-button" data-control="compare">Compare branch</button>
-        <button type="button" class="ghost-button" data-control="use">Use Model lab</button>
-      </div>
+      <p data-output="selection" class="hint"></p>
+      <button type="button" class="primary-button" data-control="compare">Compare current branch</button>
+      <details class="analysis-detail">
+        <summary>Choose another branch</summary>
+        <div class="field-grid">
+          <label>Winding m<select data-control="winding"></select></label>
+          <label>Closing index j<select data-control="branch"></select></label>
+        </div>
+        <label class="control">Starting hinge count N<input type="number" max="120" step="1" data-control="start" value="9"></label>
+        <button type="button" class="ghost-button" data-control="manual">Compare this branch</button>
+      </details>
       <p class="hint" data-output="status" role="status"></p>
       <div data-output="results" hidden>
+        <dl class="analysis-values">
+          <div><dt>Limit modulus k</dt><dd data-output="modulus"></dd></div>
+          <div><dt>Limit torsion C</dt><dd data-output="torsion"></dd></div>
+          <div><dt>Correction A</dt><dd data-output="correction"></dd></div>
+        </dl>
         <div style="overflow-x:auto"><table aria-label="Branch convergence by hinge count" style="width:100%;font-variant-numeric:tabular-nums;text-align:right">
           <thead><tr><th scope="col">N</th><th scope="col">k</th><th scope="col">Nμ</th><th scope="col">N²(Nμ − C)</th></tr></thead>
           <tbody></tbody>
         </table></div>
-        <p class="hint" data-output="law"></p>
         <div class="field-grid control">
           <label>Hinges N<select data-control="size"></select></label>
           <label>Comparison<select data-control="view">
@@ -230,130 +236,154 @@
           </select></label>
         </div>
         <label data-output="alignment" class="switch-row control" hidden><span>Rigidly align vertices</span><input type="checkbox" data-control="fit"></label>
-        <label class="control" style="display:block">Normalised phase z₀ <output data-output="phase">0.00</output>
-          <input type="range" data-control="phase" min="0" max="2" step="0.01" value="0"></label>
+        <label class="control">Normalised phase z₀ <output data-output="phase">0.00</output>
+          <input type="range" data-control="phase" min="0" max="2" step="any" value="0"></label>
         <canvas role="img" aria-label="Discrete and smooth limit comparison" style="display:block;width:100%;aspect-ratio:540/344"></canvas>
         <p class="hint"><span style="color:#75bff2">● Discrete</span> · <span style="color:#c9f28c">━ Smooth limit</span></p>
-        <p class="hint" data-output="error"></p>
-      </div>`;
+        <dl class="analysis-values"><div><dt data-output="errorLabel"></dt><dd data-output="error"></dd></div></dl>
+      </div>
+      <details class="theory-note">
+        <summary>Continuum scaling</summary>
+        <p>At fixed winding m and closing index j, Nμ decreases to C on the acute branch N &gt; 2m. The expansion is Nμ = C + A/N² + O(N⁻⁴).</p>
+        <p>With edge length 1/N, the scaled curvature converges with error O(N⁻²).
+        The centre lines start at the origin with matching frames, giving position error O(N⁻¹).
+        A rigid alignment improves the RMS vertex error to O(N⁻²).</p>
+      </details>`;
     const control = name => container.querySelector('[data-control="' + name + '"]');
     const output = name => container.querySelector('[data-output="' + name + '"]');
-    const select = control("size");
-    const table = container.querySelector("tbody");
-    const canvas = container.querySelector("canvas");
-    let rows = [], limit, curve, frame = 0, mirroredSource = false;
-    const winding = control("winding"), branch = control("branch"), startInput = control("start");
-    for (let m = 3; m <= 30; m += 1) winding.add(new Option(String(m), String(m)));
-    function updateBranches(preferred) {
+    const size = control("size"), winding = control("winding"), branch = control("branch"), start = control("start");
+    const table = container.querySelector("tbody"), canvas = container.querySelector("canvas");
+    let rows = [], limit, curve, frame = 0, revision = 0, activeSource = "";
+    let modelRef, selectionKey;
+    const keyOf = s => s ? [s.n, s.m, s.j, Boolean(s.mirror)].join("/") : "";
+
+    function resetResults() {
+      revision++;
+      cancelAnimationFrame(frame);
+      rows = []; curve = null; activeSource = "";
+      output("results").hidden = true;
+      output("status").textContent = "";
+      control("compare").disabled = false;
+      control("manual").disabled = false;
+    }
+    function setBranches(j) {
       const m = Number(winding.value);
       branch.replaceChildren();
-      for (let j = 1; 2 * j < m; j += 1) branch.add(new Option(String(j), String(j)));
-      branch.value = String(Math.min(Math.max(1, preferred), branch.length));
-      startInput.min = String(2 * m + 1);
+      for (let i = 1; 2 * i < m; ++i) branch.add(new Option(String(i), String(i)));
+      branch.value = String(Math.min(j, branch.length));
+      start.min = String(2 * m + 1);
     }
-    function showSelection() {
-      output("results").hidden = true;
-      output("status").textContent = "Compare N, N+1, 2N and 4N on the selected acute branch. "
-        + (mirroredSource ? "For the Model lab mirror the table uses μ = π − μ*." : "The branch requires N > 2m.");
-    }
-    function useModelLab() {
-      const selection = getSelection();
-      winding.value = String(selection.m);
-      updateBranches(selection.j);
-      startInput.value = String(Math.max(Number(startInput.min), selection.n));
-      mirroredSource = Boolean(selection.mirror);
-      showSelection();
-      if (selection.n < Number(startInput.min)) {
-        output("status").textContent += " The right-angle endpoint is excluded; the comparison starts at N = " + startInput.min + ".";
+    for (let m = 3; m <= 30; ++m) winding.add(new Option(String(m), String(m)));
+    setBranches(1);
+
+    function refresh(model = modelRef) {
+      const selection = getSelection(), key = keyOf(selection);
+      if (selectionKey === key && modelRef === model) return;
+      selectionKey = key; modelRef = model;
+      resetResults();
+      const label = output("selection");
+      control("compare").hidden = !selection;
+      if (!selection) {
+        label.textContent = "This model has no identified elliptic branch.";
+        return;
+      }
+      const { n, m, j, mirror } = selection;
+      label.textContent = "Current branch · N = " + n + " · m = " + m + " · j = " + j
+        + (mirror ? " · acute representative (μ = π − μ*)" : "")
+        + (n === 2 * m ? ". Refinement starts at N = " + (n + 1) + "." : "");
+      if (m <= 30) {
+        winding.value = String(m); setBranches(j);
+        start.value = String(Math.max(Number(start.min), Math.min(n, 120)));
       }
     }
     winding.addEventListener("change", () => {
-      updateBranches(Number(branch.value));
-      startInput.value = String(Math.max(Number(startInput.min), Number(startInput.value)));
-      mirroredSource = false;
-      showSelection();
+      setBranches(Number(branch.value)); start.value = String(Math.max(Number(start.min), Number(start.value)));
+      if (activeSource === "manual") resetResults();
     });
-    branch.addEventListener("change", () => { mirroredSource = false; showSelection(); });
-    startInput.addEventListener("input", showSelection);
-    control("use").addEventListener("click", useModelLab);
-    useModelLab();
+    for (const field of [branch, start]) field.addEventListener("input", () => {
+      if (activeSource === "manual") resetResults();
+    });
     function draw() {
-      const row = rows[select.selectedIndex];
-      if (!row) return;
-      const mode = control("view").value;
+      if (!curve) return;
+      const mode = control("view").value, fit = control("fit").checked;
       output("alignment").hidden = mode === "curvature";
-      const fitShape = control("fit").checked;
-      plot(canvas, curve, mode, fitShape);
-      output("error").textContent = mode === "curvature"
-        ? "At the lattice sites, max |Nκ − f| = " + curve.curvatureError.toExponential(3)
-          + ". The smooth cn profile is the limit with O(N⁻²) curvature error."
-        : fitShape
-          ? "3D RMS vertex error after rigid alignment: " + curve.alignedRms.toExponential(3)
-            + ". The axis-aligned position estimate O(N⁻²) also bounds this least-squares error."
-          : "Maximum 3D vertex error " + curve.positionError.toExponential(3)
-            + " (edge length 1/N). Both curves start at the origin with the same frame. "
-            + "The smooth frame ODE is integrated by RK4; this alignment gives O(N⁻¹) position error.";
+      plot(canvas, curve, mode, fit);
+      output("errorLabel").textContent = mode === "curvature" ? "Max curvature error"
+        : fit ? "RMS vertex error · aligned" : "Max vertex error · matched frames";
+      const error = mode === "curvature" ? curve.curvatureError : fit ? curve.alignedRms : curve.positionError;
+      output("error").textContent = error.toExponential(3);
     }
     function refreshCurve() {
-      const row = rows[select.selectedIndex];
+      const row = rows[size.selectedIndex];
       if (!row) return;
       const phase = Number(control("phase").value);
-      output("phase").textContent = phase.toFixed(2);
+      output("phase").textContent = phase.toFixed(4);
       curve = curveComparison(row, limit, phase);
       draw();
     }
     control("phase").addEventListener("input", () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refreshCurve);
+      cancelAnimationFrame(frame); frame = requestAnimationFrame(refreshCurve);
     });
-    select.addEventListener("change", refreshCurve);
+    size.addEventListener("change", refreshCurve);
     control("view").addEventListener("change", draw);
     control("fit").addEventListener("change", draw);
-    control("compare").addEventListener("click", async () => {
-      const button = control("compare");
-      button.disabled = true;
-      output("results").hidden = true;
+
+    async function compare(source) {
+      refresh();
+      const selected = getSelection();
+      if (source === "current" && !selected) return;
+      const manual = source === "manual";
+      const m = manual ? Number(winding.value) : selected.m;
+      const j = manual ? Number(branch.value) : selected.j;
+      const n = manual ? Number(start.value) : Math.max(2 * m + 1, selected.n);
+      resetResults();
+      activeSource = source;
+      const job = revision;
+      control("compare").disabled = true;
+      control("manual").disabled = true;
       try {
-        const m = Number(winding.value), j = Number(branch.value);
-        const start = Number(startInput.value);
-        if (!startInput.checkValidity() || !Number.isSafeInteger(start) || start <= 2 * m || start > 120) {
+        if (!Number.isSafeInteger(n) || n <= 2 * m || n > 120) {
           throw new Error("Choose an integer starting hinge count from " + (2 * m + 1) + " to 120.");
         }
-        limit = branchLimit(m, j);
-        for (const input of [winding, branch, startInput, control("use")]) input.disabled = true;
-        rows = [];
-        select.replaceChildren();
-        table.replaceChildren();
-        const sizes = [start, start + 1, 2 * start, 4 * start];
-        for (const size of sizes) {
-          output("status").textContent = "Computing the closed branch at N = " + size + "…";
+        const nextLimit = branchLimit(m, j), nextRows = [];
+        for (const count of [n, n + 1, 2 * n, 4 * n]) {
+          output("status").textContent = "Computing N = " + count + "…";
           await new Promise(resolve => setTimeout(resolve, 0));
-          const row = compareSize(size, limit);
-          rows.push(row);
-          select.add(new Option(String(size), String(size)));
+          refresh();
+          if (job !== revision) return;
+          nextRows.push(compareSize(count, nextLimit));
+        }
+        rows = nextRows; limit = nextLimit;
+        size.replaceChildren(); table.replaceChildren();
+        for (const row of rows) {
+          size.add(new Option(String(row.n), String(row.n)));
           const tr = table.insertRow();
-          for (const value of [size, row.k.toFixed(6), row.total.toFixed(6), row.scaledGap.toPrecision(6)]) {
+          for (const value of [row.n, row.k.toFixed(6), row.total.toFixed(6), row.scaledGap.toPrecision(6)]) {
             tr.insertCell().textContent = value;
           }
         }
-        output("status").textContent = "m = " + m + ", j = " + j + " (closing angle −2πj). "
-          + (mirroredSource ? "The table uses the acute representative, with μ = π − μ* for the selected mirror. " : "")
-          + "For every N > 2m the total torsion Nμ strictly decreases to C.";
-        output("law").textContent = "k → " + limit.k.toFixed(8) + " with error O(N⁻²). "
-          + "Nμ = C + A/N² + O(N⁻⁴), with C = " + limit.C.toFixed(8)
-          + " and A = " + limit.A.toPrecision(7) + ".";
-        select.selectedIndex = 0;
+        output("status").textContent = manual ? "Compared branch · m = " + m + " · j = " + j : "";
+        output("modulus").textContent = limit.k.toFixed(8);
+        output("torsion").textContent = limit.C.toFixed(8);
+        output("correction").textContent = limit.A.toPrecision(7);
+        const phase = !manual && Number.isFinite(selected.phaseFraction) ? selected.phaseFraction : 0;
+        control("phase").value = String(2 * (phase - Math.floor(phase)));
         output("results").hidden = false;
         refreshCurve();
       } catch (error) {
-        output("status").textContent = error.message;
-        output("results").hidden = true;
+        if (job === revision) {
+          output("results").hidden = true; output("status").textContent = error.message;
+        }
       } finally {
-        button.disabled = false;
-        for (const input of [winding, branch, startInput, control("use")]) input.disabled = false;
+        if (job === revision) {
+          control("compare").disabled = false; control("manual").disabled = false;
+        }
       }
-    });
-    return Object.freeze({ useModelLab });
+    }
+    control("compare").addEventListener("click", () => compare("current"));
+    control("manual").addEventListener("click", () => compare("manual"));
+    refresh();
+    return Object.freeze({ refresh });
   }
 
   global.KaleidocycleContinuumLab = Object.freeze({ create, branchLimit, compareSize, curveComparison });

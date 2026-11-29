@@ -14,6 +14,11 @@
   );
   const element = (id) => document.getElementById(id);
   const viewport = element("viewport");
+  const analysisPanel = element("analysisPanel");
+  const analysisWorkspace = element("analysisWorkspace");
+  const viewportAnalysis = element("viewportAnalysis");
+  const viewportAnalysisToggle = element("toggleViewportAnalysis");
+  const analysisVisible = () => !analysisPanel.hidden || !viewportAnalysis.hidden;
 
   if (!THREE || !Mathematics || !Families) {
     const fatal = element("fatalError");
@@ -253,9 +258,9 @@
 
   let model;
   let modelMetadata = {};
-  let fibreLab, axialLab, continuumLab, hessianLab;
+  let axialLab, continuumLab, hessianLab;
+  let comparedConfiguration = null;
   let configurationChart = null;
-  let fibrePreset = null;
   let alternateMirrorComment = "";
   let currentSampleKey = "";
   let running = false;
@@ -284,6 +289,7 @@
   let optimizationStartEdit = "";
   const optimizer = window.KaleidocycleOptimizer.create({
     getModel: () => model,
+    isVisible: () => analysisVisible() && element("analysisView").value === "optimisation",
     onStart(isResume) {
       setRunning(false);
       pendingPhase = null;
@@ -1100,14 +1106,15 @@
   const atlas = window.KaleidocycleConfigurationChart;
   const configurationOverlay = window.KaleidocycleConfigurationOverlay.create({
     getChart: currentConfigurationChart, moveTo: moveToConfiguration,
+    getMobility: currentMobility,
     recenter() { configurationChart = null; },
   });
 
   function mapForPose() {
     const saddle = atlas.createSaddle(model);
     if (saddle) return {
-      ...saddle, kind: "surface", title: "2D fibre · crossing sheets",
-      description: "Two local sheets meet along the critical orbit at v = 0.",
+      ...saddle, kind: "surface", title: "Crossing sheets",
+      description: "The sheets meet at v = 0.",
       sheets: ["Sheet 1", "Sheet 2"],
       sheet: () => saddle.sheetOf(model),
     };
@@ -1115,21 +1122,19 @@
     if (circle) return orbits.phaseCircle(circle);
     const local = atlas.create(model);
     if (local.kind === "local") {
-      const periodic = orbits.periodic(model, fibrePreset?.q === model.curvatures ? fibrePreset : null);
+      const periodic = orbits.periodic(model);
       if (periodic) return periodic;
       return {
         ...local, kind: local.dimension === 1 ? "curve" : "surface",
-        title: local.dimension + "D fibre · local coordinates",
-        description: "Coordinates in the tangent directions of this fixed-torsion fibre. The map recentres as the pose leaves the patch.",
+        title: "Local coordinates",
       };
     }
     if (local.kind === "point") return {
-      ...local, title: "0D fibre · isolated pose", description: "The closure constraints isolate this pose at its current torsion.",
+      ...local, title: "Isolated pose",
     };
     return {
-      kind: "info", title: local.dimension == null ? "Unresolved fibre" : local.dimension + "D fibre",
-      description: local.reason + (local.linearisedDimension != null && local.dimension == null
-        ? " Linearised dimension: " + local.linearisedDimension + "." : ""),
+      kind: "info", dimension: local.dimension, title: local.dimension == null ? "Unresolved fibre" : "Fixed-torsion fibre",
+      description: local.dimension > 2 ? "Maps are available for up to 2 DOF." : local.reason,
     };
   }
 
@@ -1161,6 +1166,25 @@
     return chart;
   }
 
+  function currentMobility(chart, details) {
+    const cache = configurationChart;
+    if (!cache || cache.chart !== chart || !cache.closed) return null;
+    const lab = window.KaleidocycleFibreLab;
+    if (cache.measurement?.pose !== model.curvatures) {
+      // Stored catalogue hinges can be rounded. Measure a matched phase
+      // circle on its analytic representative so rounding cannot add a direction.
+      const values = chart.exactCircle && cache.position
+        ? chart.target(cache.position[0]).curvatures : model.curvatures;
+      cache.measurement = { pose: model.curvatures, values,
+        span: lab.flowDirections(model, values).span, totalConstraints: 2 * model.n + 3 };
+    }
+    const measurement = cache.measurement;
+    if (details && measurement.constraints === undefined) {
+      measurement.constraints = lab.liveConstraints(model, measurement.values);
+    }
+    return measurement;
+  }
+
   function moveToConfiguration(chart, coordinates, sheet) {
     if (!model || currentConfigurationChart() !== chart || !chart.target) return false;
     const target = chart.target(coordinates[0], coordinates[1] ?? 0, sheet);
@@ -1186,6 +1210,9 @@
     if (!model) return;
     const diagnostics = model.diagnostics();
     lastDiagnostics = diagnostics;
+    if (comparedConfiguration && comparedConfiguration !== model.configuration) {
+      clearFlowComparison("Pose changed. Compare again to update.");
+    }
     if (currentCircle && !poseEdit) {
       const phase = orbits.phaseOf(currentCircle, model);
       if (phase === null) setPoseEdit("edited");
@@ -1210,11 +1237,10 @@
     closurePill.classList.toggle("bad", diagnostics.closure >= 1e-3);
     element("flowTime").textContent = `t = ${model.flowTime.toExponential(2)}`;
     controls.torsionValue.textContent = `${model.torsionAngle.toFixed(4)} rad`;
-    const critical = diagnostics.criticality < 1e-6;
+    const critical = Boolean(exactCircleForPose()) || diagnostics.criticality < 1e-6;
     controls.analysisTag.textContent = critical ? "Critical" : "Not critical";
     drawAnalysis();
     configurationOverlay.update();
-    updateFibreTools();
     updateResearchPanels();
     updateConservedAxis();
   }
@@ -1243,29 +1269,18 @@
     replaceGeometry(axisLine, new THREE.BufferGeometry().setFromPoints(ends));
   }
 
-  function updateFibreTools() {
-    if (model && configurationOverlay.visible && element("fibreSection").open) {
-      if (!fibreLab) {
-        fibreLab = window.KaleidocycleFibreLab.create({
-          container: element("fibreLab"), getState: () => model, getCircle: exactCircleForPose,
-          loadShape: (data, preset) => loadData(data, data.name || "fibre", "", { fibrePreset: preset }),
-        });
-      }
-      fibreLab.update();
-    }
-  }
-
   function updateResearchPanels() {
-    if (!model || element("analysisPanel").hidden) return;
-    if (element("hessianSection").open) {
+    if (!model || !analysisVisible()) return;
+    if (!element("hessianSection").hidden) {
       if (!hessianLab) {
         hessianLab = window.KaleidocycleHessianLab.create({
           container: element("hessianLab"), getCircle: exactCircleForPose, getState: () => model,
+          onMeasure() { setRunning(false); optimizer.pause(); },
         });
       }
       hessianLab.refresh();
     }
-    if (element("axialSection").open) {
+    if (!element("axialSection").hidden) {
       if (!axialLab) {
         axialLab = window.KaleidocycleAxialLab.create({
           container: element("axialLab"), getCircle: exactCircleForPose, getState: () => model,
@@ -1273,14 +1288,18 @@
       }
       axialLab.refresh();
     }
-    if (element("continuumSection").open && !continuumLab) {
-      continuumLab = window.KaleidocycleContinuumLab.create({
-        container: element("continuumLab"), getSelection: () => ({
-          n: Number(controls.labN.value), m: Number(controls.labWinding.value),
-          j: Number(controls.labLevel.value), mirror: controls.labMirror.checked,
-        }),
+    if (!element("continuumSection").hidden) {
+      continuumLab ??= window.KaleidocycleContinuumLab.create({
+        container: element("continuumLab"), getSelection: currentBranch,
       });
+      continuumLab.refresh(model);
     }
+  }
+
+  function currentBranch() {
+    const circle = exactCircleForPose();
+    return circle ? { n: circle.n, m: circle.family.winding, j: circle.level, mirror: circle.mirror,
+      phaseFraction: currentPhase / circle.family.phasePeriod } : null;
   }
 
   // ---------------------------------------------------------------------
@@ -1351,10 +1370,8 @@
       context.lineTo(x + w + 1, y0);
       context.stroke();
     });
-    controls.analysisHint.textContent =
-      "Bars: current Cayley curvatures κₙ = 2 tan(φₙ/2). Ticks: the initial state. " +
-      (exactCircleForPose() ? "On this critical circle the curvature profile travels in phase."
-        : "The hierarchy preserves E₁, E₂ and μ.");
+    controls.analysisHint.textContent = "Bars show the current pose. Ticks mark the initial pose.";
+    element("plotTheory").textContent = "The signed turning angle φₙ gives the Cayley curvature κₙ = 2 tan(φₙ/2). On an elliptic critical circle the first flow translates this profile in phase.";
   }
 
   function marchingSquares(context, fn, range, toScreen, resolution = 96) {
@@ -1429,7 +1446,7 @@
     context.fillText(`±${range.toFixed(2)}`, width - 6, height - 5);
 
     const diagnostics = lastDiagnostics || model.diagnostics();
-    const critical = diagnostics.criticality < 1e-6;
+    const critical = Boolean(exactCircleForPose()) || diagnostics.criticality < 1e-6;
     const recurrence = Mathematics.recurrenceDiagnostics(
       model.curvatures,
       model.torsionAngle,
@@ -1462,11 +1479,8 @@
       context.arc(x, y, index === 0 ? 3.4 : 2.4, 0, 2 * Math.PI);
       context.fill();
     }
-    controls.analysisHint.textContent = critical
-      ? "Critical: every pair (κₙ, κₙ₊₁) lies on the QRT biquadric " +
-        "(1 + x²/4)(1 + y²/4) − (λ/4)xy = J with λ = 2cos μ + E₂/N."
-      : "Not critical: the pairs (κₙ, κₙ₊₁) scatter off the QRT level curve (dashed). " +
-        "Load or generate a critical circle to see them lie on it.";
+    controls.analysisHint.textContent = critical ? "Curvature pairs on the critical level curve." : "Curvature pairs and the reference level curve.";
+    element("plotTheory").textContent = "At criticality, every pair lies on (1 + x²/4)(1 + y²/4) − (λ/4)xy = J, where λ = 2 cos μ + E₂/N.";
   }
 
   function closingCurve(n, winding) {
@@ -1479,17 +1493,37 @@
 
   function drawClosing() {
     const { context, width, height } = prepareCanvas();
-    const n = Number(controls.labN.value);
-    const winding = Number(controls.labWinding.value);
+    const preview = element("closingSource").value === "lab";
+    const branch = preview ? { n: Number(controls.labN.value), m: Number(controls.labWinding.value),
+      j: Number(controls.labLevel.value), mirror: controls.labMirror.checked } : currentBranch();
     context.fillStyle = plotColours.text;
-    if (!(winding >= 3) || 2 * winding >= n) {
+    if (!branch) {
       context.textAlign = "center";
-      context.fillText("Right-angle circles: k = sin(2πj/N), μ = π/2.", width / 2, height / 2);
-      controls.analysisHint.textContent =
-        "For m = N/2 the curvature satisfies κₙ₊₂ = −κₙ and the circles close at " +
-        "k = sin(2πj/N), 1 ≤ j < N/4. Choose m < N/2 in the Model lab to see Θ(k).";
+      context.fillText("No elliptic branch on this pose", width / 2, height / 2);
+      controls.analysisHint.textContent = "Choose Model lab preview to explore another branch.";
+      element("plotTheory").textContent = "Closing angles classify elliptic critical circles by winding and closing index.";
       return;
     }
+    const { n, m: winding, j: active } = branch;
+    controls.analysisHint.textContent = `N = ${n} · m = ${winding} · j = ${active}${branch.mirror ? " · mirror" : ""}`;
+    if (2 * winding === n) {
+      const left = 24, right = width - 24, y = height / 2;
+      context.strokeStyle = plotColours.axis;
+      context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke();
+      context.textAlign = "center";
+      const levels = Families.closingLevelCount(n, winding);
+      for (let j = 1; j <= levels; ++j) {
+        const k = Math.sin(2 * Math.PI * j / n);
+        context.fillStyle = j === active ? plotColours.amber : plotColours.ink;
+        context.beginPath(); context.arc(left + k * (right - left), y, j === active ? 4 : 3, 0, 2 * Math.PI); context.fill();
+      }
+      context.fillStyle = plotColours.text;
+      context.fillText("k = 0", left, y + 18); context.fillText("1", right, y + 18);
+      controls.analysisHint.textContent += ` · k = ${Math.sin(2 * Math.PI * active / n).toFixed(4)}`;
+      element("plotTheory").textContent = "At right-angle torsion (μ = π/2), the closed branches have discrete moduli k = sin(2πj/N), with 1 ≤ j < N/4.";
+      return;
+    }
+    element("plotTheory").textContent = "The frame monodromy rotates around the conserved axis. Its angle decreases from 0 to −mπ. Each crossing of −2πj gives a closed elliptic branch.";
     let curve;
     try {
       curve = closingCurve(n, winding);
@@ -1535,8 +1569,6 @@
     });
     context.stroke();
     context.lineWidth = 1;
-    const active = !poseEdit && currentCircle && currentCircle.n === n &&
-      currentCircle.family.winding === winding ? currentCircle.level : 0;
     roots.forEach((k, index) => {
       const [x, y] = toScreen(k, -2 * Math.PI * (index + 1));
       context.fillStyle = index + 1 === active ? plotColours.amber : plotColours.ink;
@@ -1549,14 +1581,11 @@
     context.fillText(`Θ(k), N = ${n}, m = ${winding}`, left + 4, bottom - 5);
     context.textAlign = "right";
     context.fillText(`k → ${kMax.toFixed(3)} (c = 1)`, right, height - 5);
-    controls.analysisHint.textContent =
-      "Closing angle of the frame monodromy about the conserved axis. It decreases " +
-      "strictly from 0 to −mπ; each crossing of −2πj is a closed critical circle " +
-      `(${roots.length} for this N and m). The highlighted dot is the current model.`;
+
   }
 
   function drawAnalysis() {
-    if (!model || element("analysisPanel").hidden) return;
+    if (!model || !analysisVisible() || element("analysisView").value !== "overview") return;
     if (analysisMode === "portrait") drawPortrait();
     else if (analysisMode === "closing") drawClosing();
     else drawProfile();
@@ -1564,6 +1593,7 @@
 
   function setAnalysisMode(mode) {
     analysisMode = mode;
+    element("closingSourceControl").hidden = mode !== "closing";
     Object.entries(controls.analysisButtons).forEach(([key, button]) => {
       button.classList.toggle("active", key === mode);
       button.setAttribute("aria-selected", String(key === mode));
@@ -1855,10 +1885,9 @@
     try {
       setRunning(false);
       model = new Mathematics.Model(data);
-      fibrePreset = options.fibrePreset ? { ...options.fibrePreset, q: model.curvatures } : null;
       element("compareField").options[1].disabled = model.sign === 1;
       if (model.sign === 1) element("compareField").value = "hierarchy";
-      element("flowComparison").textContent = "Apply both orders to copies of the same configuration.";
+      clearFlowComparison();
       poseEdit = "";
       initialPoseEdit = "";
       optimizer.reset();
@@ -2627,8 +2656,27 @@
 
   const studioTabs = Array.from(element("studioTabs").querySelectorAll('[role="tab"]'))
     .filter((tab) => !tab.hidden);
+  let restoreConfiguration = false;
+
+  function refreshAnalysisLocation() {
+    if (!analysisVisible()) {
+      optimizer.pause();
+      return;
+    }
+    drawAnalysis();
+    optimizer.resize();
+    updateResearchPanels();
+  }
+
+  function returnAnalysisToSidebar(restoreDock) {
+    analysisPanel.append(analysisWorkspace);
+    viewportAnalysis.hidden = true;
+    viewportAnalysisToggle.setAttribute("aria-expanded", "false");
+    if (restoreDock) configurationOverlay.show(restoreConfiguration);
+  }
 
   function selectStudioTab(nextTab) {
+    if (nextTab.id === "analysisTab" && !viewportAnalysis.hidden) returnAnalysisToSidebar(true);
     for (const tab of studioTabs) {
       const selected = tab === nextTab;
       tab.setAttribute("aria-selected", String(selected));
@@ -2636,14 +2684,31 @@
       element(tab.getAttribute("aria-controls")).hidden = !selected;
     }
     nextTab.closest(".panel").scrollTop = 0;
-    if (nextTab.id === "analysisTab") {
-      drawAnalysis();
-      optimizer.resize();
-      updateResearchPanels();
-    } else {
-      optimizer.pause();
-    }
+    refreshAnalysisLocation();
   }
+
+  viewportAnalysisToggle.addEventListener("click", () => {
+    if (viewportAnalysis.hidden) {
+      restoreConfiguration = configurationOverlay.visible;
+      configurationOverlay.show(false);
+      viewportAnalysis.append(analysisWorkspace);
+      viewportAnalysis.hidden = false;
+      viewportAnalysisToggle.setAttribute("aria-expanded", "true");
+      if (!analysisPanel.hidden) {
+        selectStudioTab(element("motionTab"));
+        return;
+      }
+    } else {
+      returnAnalysisToSidebar(true);
+    }
+    refreshAnalysisLocation();
+  });
+  element("toggleConfiguration").addEventListener("click", () => {
+    if (!viewportAnalysis.hidden) {
+      returnAnalysisToSidebar(false);
+      refreshAnalysisLocation();
+    }
+  });
 
   for (const [index, tab] of studioTabs.entries()) {
     tab.addEventListener("click", () => selectStudioTab(tab));
@@ -2719,30 +2784,60 @@
     toast("The initial configuration was restored.");
   }
 
-  element("fibreSection").addEventListener("toggle", updateFibreTools);
-  element("toggleConfiguration").addEventListener("click", updateFibreTools);
-  for (const id of ["axialSection", "continuumSection", "hessianSection"]) {
-    element(id).addEventListener("toggle", updateResearchPanels);
+  element("analysisView").addEventListener("change", () => {
+    const view = element("analysisView").value;
+    for (const section of analysisWorkspace.querySelectorAll("[data-analysis-view]")) {
+      section.hidden = section.dataset.analysisView !== view;
+    }
+    if (view !== "optimisation") optimizer.pause();
+    else optimizer.resize();
+    drawAnalysis();
+    updateResearchPanels();
+  });
+  element("closingSource").addEventListener("change", drawAnalysis);
+  const theoryToggle = element("analysisTheory");
+  try { theoryToggle.checked = localStorage.getItem("kaleidocycle.analysis.theory") === "on"; } catch {}
+  function showTheoryNotes() {
+    analysisWorkspace.classList.toggle("show-theory", theoryToggle.checked);
   }
+  theoryToggle.addEventListener("change", () => {
+    showTheoryNotes();
+    try { localStorage.setItem("kaleidocycle.analysis.theory", theoryToggle.checked ? "on" : "off"); } catch {}
+  });
+  showTheoryNotes();
   element("showConservedAxis").addEventListener("change", updateConservedAxis);
+  function clearFlowComparison(message = "") {
+    comparedConfiguration = null;
+    element("flowComparisonResults").hidden = true;
+    element("flowComparison").textContent = message;
+  }
+  element("compareField").addEventListener("change", () => clearFlowComparison());
   element("compareFlows").addEventListener("click", () => {
     if (!model) return;
+    setRunning(false);
+    optimizer.pause();
     const kind = element("compareField").value;
     const label = kind === "hierarchy" ? "X(2)" : "X(−1)";
-    const readout = element("flowComparison");
     try {
       const result = model.compareFlowComposition(kind);
       const show = (x) => Number.isFinite(x) ? x.toExponential(2) : "—";
-      readout.textContent = [
-        `Snapshot at t = ${metric(model.flowTime)}. X(1) for ${show(result.times[0])}, ${label} for ${show(result.times[1])}.`,
-        `Endpoint difference ‖Δκ‖ = ${show(result.endpointError)}. Speeds ‖X(1)‖ = ${show(result.speeds[0])} and ‖${label}‖ = ${show(result.speeds[1])}.`,
-        `Relative component of ${label} transverse to X(1): ${show(result.relativeTransverse)} (zero for proportional fields).`,
-        `Third spectral integral I₃ = ${metric(result.initialIntegral)}. Maximum drift over the two compositions: ${show(result.integralDrift)}.`,
-        `Smallest angular margin to a fold: ${metric(result.foldMargin)} rad. Its lower bound from the conserved E₁ is ${show(result.energyBound)} rad.`,
-      ].join("\n");
-    } catch (error) {
-      readout.textContent = error.message;
-    }
+      element("compareEndpoint").textContent = show(result.endpointError);
+      element("compareDrift").textContent = show(result.integralDrift);
+      const values = [
+        ["X(1) speed", show(result.speeds[0])], [label + " speed", show(result.speeds[1])],
+        ["Transverse fraction", show(result.relativeTransverse)], ["Initial I₃", metric(result.initialIntegral)],
+        ["Fold margin (rad)", metric(result.foldMargin)], ["Lower bound (rad)", show(result.energyBound)],
+      ];
+      element("compareNumbers").replaceChildren(...values.map(([name, value]) => {
+        const row = document.createElement("div");
+        const dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = name; dd.textContent = value; row.append(dt, dd);
+        return row;
+      }));
+      comparedConfiguration = model.configuration;
+      element("flowComparison").textContent = "Current pose · t = " + metric(model.flowTime);
+      element("flowComparisonResults").hidden = false;
+    } catch (error) { clearFlowComparison(error.message); }
   });
 
   controls.play.addEventListener("click", () => setRunning(!running));

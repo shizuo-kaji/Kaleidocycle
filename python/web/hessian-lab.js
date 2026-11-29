@@ -203,64 +203,84 @@
     });
   }
 
-  function create({ container, getCircle, getState }) {
+  function create({ container, getCircle, getState, onMeasure }) {
     container.innerHTML = `
-      <p class="hint" data-h="available"></p>
-      <button type="button" class="ghost-button" data-h="measure">Measure Hessian at this pose</button>
-      <p class="hint" data-h="status" role="status"></p>
+      <p class="hint" data-h="unavailable" hidden>Select an elliptic critical circle with 7–60 hinges.</p>
+      <button type="button" class="ghost-button" data-h="measure">Measure this pose</button>
+      <p class="hint" data-h="status" role="status" hidden></p>
       <div data-h="result" hidden>
-        <p class="hint" data-h="inertia"></p>
+        <dl class="analysis-values" aria-label="Eigenvalue counts">
+          <div><dt>Positive modes</dt><dd data-h="positive"></dd></div>
+          <div><dt>Negative modes</dt><dd data-h="negative"></dd></div>
+          <div><dt>Zero modes</dt><dd data-h="zero"></dd></div>
+        </dl>
         <label class="control"><span class="label-line">Eigenmode <strong data-h="modeLabel"></strong></span>
           <input type="range" min="1" max="1" step="1" value="1" data-h="mode"></label>
-        <p class="hint" data-h="value"></p>
+        <dl class="analysis-values">
+          <div><dt>Eigenvalue λ</dt><dd data-h="value"></dd></div>
+          <div><dt>Torsion response</dt><dd data-h="response"></dd></div>
+        </dl>
         <canvas data-h="profile" role="img" aria-label="Signed hinge tilts of the selected eigenmode"
           style="width:100%;height:154px;display:block"></canvas>
-        <p class="hint">Signed hinge tilts δBᵢ·Tᵢ (solid green) and δBᵢ·Nᵢ (dashed blue) for a unit tangent vector.</p>
+        <p class="hint">Solid green δB·T · dashed blue δB·N</p>
+        <details class="theory-note"><summary>Constrained Hessian</summary>
+          <p>The spectrum measures second-order torsion change on the closed design space after removing rigid rotations. The phase direction has zero eigenvalue.</p>
+          <dl class="analysis-values">
+            <div><dt>Expected (+, −, 0)</dt><dd data-h="expected"></dd></div>
+            <div><dt>Stationarity residual</dt><dd data-h="residual"></dd></div>
+            <div><dt>Zero threshold</dt><dd data-h="cutoff"></dd></div>
+          </dl>
+        </details>
       </div>`;
     const ui = Object.fromEntries([...container.querySelectorAll('[data-h]')].map(el => [el.dataset.h, el]));
-    let snapshot = null;
+    let measurement = null, previousModel = null, previousConfiguration = null, previousCircle = null;
     function renderMode() {
-      if (!snapshot) return;
-      const index = Number(ui.mode.value) - 1, { modes, cutoff } = snapshot.measurement;
+      if (!measurement) return;
+      const index = Number(ui.mode.value) - 1, { modes, cutoff } = measurement;
       const mode = modes[index];
-      const sign = Math.abs(mode.value) <= cutoff ? 'Phase direction (numerical zero)'
-        : mode.value > 0 ? 'Increasing torsion to second order' : 'Decreasing torsion to second order';
       ui.modeLabel.textContent = (index + 1) + ' / ' + modes.length;
-      ui.value.textContent = 'λ = ' + mode.value.toPrecision(6) + ' · ' + sign + '.';
+      ui.value.textContent = Number(mode.value.toPrecision(5)).toString();
+      ui.response.textContent = Math.abs(mode.value) <= cutoff ? 'Phase direction'
+        : mode.value > 0 ? 'Increases' : 'Decreases';
       drawMode(ui.profile, mode.profile);
     }
     function refresh() {
       const circle = getCircle(), state = getState(), model = state?.model ?? state;
       const available = Boolean(circle && model && circle.n >= 7 && circle.n <= dimensionLimit);
       ui.measure.disabled = !available;
-      ui.available.textContent = available
-        ? 'Hess μ on the tangent space of closed configurations, with the three rigid rotations removed.'
-        : 'Load a regular elliptic critical circle with 7–60 hinges to measure its torsion Hessian.';
-      if (snapshot && (circle !== snapshot.circle || model !== snapshot.model)) {
-        snapshot = null; ui.result.hidden = true; ui.status.textContent = '';
-      } else if (snapshot) {
-        ui.status.textContent = snapshot.configuration === model.configuration ? ''
-          : 'Showing the last measured pose. Measure again to update the eigenmodes.';
+      ui.unavailable.hidden = available;
+      if (previousModel !== model || previousCircle !== circle || previousConfiguration !== model?.configuration) {
+        measurement = null;
+        ui.result.hidden = true;
+        ui.status.hidden = true;
+        ui.status.textContent = '';
+        previousModel = model;
+        previousCircle = circle;
+        previousConfiguration = model?.configuration;
       }
     }
     ui.mode.addEventListener('input', renderMode);
     ui.measure.addEventListener('click', () => {
+      onMeasure?.();
+      refresh();
       const circle = getCircle(), state = getState(), model = state?.model ?? state;
-      if (!circle || !model) return;
+      if (!circle || !model || ui.measure.disabled) return;
       try {
-        const measurement = measure(model);
-        snapshot = { measurement, circle, model, configuration: model.configuration };
+        measurement = measure(model);
         ui.status.textContent = '';
+        ui.status.hidden = true;
         ui.result.hidden = false;
         const { modes, inertia, stationarityError, cutoff } = measurement;
-        ui.inertia.textContent = 'Measured (+, −, 0) = (' + inertia.join(', ') + '). The theorem gives (' +
-          circle.inertia.join(', ') + '). Stationarity residual ' + stationarityError.toExponential(1) +
-          ' · zero threshold ' + cutoff.toExponential(1) + '.';
+        [ui.positive.textContent, ui.negative.textContent, ui.zero.textContent] = inertia;
+        ui.expected.textContent = circle.inertia.join(', ');
+        ui.residual.textContent = stationarityError.toExponential(1);
+        ui.cutoff.textContent = cutoff.toExponential(1);
         ui.mode.max = modes.length;
         ui.mode.value = Math.abs(modes[0].value) > Math.abs(modes.at(-1).value) ? 1 : modes.length;
         renderMode();
       } catch (error) {
-        snapshot = null; ui.result.hidden = true; ui.status.textContent = error.message;
+        measurement = null; ui.result.hidden = true;
+        ui.status.textContent = error.message; ui.status.hidden = false;
       }
     });
     refresh();

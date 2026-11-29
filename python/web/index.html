@@ -156,20 +156,31 @@
       box-shadow: 0 5px 26px #050a073b; backdrop-filter: blur(12px);
       pointer-events: auto;
     }
-    .configuration-dock:has(#configurationOverlay[hidden]) { width: auto; }
-    #toggleConfiguration {
+    .configuration-dock:has(#configurationOverlay[hidden]):has(#viewportAnalysis[hidden]) { width: auto; }
+    .configuration-dock:has(#viewportAnalysis:not([hidden])) { width: min(350px, calc(100% - 52px)); max-height: min(560px, 100%); }
+    .dock-switches { display: flex; flex: none; }
+    .dock-switches button {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      flex: none; width: 100%; padding: 9px 12px; border: 0; border-radius: 13px;
+      flex: 1 0 auto; padding: 9px 12px; border: 0; border-radius: 13px;
       color: var(--ink); background: transparent; font-size: 12px; font-weight: 600; cursor: pointer;
     }
-    #toggleConfiguration:hover { background: var(--surface-hover); }
-    #toggleConfiguration::after {
+    .dock-switches button:hover { background: var(--surface-hover); }
+    .dock-switches button[aria-expanded="true"] { color: var(--mint); }
+    .dock-switches button::after {
       content: ''; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1px 1px 0;
       transform: translateY(2px) rotate(225deg);
     }
-    #toggleConfiguration[aria-expanded="true"]::after { transform: translateY(-2px) rotate(45deg); }
-    #configurationOverlay { padding: 0 12px 3px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    .dock-switches button[aria-expanded="true"]::after { transform: translateY(-2px) rotate(45deg); }
+    #configurationOverlay, #viewportAnalysis { padding: 0 12px 3px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    #viewportAnalysis .card { padding: 10px 0; margin: 0; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+    #viewportAnalysis .analysis-toolbar { margin: 2px 0 9px; }
     #configurationSummary { margin: 0 0 5px; color: var(--mint); font-size: 11px; font-weight: 550; }
+    .mobility-metrics {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 9px;
+    }
+    .mobility-metrics dt { color: var(--muted); font-size: 11px; }
+    .mobility-metrics dd { margin: 1px 0 0; font-size: 21px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .mobility-metrics small { color: var(--muted); font-size: 10px; font-weight: 500; }
     #configurationPlot {
       display: block; width: 100%; max-height: 128px; border-radius: 7px;
       background: #0c1510; color: var(--mint); user-select: none;
@@ -190,10 +201,11 @@
     #configurationSheet { height: 27px; font-size: 11px; }
     #configurationFeedback { color: var(--amber); font-size: 11px; }
     #configurationFeedback:empty { display: none; }
-    #configurationOverlay #fibreSection { margin-top: 6px; border-top: 1px solid var(--line); border-bottom: 0; }
-    #configurationOverlay #fibreSection > summary {
-      padding: 7px 0; color: var(--muted); font-size: 11px; font-weight: 500;
-    }
+    #mobilityDetails { margin-top: 6px; border-top: 1px solid var(--line); }
+    #mobilityDetails summary { padding: 6px 0; color: var(--muted); font-size: 11px; cursor: pointer; }
+    #mobilityDetails dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; margin: 0 0 6px; font-size: 11px; }
+    #mobilityDetails dt { color: var(--muted); }
+    #mobilityDetails dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
     .pill {
       min-height: 29px;
       display: inline-flex;
@@ -422,7 +434,19 @@
     }
     details.print-fit[open] summary { margin-bottom: 8px; }
     .print-grid { row-gap: 10px; }
-    #flowComparison { white-space: pre-line; }
+    .analysis-toolbar { display: flex; align-items: end; gap: 12px; margin: 0 0 12px; }
+    .analysis-toolbar > label:first-child { flex: 1; min-width: 0; }
+    .analysis-toolbar .theory-switch { display: flex; align-items: center; gap: 5px; min-height: 36px; color: var(--muted); font-size: 12px; cursor: pointer; }
+    .theory-switch input { accent-color: var(--mint); }
+    .analysis-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 14px; margin: 10px 0; }
+    .analysis-values dt { color: var(--muted); font-size: 11px; }
+    .analysis-values dd { margin: 3px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .analysis-values > div { min-width: 0; }
+    #analysisWorkspace:not(.show-theory) .theory-note { display: none; }
+    #analysisWorkspace .theory-note, #analysisWorkspace .analysis-detail { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 7px; font-size: 12px; }
+    #analysisWorkspace .theory-note summary, #analysisWorkspace .analysis-detail summary { color: var(--muted); font-size: 11px; cursor: pointer; }
+    #analysisWorkspace .theory-note p { margin: 7px 0 0; color: var(--muted); line-height: 1.45; }
+    #analysisWorkspace .hint:empty { display: none; }
 
     .button-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
     .button-grid.three { grid-template-columns: 1.3fr 1fr 1fr; }
@@ -600,7 +624,7 @@
 
     @media (max-width: 1180px) {
       .gesture-hint { top: auto; bottom: 62px; max-width: calc(100% - 48px); text-align: center; }
-      .viewport-readouts:has(#configurationOverlay:not([hidden])) ~ .gesture-hint { opacity: 0; }
+      .viewport-readouts:has(.dock-switches button[aria-expanded="true"]) ~ .gesture-hint { opacity: 0; }
     }
 
     @media (max-width: 840px) {
@@ -660,11 +684,22 @@
 
       <div class="viewport-readouts">
         <div class="configuration-dock">
-          <button type="button" id="toggleConfiguration" aria-expanded="false" aria-controls="configurationOverlay">Configuration space</button>
+          <div class="dock-switches" role="group" aria-label="Viewport panels">
+            <button type="button" id="toggleConfiguration" aria-expanded="false" aria-controls="configurationOverlay">Configuration space</button>
+            <button type="button" id="toggleViewportAnalysis" aria-expanded="false" aria-controls="viewportAnalysis">Analysis</button>
+          </div>
           <section id="configurationOverlay" aria-labelledby="toggleConfiguration" hidden>
+            <dl class="mobility-metrics">
+              <div title="Degrees of freedom at fixed torsion, modulo rigid motion">
+                <dt>Mobility</dt><dd><span id="configurationMobility">—</span> <small>DOF</small></dd>
+              </div>
+              <div title="Independent directions among the first two mKdV flows">
+                <dt>Flow directions</dt><dd id="configurationFlowDirections">—</dd>
+              </div>
+            </dl>
             <h2 id="configurationSummary"></h2>
             <label id="configurationSheetControl" hidden>Sheet <select id="configurationSheet"></select></label>
-            <svg id="configurationPlot" viewBox="0 0 220 124" role="group" aria-labelledby="configurationSummary" aria-describedby="configurationInstructions" hidden>
+            <svg id="configurationPlot" viewBox="0 0 220 124" role="group" aria-labelledby="configurationSummary" aria-describedby="configurationInstructions configurationDescription" hidden>
               <g id="configurationAxes"></g>
               <path id="configurationTrail"></path>
               <circle id="configurationMarker" r="4.5" visibility="hidden"></circle>
@@ -674,13 +709,17 @@
               <button type="button" class="ghost-button" id="configurationRecentre" hidden>Recentre here</button>
             </div>
             <p id="configurationDescription" class="hint"></p>
-            <p id="configurationInstructions" class="hint" hidden>Click the plot or use its arrow keys to move.</p>
+            <p id="configurationInstructions" class="hint" hidden>Select a point or use the arrow keys.</p>
             <p id="configurationFeedback" role="status"></p>
-            <details class="motion-options" id="fibreSection">
-              <summary>Mobility &amp; K7/K8 examples</summary>
-              <div id="fibreLab"></div>
+            <details id="mobilityDetails">
+              <summary>Measurement details</summary>
+              <dl>
+                <dt title="Infinitesimal degrees of freedom after removing rigid rotations">Linearised DOF</dt><dd id="configurationLinearised">—</dd>
+                <dt title="Rank of the hinge constraints / number of constraints">Constraint rank</dt><dd id="configurationRank">—</dd>
+              </dl>
             </details>
           </section>
+          <section id="viewportAnalysis" aria-labelledby="toggleViewportAnalysis" hidden></section>
         </div>
         <div class="status-rack" aria-live="polite">
           <div class="pill"><span class="signal"></span><strong id="cycleStatus">Loading</strong></div>
@@ -834,89 +873,122 @@
       </div>
 
       <div id="analysisPanel" role="tabpanel" aria-labelledby="analysisTab" tabindex="0" hidden>
-        <section class="card" aria-labelledby="optimizerTitle">
-          <div class="card-title">
-            <h3 id="optimizerTitle">Shape optimisation</h3>
-            <span id="optimizerStatus" role="status">Ready</span>
-          </div>
-          <div class="field-grid optimizer-fields">
-            <label><span class="label-line">Objective</span>
-              <select id="optimizerObjective">
-                <option value="e1">E₁ · Bending at fixed μ</option>
-                <option value="design-e1">E₁ · Bending with variable μ</option>
-                <option value="bending">Quadratic bending Σφ²</option>
-                <option value="e2">E₂ · Second Hamiltonian</option>
-                <option value="torsion">Torsion μ (rad)</option>
+        <div id="analysisWorkspace">
+          <div class="analysis-toolbar">
+            <label><span class="label-line">Analysis view</span>
+              <select id="analysisView">
+                <option value="overview">Overview</option>
+                <option value="optimisation">Shape optimisation</option>
+                <option value="hessian">Hessian modes</option>
+                <option value="axis">Axis &amp; braid</option>
+                <option value="continuum">Continuum limit</option>
+                <option value="flows">Commuting flows</option>
               </select>
             </label>
-            <label><span class="label-line">Direction</span>
-              <select id="optimizerDirection">
-                <option value="min">Minimise</option>
-                <option value="max">Maximise</option>
-              </select>
+            <label class="theory-switch"><input type="checkbox" id="analysisTheory">Theory notes</label>
+          </div>
+          <section class="card" data-analysis-view="optimisation" aria-labelledby="optimizerTitle" hidden>
+            <div class="card-title">
+              <h3 id="optimizerTitle">Shape optimisation</h3>
+              <span id="optimizerStatus" role="status">Ready</span>
+            </div>
+            <div class="field-grid optimizer-fields">
+              <label><span class="label-line">Objective</span>
+                <select id="optimizerObjective">
+                  <option value="e1">E₁ · Bending at fixed μ</option>
+                  <option value="design-e1">E₁ · Bending with variable μ</option>
+                  <option value="bending">Quadratic bending Σφ²</option>
+                  <option value="e2">E₂ · Second Hamiltonian</option>
+                  <option value="torsion">Torsion μ (rad)</option>
+                </select>
+              </label>
+              <label><span class="label-line">Direction</span>
+                <select id="optimizerDirection">
+                  <option value="min">Minimise</option>
+                  <option value="max">Maximise</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint" id="optimizerConstraint"></p>
+            <details class="theory-note"><summary>Energy and constraints</summary>
+              <p>The optimiser takes steps on the space of closed rings. Fixed μ keeps the motion within the current torsion fibre.</p>
+              <p id="energySelection" hidden></p>
+            </details>
+            <div class="button-grid control">
+              <button type="button" class="primary-button" id="optimizerRun" disabled>Start optimisation</button>
+              <button type="button" class="ghost-button" id="optimizerRestore" disabled>Restore start</button>
+            </div>
+            <div class="label-line optimizer-readout">
+              <span>Objective value <strong id="optimizerValue">—</strong></span>
+              <span>Steps <strong id="optimizerIterations">0</strong></span>
+            </div>
+            <canvas id="optimizerHistory" role="img" aria-label="Objective history by step" hidden></canvas>
+            <p class="hint" id="optimizerNote" hidden></p>
+          </section>
+          <section class="card" data-analysis-view="overview">
+            <div class="card-title"><h3>Plots</h3><span id="analysisTag">Live</span></div>
+            <div class="segmented three" role="tablist" aria-label="Analysis view">
+              <button id="analysisProfile" class="active" role="tab" aria-selected="true">Curvature</button>
+              <button id="analysisPortrait" role="tab" aria-selected="false">Phase plane</button>
+              <button id="analysisClosing" role="tab" aria-selected="false">Closing Θ(k)</button>
+            </div>
+            <label id="closingSourceControl" class="control" hidden><span class="label-line">Branch</span>
+              <select id="closingSource"><option value="current">Current model</option><option value="lab">Model lab preview</option></select>
             </label>
-          </div>
-          <p class="hint" id="optimizerConstraint"></p>
-          <p class="hint" id="energySelection" hidden></p>
-          <div class="button-grid control">
-            <button type="button" class="primary-button" id="optimizerRun" disabled>Start optimisation</button>
-            <button type="button" class="ghost-button" id="optimizerRestore" disabled>Restore start</button>
-          </div>
-          <div class="label-line optimizer-readout">
-            <span>Objective value <strong id="optimizerValue">—</strong></span>
-            <span>Steps <strong id="optimizerIterations">0</strong></span>
-          </div>
-          <canvas id="optimizerHistory" role="img" aria-label="Objective history by step" hidden></canvas>
-          <p class="hint" id="optimizerNote" hidden></p>
-        </section>
-        <section class="card">
-          <div class="card-title"><h3>Plots</h3><span id="analysisTag">Live</span></div>
-          <div class="segmented three" role="tablist" aria-label="Analysis view">
-            <button id="analysisProfile" class="active" role="tab" aria-selected="true">Curvature</button>
-            <button id="analysisPortrait" role="tab" aria-selected="false">Phase plane</button>
-            <button id="analysisClosing" role="tab" aria-selected="false">Closing Θ(k)</button>
-          </div>
-          <canvas id="analysisCanvas" aria-label="Analysis plot"></canvas>
-          <p class="hint" id="analysisHint"></p>
-        </section>
+            <canvas id="analysisCanvas" aria-label="Analysis plot"></canvas>
+            <p class="hint" id="analysisHint"></p>
+            <details class="theory-note"><summary>About this plot</summary><p id="plotTheory"></p></details>
+          </section>
 
-        <section class="card">
-          <div class="card-title"><h3>Diagnostics</h3><span>Live</span></div>
-          <div class="metrics">
-            <div class="metric"><span>Closure error</span><strong id="metricClosure">—</strong></div>
-            <div class="metric"><span>Monodromy error</span><strong id="metricMonodromy">—</strong></div>
-            <div class="metric"><span>Hamiltonian E₁</span><strong id="metricE1">—</strong></div>
-            <div class="metric"><span>Hamiltonian E₂</span><strong id="metricE2">—</strong></div>
-            <div class="metric" title="Gauss writhe; undefined at self-contact"><span class="math-label">Wr</span><strong id="metricWr">—</strong></div>
-            <div class="metric" title="Normalised self-linking SL = Wr + Nμ/(2π); 2·SL is the number of half-twists. Half-integer for anti-oriented cycles; undefined at self-contact"><span class="math-label">SL = Wr + Nμ/2π</span><strong id="metricLk">—</strong></div>
-            <div class="metric" title="Torsion angle as a multiple of π"><span class="math-label">μ / π</span><strong id="metricTorsion">—</strong></div>
-            <div class="metric" title="Relative residual of the stationary recurrence D(κₙ₋₁ + κₙ₊₁) = λκₙ with λ = 2cos μ + E₂/N; zero exactly at torsion-critical configurations"><span>Criticality</span><strong id="metricCritical">—</strong></div>
-          </div>
-        </section>
-        <details class="motion-options" id="hessianSection">
-          <summary>Torsion Hessian &amp; eigenmodes</summary>
-          <div id="hessianLab"></div>
-        </details>
-        <details class="motion-options" id="axialSection">
-          <summary>Conserved axis &amp; closed braids</summary>
-          <label class="switch-row control"><span>Show conserved axis in 3D</span><input id="showConservedAxis" type="checkbox" disabled></label>
-          <div id="axialLab"></div>
-        </details>
-        <details class="motion-options" id="continuumSection">
-          <summary>Continuum limit</summary>
-          <div id="continuumLab"></div>
-        </details>
-        <details class="motion-options" id="hierarchySection">
-          <summary>Commuting flows &amp; invariants</summary>
-          <label class="control"><span class="label-line">Compose with X(1)</span>
-            <select id="compareField">
-              <option value="hierarchy">X(2) · Second mKdV flow</option>
-              <option value="sine-gordon">X(−1) · Sine–Gordon</option>
-            </select>
-          </label>
-          <button class="ghost-button control" id="compareFlows">Compare both orders from this pose</button>
-          <p class="hint" id="flowComparison" role="status">Apply both orders to copies of the same configuration.</p>
-        </details>
+          <section class="card" data-analysis-view="overview">
+            <div class="card-title"><h3>Diagnostics</h3><span>Live</span></div>
+            <div class="metrics">
+              <div class="metric"><span>Closure error</span><strong id="metricClosure">—</strong></div>
+              <div class="metric"><span>Monodromy error</span><strong id="metricMonodromy">—</strong></div>
+              <div class="metric"><span>Hamiltonian E₁</span><strong id="metricE1">—</strong></div>
+              <div class="metric"><span>Hamiltonian E₂</span><strong id="metricE2">—</strong></div>
+              <div class="metric" title="Gauss writhe; undefined at self-contact"><span class="math-label">Wr</span><strong id="metricWr">—</strong></div>
+              <div class="metric"><span class="math-label">Self-linking SL</span><strong id="metricLk">—</strong></div>
+              <div class="metric" title="Torsion angle as a multiple of π"><span class="math-label">μ / π</span><strong id="metricTorsion">—</strong></div>
+              <div class="metric"><span>Criticality residual</span><strong id="metricCritical">—</strong></div>
+            </div>
+            <details class="theory-note"><summary>Invariants and criticality</summary>
+              <p>The hierarchy conserves E₁, E₂ and μ. The criticality residual tests the stationary curvature recurrence. Self-linking is SL = Wr + Nμ/(2π) for a ribbon with disjoint centre-line strands.</p>
+            </details>
+          </section>
+          <section class="card" data-analysis-view="hessian" id="hessianSection" aria-label="Hessian modes" hidden>
+            <div id="hessianLab"></div>
+          </section>
+          <section class="card" data-analysis-view="axis" id="axialSection" aria-label="Axis and braid" hidden>
+            <label class="switch-row"><span>Show axis in 3D</span><input id="showConservedAxis" type="checkbox" disabled></label>
+            <div id="axialLab"></div>
+          </section>
+          <section class="card" data-analysis-view="continuum" id="continuumSection" aria-label="Continuum limit" hidden>
+            <div id="continuumLab"></div>
+          </section>
+          <section class="card" data-analysis-view="flows" id="hierarchySection" aria-label="Commuting flows" hidden>
+            <label><span class="label-line">Compose with X(1)</span>
+              <select id="compareField">
+                <option value="hierarchy">X(2) · Second mKdV flow</option>
+                <option value="sine-gordon">X(−1) · Sine–Gordon</option>
+              </select>
+            </label>
+            <button class="ghost-button control" id="compareFlows">Compare both orders</button>
+            <p class="hint" id="flowComparison" role="status"></p>
+            <div id="flowComparisonResults" hidden>
+              <dl class="analysis-values">
+                <div><dt>Endpoint error ‖Δκ‖</dt><dd id="compareEndpoint"></dd></div>
+                <div><dt>Integral drift |ΔI₃|</dt><dd id="compareDrift"></dd></div>
+              </dl>
+              <details class="analysis-detail"><summary>Numerical details</summary>
+                <dl class="analysis-values" id="compareNumbers"></dl>
+              </details>
+            </div>
+            <details class="theory-note"><summary>Why compare the two orders?</summary>
+              <p>Commuting flows reach the same configuration after equal times in either order. Endpoint error and drift of the third spectral integral measure numerical agreement. The transverse component measures the independence of the two fields.</p>
+            </details>
+          </section>
+        </div>
       </div>
 
       <div id="printPanel" role="tabpanel" aria-labelledby="printTab" tabindex="0" hidden>
