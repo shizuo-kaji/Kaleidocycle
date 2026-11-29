@@ -7,7 +7,7 @@ constant-torsion kaleidocycles. It reconstructs the ring from Cayley curvature
 coordinates, evolves it with the integrable hierarchy and keeps direct edits on
 the closed-configuration locus.
 
-Studio opens on Möbius K9 in **Twisted ribbon** view.
+Studio opens on the minimum-torsion anti-oriented K9 in **Twisted ribbon** view. Both the positive mKdV and negative sine–Gordon flows are available.
 Choose or play a model at the top of the controls. **Motion** contains the
 flow settings, Model lab, shape editing and appearance. In **Analysis**,
 **Overview** shows the current plots and diagnostics. Use the **Analysis**

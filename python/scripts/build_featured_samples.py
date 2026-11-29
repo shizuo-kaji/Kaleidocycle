@@ -174,6 +174,20 @@ def build_critical_samples() -> None:
         ),
     )
 
+    _export_family(
+        "principal_k9_minimum",
+        principal_family(9),
+        level=1,
+        phase=0.3,
+        self_linking=1.5,
+        label="K9 · minimal anti-oriented",
+        description=(
+            "The nine-hinge principal family at minimum torsion (m = 3, j = 1). "
+            "Its anti-oriented closure supports the negative sine–Gordon hierarchy."
+        ),
+        extra={"web_default": True},
+    )
+
     large = principal_family(48)
     k_limit, c_limit = continuum_constants()
     _export_family(

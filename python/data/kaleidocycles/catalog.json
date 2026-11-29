@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "default": "mobius_k9_oriented",
+  "default": "principal_k9_minimum",
   "samples": [
     {
       "name": "analytic_k10_transverse_contact",
@@ -230,6 +230,14 @@
       "name": "principal_k7_minimum",
       "file": "principal_k7_minimum.json",
       "n": 7,
+      "oriented": false,
+      "kind": "critical",
+      "non_critical": false
+    },
+    {
+      "name": "principal_k9_minimum",
+      "file": "principal_k9_minimum.json",
+      "n": 9,
       "oriented": false,
       "kind": "critical",
       "non_critical": false
