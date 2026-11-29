@@ -7,6 +7,7 @@ constant-torsion kaleidocycles. It reconstructs the ring from Cayley curvature
 coordinates, evolves it with the integrable hierarchy and keeps direct edits on
 the closed-configuration locus.
 
+Studio opens on Möbius K9 in **Twisted ribbon** view.
 Choose or play a model at the top of the controls. **Motion** contains the
 flow settings, Model lab, shape editing and appearance. **Analysis** contains
 shape optimisation, plots and live diagnostics. **3D print** contains the fabrication settings
@@ -102,7 +103,7 @@ no optimisation:
 - **Torus knot.** The explicit oriented ring with `N = 3M` hinges and
   `M`-fold symmetry. Its centre line is the `(turns, M)` torus knot and its
   self-linking `M · turns` grows quadratically with `N`.
-  On loading this family, Studio fits the tetrahedra, twisted ribbon and edit
+  When Model lab generates this family, Studio fits the tetrahedra, twisted ribbon and edit
   handles to the initial pose. The half-width leaves clearance between
   non-neighbouring edges and accounts for the fold at each shared hinge.
   Use **Motion → Appearance → Ribbon half-width** to narrow it further.
@@ -190,7 +191,11 @@ Use the selector beneath **Kaleidocycle Studio** to switch between **Tetrahedra*
 **Twisted ribbon** and **Printable links**. Each ribbon link has constant width
 and twists from one hinge axis to the next. On an anti-oriented ring its two
 edges exchange sides after one circuit. **Ribbon half-width** sets the half-width
-in units of the centre-line edge length.
+in units of the centre-line edge length. Each library example opens with a
+width fitted to the size of the ring, the spacing between strands and the
+folds at its hinges. Contact examples retain a visible band. You can narrow
+or widen it under **Motion → Appearance**. The width stays fixed during
+playback and editing. Choosing an example fits the new pose afresh.
 
 The Appearance card can colour links along the ring, by curvature (a diverging
 map of `kappa[n]` at each hinge), alternately, or in one colour. **Remove rigid
@@ -282,8 +287,8 @@ K7–K9 Möbius configurations, a counterexample, an explicit theta solution and
 three generic samples, including the non-critical, anti-oriented K15 used in
 `IntegrableDeformations.ipynb`. The generic configurations were selected from
 many feasible seeds using separation, spatial extent and three-dimensionality,
-so they read as open rings instead of collapsed tangles. K15 is the default
-because it exposes a five-dimensional span of independent hierarchy motions.
+so they read as open rings instead of collapsed tangles. The generic K15 example
+exposes a five-dimensional span of independent hierarchy motions.
 
 Choose **Browse examples** at the top of the controls and select a topic.
 Expand a family or phenomenon to see its examples and previews of their

@@ -19,7 +19,7 @@ from kaleidocycle import (
 def test_repository_catalogue_is_named_and_loadable() -> None:
     catalogue = sample_catalogue()
 
-    assert catalogue["default"] == "generic_k15_noncritical"
+    assert catalogue["default"] == "mobius_k9_oriented"
     names = {entry["name"] for entry in catalogue["samples"]}
     assert {
         "generic_k8_nonoriented",

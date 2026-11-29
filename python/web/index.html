@@ -573,7 +573,7 @@
           <h1>Kaleidocycle Studio</h1>
           <select id="surfaceStyle" aria-label="Surface representation" title="Surface representation">
             <option value="tetrahedra">Tetrahedra</option>
-            <option value="ribbon">Twisted ribbon</option>
+            <option value="ribbon" selected>Twisted ribbon</option>
             <option value="print">Printable links</option>
           </select>
         </div>
@@ -741,7 +741,7 @@
           <label class="control">
             <span class="label-line"><span>Ribbon half-width</span><strong id="widthValue">0.70</strong></span>
             <input id="ribbonWidth" type="range" min="0.2" max="1.15" step="0.01" value="0.7">
-            <span class="hint" id="knotWidthHint" hidden>Fitted to the link spacing and hinge angles in the loaded pose.</span>
+            <span class="hint" id="ribbonWidthHint" hidden></span>
           </label>
           <label class="control">
             <span class="label-line"><span>Surface opacity</span><strong id="opacityValue">0.86</strong></span>

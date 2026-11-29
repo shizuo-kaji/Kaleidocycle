@@ -249,7 +249,7 @@
     checking: false,
     modelRef: null,
   };
-  let geometricSurface = "tetrahedra";
+  let geometricSurface = controls.surfaceStyle.value;
   let lastDisplay = null;
 
   let model;
@@ -296,7 +296,7 @@
     min: controls.ribbonWidth.min, max: controls.ribbonWidth.max,
     step: controls.ribbonWidth.step, value: controls.ribbonWidth.value,
   };
-  let knotWidthLimit = null;
+  let fittedWidth = false;
 
   // Display-only rotation that removes rigid drift (raw → displayed).
   let displayRotation = IDENTITY.slice();
@@ -586,7 +586,7 @@
       handle.userData.vertex = handleGroup.children.length;
       handleGroup.add(handle);
     }
-    const handleScale = knotWidthLimit === null ? 1
+    const handleScale = !fittedWidth ? 1
       : Math.min(1, 0.6 * width / handleGeometry.parameters.radius);
     handleGroup.children.forEach((handle, index) => {
       handle.position.copy(points[index]);
@@ -1690,7 +1690,7 @@
 
   function updateWidthLabel() {
     const width = Number(controls.ribbonWidth.value);
-    controls.widthValue.textContent = knotWidthLimit === null ? width.toFixed(2) : width.toPrecision(3);
+    controls.widthValue.textContent = fittedWidth ? width.toPrecision(3) : width.toFixed(2);
   }
 
   function syncTorsionSlider() {
@@ -1724,28 +1724,33 @@
     rebuildGeometry();
   }
 
-  function fitModelWidth() {
+  function fitModelWidth(libraryExample, previousWidth) {
     const slider = controls.ribbonWidth;
-    const isKnotFamily = modelMetadata.family_parameters?.family === "torus_knot";
-    knotWidthLimit = isKnotFamily ? Math.min(
-      Number(ordinaryWidth.max),
-      Mathematics.knotDisplayHalfWidth(model.configuration.vertices, model.torsionAngle),
-    ) : null;
-    element("knotWidthHint").hidden = !isKnotFamily;
-    slider.disabled = knotWidthLimit === 0;
-    if (knotWidthLimit === null) {
+    const exactKnot = modelMetadata.family_parameters?.family === "torus_knot";
+    fittedWidth = libraryExample || exactKnot;
+    const hint = element("ribbonWidthHint");
+    hint.hidden = !fittedWidth;
+    slider.disabled = false;
+    if (!fittedWidth) {
       Object.assign(slider, ordinaryWidth);
-    } else if (knotWidthLimit === 0) {
-      Object.assign(slider, { min: "0", max: "0", step: "any", value: "0" });
     } else {
-      // Keep the thumb usable even when the safe half-width is below 0.001.
-      const step = 10 ** (Math.floor(Math.log10(knotWidthLimit)) - 2);
-      const max = Math.floor(knotWidthLimit / step) * step;
-      Object.assign(slider, {
-        min: String(step), max: max.toPrecision(3), step: String(step),
-        value: String(Math.min(Number(ordinaryWidth.value), max)),
-      });
+      const widths = Mathematics.ribbonHalfWidths(model.configuration.vertices, model.torsionAngle);
+      if (libraryExample) {
+        Object.assign(slider, { min: "0.005", max: ordinaryWidth.max, step: "0.005" });
+        slider.value = String(Math.round(widths.display / 0.005) * 0.005);
+        hint.textContent = "Initial width follows the ring size, strand spacing and hinge angles. Adjust it for this view.";
+      } else {
+        // Model lab's explicit knot constructor keeps a clearance-limited slider.
+        const limit = Math.min(Number(ordinaryWidth.max), widths.clearance);
+        const step = limit > 0 ? 10 ** (Math.floor(Math.log10(limit)) - 2) : 0;
+        const max = step ? Math.floor(limit / step) * step : 0;
+        Object.assign(slider, { min: String(step), max: max.toPrecision(3), step: step ? String(step) : "any" });
+        slider.value = String(Math.min(Number(ordinaryWidth.value), max));
+        slider.disabled = max === 0;
+        hint.textContent = "The maximum width leaves clearance in the loaded knot.";
+      }
     }
+    if (previousWidth != null) slider.value = previousWidth;
     updateWidthLabel();
   }
 
@@ -1772,7 +1777,7 @@
         : options.circle;
       currentPhase = options.phase ?? Number(modelMetadata.family_parameters?.phase ?? 0);
       generatedSource = options.generated || null;
-      fitModelWidth();
+      fitModelWidth(Boolean(sampleKey || options.libraryMirror), options.halfWidth);
       element("commentEditor").open = false;
       displayRotation = IDENTITY.slice();
       displayReference = null;
@@ -2097,7 +2102,8 @@
         comment: alternateMirrorComment },
       `${currentFileName}_mirror`,
       "",
-      { circle, phase: currentPhase, generated: source, alternateComment: model.comment },
+      { circle, phase: currentPhase, generated: source, alternateComment: model.comment,
+        libraryMirror: Boolean(sampleKey), halfWidth: controls.ribbonWidth.value },
     );
     if (ok && !source && sampleKey) {
       currentSampleKey = sampleKey;
@@ -2200,8 +2206,8 @@
     if (!controls.handles.checked) return null;
     const rect = pointerCoordinates(event);
     const hit = raycaster.intersectObjects(handleGroup.children, false)[0];
-    if (hit || knotWidthLimit === null) return hit?.object || null;
-    // Small knot handles still have a screen-space target for dragging.
+    if (hit || !fittedWidth) return hit?.object || null;
+    // Narrow ribbons retain a screen-space target for dragging.
     let nearest = null;
     let bestDistance = (event.pointerType === "touch" ? 10 : 6) ** 2;
     for (const handle of handleGroup.children) {
@@ -2694,7 +2700,7 @@
 
   controls.colourMode.addEventListener("change", rebuildGeometry);
   controls.ribbonWidth.addEventListener("input", () => {
-    if (knotWidthLimit === null) ordinaryWidth.value = controls.ribbonWidth.value;
+    if (!fittedWidth) ordinaryWidth.value = controls.ribbonWidth.value;
     updateWidthLabel();
     rebuildGeometry();
   });

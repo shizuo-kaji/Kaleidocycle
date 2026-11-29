@@ -48,35 +48,59 @@
     ));
   }
 
-  /** Conservative display half-width for a closed ring with a repeated terminal vertex. */
-  function knotDisplayHalfWidth(vertices, torsionAngle) {
-    const n = vertices.length - 1;
-    const edges = vertices.slice(0, -1).map((p, i) => subtract(vertices[i + 1], p));
+  /** Initial display width and conservative clearance bound, in centre-line units. */
+  function ribbonHalfWidths(vertices, torsionAngle) {
+    const points = vertices.slice(0, -1); // The last vertex repeats the first.
+    const n = points.length;
+    const edges = points.map((p, i) => subtract(vertices[i + 1], p));
     const lengths = edges.map(norm);
-    if (lengths.some((length) => !(length > 0 && Number.isFinite(length)))) return 0;
+    if (!n || lengths.some((length) => !(length > 0 && Number.isFinite(length)))) {
+      return { display: 0, clearance: 0 };
+    }
     const tangents = edges.map((edge, i) => scale(edge, 1 / lengths[i]));
     const twist = Math.abs(torsionAngle);
-    let bound = Infinity;
+    const localRoom = new Array(n).fill(Infinity);
+    const nonlocalSeparation = Math.max(3, Math.ceil(n / 12));
+    let clearance = Infinity;
     for (let i = 0; i < n; i += 1) {
       const prev = (i + n - 1) % n;
       const bisector = norm(add(tangents[prev], tangents[i]));
       const bend = norm(subtract(tangents[prev], tangents[i]));
-      if (bisector === 0) return 0; // Retraced centreline.
-      if (bend > 0 && twist > 0) {
-        // The hinge's separating plane has normal Tprev + Tnext. Along either
-        // link the hinge director rotates by at most |mu| per unit fraction.
-        // The resulting width bound uses cot(turn / 2) = |Tprev+Tnext|/|Tprev-Tnext|.
-        bound = Math.min(bound, Math.min(lengths[prev], lengths[i]) * bisector / (bend * twist));
+      if (bisector === 0 || (bend > 0 && twist > 0)) {
+        // The separating plane at a hinge bounds w by L cot(turn / 2) / |μ|.
+        const foldRoom = bisector === 0 ? 0 : Math.min(lengths[prev], lengths[i]) * bisector / (bend * twist);
+        clearance = Math.min(clearance, foldRoom);
+        localRoom[prev] = Math.min(localRoom[prev], foldRoom);
+        localRoom[i] = Math.min(localRoom[i], foldRoom);
       }
       for (let j = i + 2; j < n; j += 1) {
-        if (i === 0 && j === n - 1) continue;
-        // Each plate stays in the capsule of radius w about its centreline edge.
+        const separation = Math.min(j - i, n - (j - i));
+        if (separation === 1) continue;
         const distance = segmentDistance(vertices[i], vertices[i + 1], vertices[j], vertices[j + 1]);
-        if (distance <= 64 * Number.EPSILON * Math.max(lengths[i], lengths[j])) return 0;
-        bound = Math.min(bound, distance / 2);
+        const room = distance <= 64 * Number.EPSILON * Math.max(lengths[i], lengths[j]) ? 0 : distance / 2;
+        clearance = Math.min(clearance, room);
+        // Nearby edges along one smooth strand do not set its apparent thickness.
+        if (separation >= nonlocalSeparation) {
+          localRoom[i] = Math.min(localRoom[i], room);
+          localRoom[j] = Math.min(localRoom[j], room);
+        }
       }
     }
-    return 0.75 * bound;
+    const centre = scale(points.reduce(add, [0, 0, 0]), 1 / n);
+    const radius = Math.max(...points.map((p) => norm(subtract(p, centre))));
+    const edgeLength = lengths.reduce((sum, length) => sum + length, 0) / n;
+    localRoom.sort((a, b) => a - b);
+    // A lower quantile keeps crowded strands distinct without allowing one
+    // crossing to collapse the whole ribbon. The floor keeps contacts visible.
+    const typicalRoom = localRoom[Math.floor(0.35 * (n - 1))];
+    const target = Math.min(0.23 * radius, 1.15 * edgeLength);
+    const visibleFloor = Math.max(0.060 * edgeLength, 0.022 * radius);
+    const display = Math.min(target, Math.max(visibleFloor, 0.75 * typicalRoom));
+    return { display, clearance: 0.75 * clearance };
+  }
+
+  function knotDisplayHalfWidth(vertices, torsionAngle) {
+    return ribbonHalfWidths(vertices, torsionAngle).clearance;
   }
 
   function gaussWrithe(vertices, contactTolerance = 1e-10) {
@@ -1389,6 +1413,7 @@
     negativeHierarchyField,
     reconstruct,
     recurrenceDiagnostics,
+    ribbonHalfWidths,
     ribbonPlateMesh,
     secondHamiltonian,
     sineGordonField,

@@ -37,6 +37,24 @@ assert.equal(K.knotDisplayHalfWidth(
   [[-1, 0, 0], [1, 0, 0], [-1, -1e-9, 0], [1, 1e-9, 0], [-1, 0, 0]], 1,
 ), 0);
 
+// Library ribbons must remain visible at contact and distinguish a crowded
+// knot from an open ring. Fitting uses model units and is independent of pose.
+const fitted = {};
+for (const { name } of fixture("catalog.json").samples) {
+  const ring = new K.Model(fixture(name + ".json"));
+  const { vertices } = ring.configuration;
+  const fit = K.ribbonHalfWidths(vertices, ring.torsionAngle);
+  assert.ok(fit.display > 0 && Number.isFinite(fit.display), name);
+  const transformed = vertices.map(([x, y, z]) => [5 - 2 * z, 2 * y + 3, 2 * x]);
+  close([K.ribbonHalfWidths(transformed, ring.torsionAngle).display], [2 * fit.display]);
+  fitted[name] = fit;
+}
+assert.equal(fitted.analytic_k10_transverse_contact.clearance, 0);
+assert.ok(fitted.analytic_k10_transverse_contact.display >= 0.05);
+assert.ok(fitted.torus_knot_k15_sl10.display > fitted.torus_knot_k15_sl10.clearance);
+assert.ok(fitted.elliptic_k11_m5_cinquefoil.display < fitted.mobius_k9_oriented.display);
+assert.ok(fitted.mobius_k9_oriented.display < fitted.principal_k48_continuum.display);
+
 // An obtuse twist must follow the signed hinge directions through the midpoint.
 const xyz = (values, vertex) => values.slice(3 * vertex, 3 * vertex + 3);
 for (const angle of [-3 * Math.PI / 4, 3 * Math.PI / 4]) {

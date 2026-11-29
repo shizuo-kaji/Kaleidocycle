@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "default": "generic_k15_noncritical",
+  "default": "mobius_k9_oriented",
   "samples": [
     {
       "name": "analytic_k10_transverse_contact",

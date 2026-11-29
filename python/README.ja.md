@@ -107,7 +107,7 @@ export_json(cycle, "classic_k6.json")
 
 インストールしたパッケージから `python -m kaleidocycle.web` を実行すると，
 同梱の Studio がブラウザで開きます．組み込み例の読込み・コメントの数式表示・JSON の保存はオフラインでも利用できます．
-模型の左上で **Twisted ribbon** を選ぶと，ヒンジ間を一定幅のねじれた板でつないだ帯を表示します．
+起動時には Möbius K9 を **Twisted ribbon** で表示します．例を選ぶと模型の大きさ，辺の間隔，ヒンジの折れ角に合わせて帯幅が決まります．**Motion → Appearance → Ribbon half-width** で手動調整でき，再生中はその幅を保ちます．
 反周期の例 `generic_k8_nonoriented` を開き，**Flow family** で **Negative hierarchy** を選ぶと，
 **Hierarchy order** で第1負流（sine–Gordon）から第8負流まで切り替えられます．
 **Motion → Animation rate** では再生速度を 1/128× から 32× まで調節できます．

@@ -111,7 +111,7 @@ the project environment.
 
 Run `python -m kaleidocycle.web` after installation to open the bundled
 Studio. The examples, mathematical comments and JSON export work offline.
-Choose **Twisted ribbon** in the viewport to see the band twist between hinges.
+Studio opens on Möbius K9 in **Twisted ribbon** view.
 Open `generic_k8_nonoriented` and choose **Negative hierarchy** under **Flow
 family**. The order slider selects flows 1 through 8 on this ring, starting
 with sine–Gordon.

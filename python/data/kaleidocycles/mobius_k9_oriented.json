@@ -54,6 +54,7 @@
   ],
   "n": 9,
   "metadata": {
+    "web_default": true,
     "oriented": true,
     "n": 9,
     "created_from": "optimize_cycle",

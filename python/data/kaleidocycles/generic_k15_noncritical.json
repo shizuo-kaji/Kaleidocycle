@@ -101,8 +101,7 @@
     "kind": "generic",
     "non_critical": true,
     "hierarchy_flow_rank": 5,
-    "critical_recurrence_residual": 1.8065424744909488,
-    "web_default": true
+    "critical_recurrence_residual": 1.8065424744909488
   },
   "cos_mean": 0.2871704317846862,
   "cos_std": 2.1800645681789325e-15,
