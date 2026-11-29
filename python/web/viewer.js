@@ -221,7 +221,9 @@
   const centreline = new THREE.Line(new THREE.BufferGeometry(), centrelineMaterial);
   const hinges = new THREE.LineSegments(new THREE.BufferGeometry(), hingeMaterial);
   const handleGroup = new THREE.Group();
-  modelGroup.add(mesh, edges, centreline, hinges, handleGroup);
+  const axisLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color: 0xf1bc6a}));
+  axisLine.visible = false;
+  modelGroup.add(mesh, edges, centreline, hinges, handleGroup, axisLine);
 
   // Printable twisted-plate links (one instanced mesh per part).
   const printGroup = new THREE.Group();
@@ -252,6 +254,7 @@
 
   let model;
   let modelMetadata = {};
+  let fibreLab, axialLab, continuumLab, hessianLab;
   let alternateMirrorComment = "";
   let currentSampleKey = "";
   let running = false;
@@ -275,19 +278,19 @@
   let currentPhase = 0;
   let generatedSource = null;
   // The exact family and catalogue invariants describe the source configuration.
-  let optimizedPose = false;
-  let initialPoseOptimized = false;
-  let optimizationStartWasOptimized = false;
+  let poseEdit = "";
+  let initialPoseEdit = "";
+  let optimizationStartEdit = "";
   const optimizer = window.KaleidocycleOptimizer.create({
     getModel: () => model,
     onStart(isResume) {
       setRunning(false);
       pendingPhase = null;
       pendingTorsion = null;
-      if (!isResume) optimizationStartWasOptimized = optimizedPose;
+      if (!isResume) optimizationStartEdit = poseEdit;
     },
-    onChange() { showOptimizationPose(true); },
-    onRestore() { showOptimizationPose(optimizationStartWasOptimized); },
+    onChange() { showEditedPose("optimized"); },
+    onRestore() { showEditedPose(optimizationStartEdit); },
   });
   const ordinaryWidth = {
     min: controls.ribbonWidth.min, max: controls.ribbonWidth.max,
@@ -1097,6 +1100,7 @@
     if (!model) return;
     const diagnostics = model.diagnostics();
     lastDiagnostics = diagnostics;
+    if (currentCircle && !poseEdit && !exactCircleForPose()) setPoseEdit("edited");
     element("metricClosure").textContent = metric(diagnostics.closure);
     element("metricMonodromy").textContent = metric(diagnostics.monodromy);
     element("metricE1").textContent = metric(diagnostics.hamiltonian1);
@@ -1116,6 +1120,71 @@
     const critical = diagnostics.criticality < 1e-6;
     controls.analysisTag.textContent = critical ? "Critical" : "Not critical";
     drawAnalysis();
+    updateResearchPanels();
+    updateConservedAxis();
+  }
+
+  function exactCircleForPose() {
+    if (!model || !currentCircle || poseEdit) return null;
+    if (Math.abs(model.torsionAngle - currentCircle.torsionAngle) > 1e-7 ||
+        lastDiagnostics?.criticality > 1e-6) return null;
+    return currentCircle;
+  }
+
+  function updateConservedAxis() {
+    const show = element("showConservedAxis");
+    const circle = exactCircleForPose();
+    show.disabled = !circle;
+    const axis = show.checked && circle && window.KaleidocycleAxialLab.axisGeometry(circle, model);
+    axisLine.visible = Boolean(axis);
+    if (!axis) return;
+    const vertices = model.configuration.vertices.slice(0, model.n).map(threeVector);
+    const centre = vertices.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(model.n);
+    const direction = threeVector(axis.direction);
+    const point = threeVector(axis.point);
+    const heights = vertices.map((v) => v.sub(point).dot(direction));
+    const ends = [Math.min(...heights) - 0.7, Math.max(...heights) + 0.7].map((height) => {
+      const endpoint = point.clone().addScaledVector(direction, height).sub(centre);
+      return threeVector(rotate(displayRotation, endpoint.toArray()));
+    });
+    replaceGeometry(axisLine, new THREE.BufferGeometry().setFromPoints(ends));
+  }
+
+  function updateResearchPanels() {
+    if (!model || element("analysisPanel").hidden) return;
+    if (element("fibreSection").open) {
+      if (!fibreLab) {
+        fibreLab = window.KaleidocycleFibreLab.create({
+          container: element("fibreLab"), getState: () => model,
+          loadShape: (data) => loadData(data, data.name || "fibre"),
+        });
+      }
+      fibreLab.update();
+    }
+    if (element("hessianSection").open) {
+      if (!hessianLab) {
+        hessianLab = window.KaleidocycleHessianLab.create({
+          container: element("hessianLab"), getCircle: exactCircleForPose, getState: () => model,
+        });
+      }
+      hessianLab.refresh();
+    }
+    if (element("axialSection").open) {
+      if (!axialLab) {
+        axialLab = window.KaleidocycleAxialLab.create({
+          container: element("axialLab"), getCircle: exactCircleForPose, getState: () => model,
+        });
+      }
+      axialLab.refresh();
+    }
+    if (element("continuumSection").open && !continuumLab) {
+      continuumLab = window.KaleidocycleContinuumLab.create({
+        container: element("continuumLab"), getSelection: () => ({
+          n: Number(controls.labN.value), m: Number(controls.labWinding.value),
+          j: Number(controls.labLevel.value), mirror: controls.labMirror.checked,
+        }),
+      });
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -1188,7 +1257,8 @@
     });
     controls.analysisHint.textContent =
       "Bars: current Cayley curvatures κₙ = 2 tan(φₙ/2). Ticks: the initial state. " +
-      "Hierarchy flows move these as travelling waves while conserving E₁, E₂ and μ.";
+      (exactCircleForPose() ? "On this critical circle the curvature profile travels in phase."
+        : "The hierarchy preserves E₁, E₂ and μ.");
   }
 
   function marchingSquares(context, fn, range, toScreen, resolution = 96) {
@@ -1369,7 +1439,7 @@
     });
     context.stroke();
     context.lineWidth = 1;
-    const active = !optimizedPose && currentCircle && currentCircle.n === n &&
+    const active = !poseEdit && currentCircle && currentCircle.n === n &&
       currentCircle.family.winding === winding ? currentCircle.level : 0;
     roots.forEach((k, index) => {
       const [x, y] = toScreen(k, -2 * Math.PI * (index + 1));
@@ -1435,7 +1505,7 @@
   }
 
   function updateAbout() {
-    const metadata = optimizedPose ? {} : modelMetadata;
+    const metadata = poseEdit ? {} : modelMetadata;
     controls.comment.value = model.comment;
     renderComment();
     controls.description.textContent = metadata.description || "";
@@ -1585,7 +1655,7 @@
   }
 
   function updatePhaseControl() {
-    const enabled = Boolean(currentCircle) && !optimizedPose;
+    const enabled = Boolean(currentCircle) && !poseEdit;
     element("phaseControl").hidden = !enabled;
     controls.phase.disabled = !enabled;
     if (!enabled) {
@@ -1630,14 +1700,18 @@
     controls.torsion.value = String(angle);
   }
 
-  function showOptimizationPose(isOptimized) {
-    if (optimizedPose !== isOptimized) {
-      optimizedPose = isOptimized;
-      updateAbout();
-      const source = generatedSource ? "generated" : currentSampleMirror ? "mirror" :
-        currentSampleKey ? sampleSource : "file";
-      element("configurationTag").textContent = `N = ${model.n} · ${isOptimized ? "optimized" : source}`;
-    }
+  function setPoseEdit(edit) {
+    if (poseEdit === edit) return;
+    poseEdit = edit;
+    updateAbout();
+    const source = generatedSource ? "generated" : currentSampleMirror ? "mirror" :
+      currentSampleKey ? sampleSource : "file";
+    element("configurationTag").textContent = `N = ${model.n} · ${edit || source}`;
+    updatePhaseControl();
+  }
+
+  function showEditedPose(edit) {
+    setPoseEdit(edit);
     if (printState.closestState || printState.contacts.size) {
       printState.contacts.clear();
       printState.closestState = null;
@@ -1679,8 +1753,11 @@
     try {
       setRunning(false);
       model = new Mathematics.Model(data);
-      optimizedPose = false;
-      initialPoseOptimized = false;
+      element("compareField").options[1].disabled = model.sign === 1;
+      if (model.sign === 1) element("compareField").value = "hierarchy";
+      element("flowComparison").textContent = "Apply both orders to copies of the same configuration.";
+      poseEdit = "";
+      initialPoseEdit = "";
       optimizer.reset();
       pendingTorsion = null;
       pendingPhase = null;
@@ -1869,11 +1946,7 @@
     const type = circle.inertia ? inertiaType(circle.inertia) : "the turning motion of K6";
     const description = [
       `Exact torsion-critical cn circle κₙ = A cn(ω + nδ; k), δ = 2Km/N, generated in the browser.`,
-      circle.mirror
-        ? "Mirror dual of the m-family: μ* = π − μ, winding N − m."
-        : j === 1
-          ? "Closing index j = 1: the centre line goes once around the conserved axis, so it is an embedded unknot with SL = m/2."
-          : `Closing index j = ${j}: the centre line winds ${j} times around the conserved axis and can be knotted.`,
+      window.KaleidocycleAxialLab.classifyCircle(circle).description,
       `Torsion Hessian: ${type}.`,
     ].join(" ");
     return {
@@ -1968,7 +2041,7 @@
   function mirrorModel() {
     if (!model) return;
     const hingesNow = Families.mirrorHinges(model.hinges());
-    const sourceMetadata = optimizedPose ? {} : modelMetadata;
+    const sourceMetadata = poseEdit ? {} : modelMetadata;
     const metadata = {
       kind: sourceMetadata.kind,
       label: sourceMetadata.label?.startsWith("Mirror of ")
@@ -1995,13 +2068,14 @@
       };
     }
     let circle = null;
-    if (currentCircle && !optimizedPose) {
+    if (currentCircle && !poseEdit) {
       circle = Families.criticalCircle(
         currentCircle.n,
         currentCircle.family.winding,
         currentCircle.level,
         { mirror: !currentCircle.mirror },
       );
+      metadata.description += " " + window.KaleidocycleAxialLab.classifyCircle(circle).description;
       metadata.family_parameters = {
         ...(modelMetadata.family_parameters || {}),
         family: "cn",
@@ -2014,10 +2088,10 @@
       };
     }
     const mirrored = !(generatedSource?.mirror || currentSampleMirror);
-    const source = generatedSource && !optimizedPose
+    const source = generatedSource && !poseEdit
       ? { ...generatedSource, mirror: !generatedSource.mirror }
       : null;
-    const sampleKey = optimizedPose ? "" : currentSampleKey;
+    const sampleKey = poseEdit ? "" : currentSampleKey;
     const ok = loadData(
       { name: `${model.name}_mirror`, n: model.n, hinges: hingesNow, metadata,
         comment: alternateMirrorComment },
@@ -2292,7 +2366,7 @@
   controls.comment.addEventListener("input", () => {
     if (!model) return;
     model.comment = controls.comment.value;
-    if (currentSampleKey && !currentSampleMirror && !optimizedPose) {
+    if (currentSampleKey && !currentSampleMirror && !poseEdit) {
       samples[currentSampleKey].comment = model.comment;
     }
     renderComment();
@@ -2300,8 +2374,8 @@
 
   controls.export.addEventListener("click", () => {
     const payload = model.toJSON();
-    const metadata = optimizedPose
-      ? { optimized_from: model.name, source_metadata: modelMetadata.source_metadata ?? modelMetadata }
+    const metadata = poseEdit
+      ? { [poseEdit === "optimized" ? "optimized_from" : "edited_from"]: model.name, source_metadata: modelMetadata.source_metadata ?? modelMetadata }
       : { ...payload.metadata, ...modelMetadata };
     payload.metadata = {
       ...metadata,
@@ -2418,7 +2492,7 @@
     const link = window.location.href;
     try {
       await navigator.clipboard.writeText(link);
-      toast(optimizedPose ? "Copied the starting model link. Export JSON to save this pose."
+      toast(poseEdit ? "Copied the starting model link. Export JSON to save this pose."
         : "A link to this model was copied.");
     } catch (error) {
       window.prompt("Copy this link:", link);
@@ -2458,6 +2532,7 @@
     if (nextTab.id === "analysisTab") {
       drawAnalysis();
       optimizer.resize();
+      updateResearchPanels();
     } else {
       optimizer.pause();
     }
@@ -2533,9 +2608,33 @@
     model.restore();
     optimizer.reset();
     currentPhase = Number(modelMetadata.family_parameters?.phase ?? currentPhase);
-    showOptimizationPose(initialPoseOptimized);
+    showEditedPose(initialPoseEdit);
     toast("The initial configuration was restored.");
   }
+
+  for (const id of ["fibreSection", "axialSection", "continuumSection", "hessianSection"]) {
+    element(id).addEventListener("toggle", updateResearchPanels);
+  }
+  element("showConservedAxis").addEventListener("change", updateConservedAxis);
+  element("compareFlows").addEventListener("click", () => {
+    if (!model) return;
+    const kind = element("compareField").value;
+    const label = kind === "hierarchy" ? "X(2)" : "X(−1)";
+    const readout = element("flowComparison");
+    try {
+      const result = model.compareFlowComposition(kind);
+      const show = (x) => Number.isFinite(x) ? x.toExponential(2) : "—";
+      readout.textContent = [
+        `Snapshot at t = ${metric(model.flowTime)}. X(1) for ${show(result.times[0])}, ${label} for ${show(result.times[1])}.`,
+        `Endpoint difference ‖Δκ‖ = ${show(result.endpointError)}. Speeds ‖X(1)‖ = ${show(result.speeds[0])} and ‖${label}‖ = ${show(result.speeds[1])}.`,
+        `Relative component of ${label} transverse to X(1): ${show(result.relativeTransverse)} (zero for proportional fields).`,
+        `Third spectral integral I₃ = ${metric(result.initialIntegral)}. Maximum drift over the two compositions: ${show(result.integralDrift)}.`,
+        `Smallest angular margin to a fold: ${metric(result.foldMargin)} rad. Its lower bound from the conserved E₁ is ${show(result.energyBound)} rad.`,
+      ].join("\n");
+    } catch (error) {
+      readout.textContent = error.message;
+    }
+  });
 
   controls.play.addEventListener("click", () => setRunning(!running));
   controls.reverse.addEventListener("click", reverseFlow);
@@ -2555,7 +2654,7 @@
   controls.setInitial.addEventListener("click", () => {
     optimizer.reset();
     model.initialState = model.snapshot();
-    initialPoseOptimized = optimizedPose;
+    initialPoseEdit = poseEdit;
     model.flowTime = 0;
     updateDiagnostics();
     toast("The current shape is now the initial configuration.");
@@ -2583,7 +2682,7 @@
     generateFromLab();
   });
   controls.phase.addEventListener("input", () => {
-    if (!currentCircle || optimizedPose) return;
+    if (!currentCircle || poseEdit) return;
     setRunning(false);
     optimizer.reset();
     pendingPhase = Number(controls.phase.value);

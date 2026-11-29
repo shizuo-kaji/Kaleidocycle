@@ -396,6 +396,45 @@ for (const [file, sign, expected] of [
   }
 }
 
+// The free-torsion E1 descent compares different designs. Both sides of the
+// K8 design space attain the same energy, at mirror-related torsions.
+const designSeed = fixture("generic_k8_nonoriented.json");
+const minAngle8 = F.criticalCircle(8, 3, 1).torsionAngle;
+for (const mirror of [false, true]) {
+  const ring = new K.Model({n: 8, hinges: mirror ? F.mirrorHinges(designSeed.hinges) : designSeed.hinges});
+  const before = ring.optimizationValue("e1");
+  let result;
+  for (let i = 0; i < 100; i++) {
+    result = ring.optimizeStep("design-e1", "min");
+    if (result.status !== "advanced") break;
+  }
+  assert.ok(["converged", "stationary"].includes(result.status));
+  close([ring.torsionAngle], [mirror ? Math.PI - minAngle8 : minAngle8], 1e-8);
+  assert.ok(ring.optimizationValue("e1") < before && ring.diagnostics().closure < 1e-8);
+}
+const designK7 = new K.Model(fixture("principal_k7_minimum.json"));
+const minAngle7 = designK7.torsionAngle;
+assert.ok(designK7.setTorsion(minAngle7 + 0.035));
+for (let i = 0; i < 100; i++) {
+  if (designK7.optimizeStep("design-e1", "min").status !== "advanced") break;
+}
+close([designK7.torsionAngle], [minAngle7], 1e-8);
+
+// Compare both orders at exactly the same times without changing the visible pose.
+const flowProbe = new K.Model(designSeed);
+const originalProbe = flowProbe.snapshot();
+for (const kind of ["hierarchy", "sine-gordon"]) {
+  const d = flowProbe.compareFlowComposition(kind);
+  close([d.initialIntegral], [-4.963667109313032]); // Python spectral_integrals, I₃
+  assert.ok(d.endpointError < 1e-10 && d.integralDrift < 1e-10);
+  assert.ok(d.relativeTransverse > 0.01 && d.speeds.every((v) => v > 0));
+  assert.ok(d.foldMargin >= d.energyBound && d.energyBound > 0);
+}
+assert.deepEqual(flowProbe.snapshot(), originalProbe);
+assert.equal(flowProbe.flowTime, 0);
+const resonantRing = exact(F.criticalCircle(8, 4, 1).hingesAt(0.4));
+assert.equal(resonantRing.compareFlowComposition("hierarchy").relativeTransverse, null);
+
 // At a torsion-critical configuration the first-order step must leave the
 // entire ring in place, including the integration clock and reference state.
 const torsionMinimum = new K.Model(fixture("principal_k7_minimum.json"));

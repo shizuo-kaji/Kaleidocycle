@@ -124,18 +124,56 @@ then start the run. The 3D model shows each accepted configuration. The chart
 plots the objective against the number of accepted steps, starting at step zero.
 You can pause, resume or restore the shape from the start of the run.
 
-The energy objectives keep the common torsion angle fixed. Choose the
-Bobenko–Suris bending energy E₁, the quadratic bending energy Σφ² (φ is the
-turning angle at each vertex), or the second Hamiltonian E₂. Choosing
-**Torsion μ** varies the common angle in radians. Each step preserves ring
+For the Bobenko–Suris bending energy E₁, select **Bending at fixed μ**
+to stay in the current motion fibre, or **Bending with variable μ** to search
+the closed design space. In the latter mode the exact energy law E₁(μ) is
+displayed for anti-oriented K7 and K8. Starting from **Generic K8** moves the
+ring towards the principal circle; starting from its mirror selects the other
+minimising circle. The quadratic bending energy Σφ² and second Hamiltonian E₂
+use fixed torsion. **Torsion μ** varies the common angle in radians. Each step preserves ring
 closure and the frame boundary condition for the selected orientation.
 The search is local. A stationary starting shape can finish at step zero.
 Use **Motion → Model information & files → Export JSON** to save a resulting pose.
 
+## Configuration spaces and elliptic branches
+
+The following experiments are in **Analysis** and run offline.
+
+- **Configuration space & mobility.** On the K7 cylinder choose the torsion,
+  either component, and a fraction of its measured first-flow period. At the
+  minimum the two components join. The theorem covers μ₇ < μ < π, and the
+  numerical slider stops at π − 0.10 rad. For K8, apply the two mKdV times
+  at μ₈ + 0.01. Two independent numerical return vectors wrap the diagram;
+  their cell may cover the torus more than once. **Measure current mobility**
+  evaluates the fixed-torsion constraint rank and the span of the first two fields.
+  At a minimum the linearised dimension can exceed the dimension of the actual fibre.
+- **Torsion Hessian & eigenmodes.** Load a critical circle and measure the
+  constrained Hessian at the current phase. Compare its numerical inertia to
+  (N − m − 3, m − 3, 1) and select an eigenmode to see its signed hinge tilts.
+- **Conserved axis & closed braids.** Load an elliptic circle. Overlay its axis
+  in 3D, inspect a vertex in cylindrical coordinates, and compare the axial
+  braid diagram with the meridional projection. Projected crossings carry
+  signs when the diagram is regular. In **Screw monodromy at fixed k**, vary
+  the trial torsion and compare the measured slope of the rotation angle with
+  the negative axial displacement. The 3D ring stays on its closed branch.
+  Generated circles report the all-phase knot type or self-intersection when
+  the branch is classified. The crossing sum and SL on screen use Studio's
+  orientation convention.
+- **Continuum limit.** Fix the winding and closing index and compare the finite
+  branch with the smooth closed rod at several hinge counts. The table shows
+  Nμ and its scaled second-order correction; the plots compare scaled curvature
+  and centre lines. Matching the initial frame and fitting a rigid motion give
+  different position errors. The smooth curve is integrated independently.
+- **Commuting flows & invariants.** Compose X(1) with X(2), or with sine–Gordon
+  on an anti-oriented ring, in both orders from one pose. The readout gives the
+  curvature endpoint discrepancy, field speeds, the component transverse to
+  X(1), the drift of the third spectral integral and the bending-energy bound
+  on the angular margin to a fold.
+
 ## Analysis plots
 
 - **Curvature**: the current `kappa[n]` as bars, with the initial state as
-  ticks. Hierarchy flows move these values as travelling waves.
+  ticks. On an elliptic critical circle the first flow translates the curvature profile in phase.
 - **Phase plane**: the pairs `(kappa[n], kappa[n+1])` together with the QRT
   biquadric `(1 + x²/4)(1 + y²/4) − (lambda/4) x y = J`. At a critical
   configuration every pair lies on the curve; generic rings scatter off it.

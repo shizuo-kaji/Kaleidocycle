@@ -112,7 +112,14 @@ export_json(cycle, "classic_k6.json")
 **Hierarchy order** で第1負流（sine–Gordon）から第8負流まで切り替えられます．
 **Motion → Animation rate** では再生速度を 1/128× から 32× まで調節できます．
 **Analysis → Shape optimisation** では，今の形から曲げエネルギー E₁，曲げ角の二乗和，第2ハミルトニアン E₂，または共通捩率角 μ を局所的に最小化・最大化できます．
-エネルギーの探索では μ を固定します．各ステップの形と目的関数の推移を同時に表示し，一時停止・再開・開始時の形への復元ができます．
+E₁ は **Bending at fixed μ** と **Bending with variable μ** を選べます．後者は論文と同じく，μ も動かす設計空間上の探索です．各ステップの形と目的関数の推移を同時に表示し，一時停止・再開・開始時の形への復元ができます．
+
+**Analysis** には英語・和文両論文の結果を調べる次の表示があります．
+
+- **Configuration space & mobility** では，反向き K7 の同じ捩率にある二つの周期軌道を選び分けられます．K8 では最小値近傍のトーラス上を二つの mKdV 時間で移動できます．**Measure current mobility** は現在の配置の拘束ヤコビアンの階数と二つの流が張る次元を計算します．
+- **Torsion Hessian & eigenmodes** では，楕円臨界円上の捩率 Hessian を数値計算し，理論上の指数と比較して，各固有モードでヒンジが傾く向きを確認できます．
+- **Conserved axis & closed braids** では，楕円臨界円の保存軸，円筒座標，軸方向のブレイド図と交差符号和を表示します．**Screw monodromy at fixed k** では，楕円母数を保って試行捩率を変え，回転角の傾きと軸方向変位の関係を確かめられます．自己絡み数・交差符号は Studio の規約で表示します．
+- **Continuum limit** では，閉鎖枝を固定して総捩率の単調性と二次補正を調べ，離散曲率・中心線を連続弾性棒と重ねられます．**Commuting flows & invariants** では，同じ配置から二つの流を逆順に合成し，終点の差とスペクトル保存量の誤差を比較できます．
 
 **[Kaleidocycle Studio をブラウザで開く](https://shizuo-kaji.github.io/Kaleidocycle/)**
 

@@ -58,13 +58,32 @@
     ctx.fill();
   }
 
+  function designEnergyResult(model) {
+    const n = model.n, mu = model.torsionAngle;
+    if (model.sign === -1 && (n === 7 || n === 8)) {
+      const c = Math.cos(mu), s = Math.sin(mu);
+      const predicted = n === 7
+        ? 2 * Math.log(1024 / 5) + 14 * Math.log(Math.sin(mu / 2))
+        : 2 * (Math.log(16) + 7 * Math.log(s) - Math.log(Math.abs(c) * (3 + 2 * c * c)));
+      const minima = n === 7 ? "the principal circle" : "the principal circle and its mirror";
+      return `Global minimum on ${minima}. The exact E₁(μ) for this anti-oriented K${n} is ${format(predicted)}. Measured E₁ − E₁(μ) = ${(model.optimizationValue("e1") - predicted).toExponential(1)}.`;
+    }
+    if (n === 8 && model.sign === 1) {
+      return `The right-angle circle attains the global minimum 4 log 2 = ${format(4 * Math.log(2))}. Its fixed-torsion fibre has dimension two.`;
+    }
+    if (n >= 8 && n % 2 === 0 && model.sign === (-1) ** (n / 2)) {
+      return `For K${n}, the right-angle circle with j = 1 is a local energy minimum. Its fixed-torsion fibre has dimension ${n - 6}.`;
+    }
+    return "Each step decreases or increases E₁ locally over closed designs, according to the selected direction.";
+  }
+
   function create({ getModel, onStart, onChange, onRestore }) {
     const el = (id) => document.getElementById(id);
     const panel = el("analysisPanel");
     const objective = el("optimizerObjective"), direction = el("optimizerDirection");
     const run = el("optimizerRun"), restore = el("optimizerRestore");
     const status = el("optimizerStatus"), note = el("optimizerNote");
-    const constraint = el("optimizerConstraint");
+    const constraint = el("optimizerConstraint"), selection = el("energySelection");
     const value = el("optimizerValue"), iterations = el("optimizerIterations");
     const canvas = el("optimizerHistory");
     let state = "Ready", start = null, history = [];
@@ -81,9 +100,11 @@
       restore.disabled = !start || start.model !== model;
       const current = history.length ? history.at(-1) : model?.optimizationValue(objective.value);
       value.textContent = Number.isFinite(current) ? format(current) : "—";
-      constraint.textContent = !model ? "" : objective.value === "torsion"
+      constraint.textContent = !model ? "" : ["torsion", "design-e1"].includes(objective.value)
         ? "The common torsion angle varies on the closed ring."
         : `Torsion is fixed at μ = ${format(model.torsionAngle, 6)} rad.`;
+      selection.hidden = !model || objective.value !== "design-e1";
+      if (!selection.hidden) selection.textContent = designEnergyResult(model);
       lastCurvatures = model?.curvatures;
       lastTorsion = model?.torsionAngle;
       const count = Math.max(0, history.length - 1);
@@ -153,9 +174,10 @@
         if (history.length - 1 >= iterationLimit) state = "Iteration limit";
         onChange();
       } else {
-        state = result.status === "stationary" ? "Stationary" : "Stalled";
+        state = { stationary: "Stationary", converged: "Converged", stalled: "Stalled" }[result.status];
         note.textContent = state === "Stationary"
           ? "The constrained gradient is zero within tolerance."
+          : state === "Converged" ? "The predicted energy change is below the numerical tolerance."
           : "The search found no improving step within the closure tolerance.";
         note.classList.remove("error");
         note.hidden = false;

@@ -370,6 +370,7 @@
     }
     details.print-fit[open] summary { margin-bottom: 8px; }
     .print-grid { row-gap: 10px; }
+    #flowComparison { white-space: pre-line; }
 
     .button-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
     .button-grid.three { grid-template-columns: 1.3fr 1fr 1fr; }
@@ -762,7 +763,8 @@
           <div class="field-grid optimizer-fields">
             <label><span class="label-line">Objective</span>
               <select id="optimizerObjective">
-                <option value="e1">E₁ · Bending energy</option>
+                <option value="e1">E₁ · Bending at fixed μ</option>
+                <option value="design-e1">E₁ · Bending with variable μ</option>
                 <option value="bending">Quadratic bending Σφ²</option>
                 <option value="e2">E₂ · Second Hamiltonian</option>
                 <option value="torsion">Torsion μ (rad)</option>
@@ -776,6 +778,7 @@
             </label>
           </div>
           <p class="hint" id="optimizerConstraint"></p>
+          <p class="hint" id="energySelection" hidden></p>
           <div class="button-grid control">
             <button type="button" class="primary-button" id="optimizerRun" disabled>Start optimisation</button>
             <button type="button" class="ghost-button" id="optimizerRestore" disabled>Restore start</button>
@@ -811,6 +814,34 @@
             <div class="metric" title="Relative residual of the stationary recurrence D(κₙ₋₁ + κₙ₊₁) = λκₙ with λ = 2cos μ + E₂/N; zero exactly at torsion-critical configurations"><span>Criticality</span><strong id="metricCritical">—</strong></div>
           </div>
         </section>
+        <details class="motion-options" id="fibreSection">
+          <summary>Configuration space &amp; mobility</summary>
+          <div id="fibreLab"></div>
+        </details>
+        <details class="motion-options" id="hessianSection">
+          <summary>Torsion Hessian &amp; eigenmodes</summary>
+          <div id="hessianLab"></div>
+        </details>
+        <details class="motion-options" id="axialSection">
+          <summary>Conserved axis &amp; closed braids</summary>
+          <label class="switch-row control"><span>Show conserved axis in 3D</span><input id="showConservedAxis" type="checkbox" disabled></label>
+          <div id="axialLab"></div>
+        </details>
+        <details class="motion-options" id="continuumSection">
+          <summary>Continuum limit</summary>
+          <div id="continuumLab"></div>
+        </details>
+        <details class="motion-options" id="hierarchySection">
+          <summary>Commuting flows &amp; invariants</summary>
+          <label class="control"><span class="label-line">Compose with X(1)</span>
+            <select id="compareField">
+              <option value="hierarchy">X(2) · Second mKdV flow</option>
+              <option value="sine-gordon">X(−1) · Sine–Gordon</option>
+            </select>
+          </label>
+          <button class="ghost-button control" id="compareFlows">Compare both orders from this pose</button>
+          <p class="hint" id="flowComparison" role="status">Apply both orders to copies of the same configuration.</p>
+        </details>
       </div>
 
       <div id="printPanel" role="tabpanel" aria-labelledby="printTab" tabindex="0" hidden>
@@ -876,6 +907,10 @@
   <script src="vendor/katex-auto-render.min.js"></script>
   <script src="example-library.js"></script>
   <script src="optimizer-ui.js"></script>
+  <script src="fibre-lab.js"></script>
+  <script src="axial-lab.js"></script>
+  <script src="hessian-lab.js"></script>
+  <script src="continuum-lab.js"></script>
   <script src="viewer.js"></script>
 </body>
 </html>

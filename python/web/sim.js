@@ -608,9 +608,19 @@
     );
   }
 
+  // Coefficient I₃ of the logarithmic Floquet multiplier, in the local
+  // form of the third spectral integral with the twisted seam included.
+  function thirdSpectralIntegral(curvatures, sign) {
+    const z = curvatures.map((x) => x / 2);
+    const next = twistedShift(z, 1, sign), second = twistedShift(z, 2, sign);
+    return z.reduce((sum, x, i) =>
+      sum + (x * next[i]) ** 2 + 2 * x * (1 + next[i] ** 2) * second[i], 0);
+  }
+
   function objectiveValue(objective, curvatures, torsion, sign) {
     switch (objective) {
       case "bending": return curvatureAngles(curvatures).reduce((sum, phi) => sum + phi ** 2, 0);
+      case "design-e1":
       case "e1": return firstHamiltonian(curvatures);
       case "e2": return secondHamiltonian(curvatures, sign);
       case "torsion": return torsion;
@@ -619,11 +629,15 @@
   }
 
   // Gradients in turning-angle coordinates, with an additional common angle
-  // mu only when torsion is the objective. d(kappa_i)/d(phi_i) = D_i.
+  // mu on the variable-torsion design space. d(kappa_i)/d(phi_i) = D_i.
   function objectiveGradient(objective, curvatures, sign) {
     if (objective === "torsion") return [...curvatures.map(() => 0), 1];
     if (objective === "bending") return curvatureAngles(curvatures).map((phi) => 2 * phi);
-    if (objective === "e1") return curvatures.map((kappa) => kappa / 2);
+    if (objective === "e1" || objective === "design-e1") {
+      const gradient = curvatures.map((kappa) => kappa / 2);
+      if (objective === "design-e1") gradient.push(0);
+      return gradient;
+    }
     const prev = twistedShift(curvatures, -1, sign);
     const next = twistedShift(curvatures, 1, sign);
     return curvatureWeights(curvatures).map((weight, i) => weight * (prev[i] + next[i]) / 2);
@@ -1132,7 +1146,7 @@
         throw new RangeError("Optimization direction must be min or max.");
       }
       const value = this.optimizationValue(objective);
-      const varyTorsion = objective === "torsion";
+      const varyTorsion = objective === "torsion" || objective === "design-e1";
       const base = curvatureAngles(this.curvatures);
       if (varyTorsion) base.push(this.torsionAngle);
       const closure = closureData(this.configuration, this.sign);
@@ -1142,6 +1156,12 @@
       const ascent = gradient.map((v, i) => v + normalCorrection[i]);
       const slope = vectorNorm(ascent);
       const tolerance = 2e-10;
+      // For a design energy step the predicted gain is at most slope².
+      // Distinguish sub-tolerance improvements from failures of restoration.
+      if (objective === "design-e1" && slope ** 2 <= 1e-12 * (1 + Math.abs(value)) &&
+          closure.nearTarget && vectorNorm(closure.residual) < tolerance) {
+        return { status: "converged", value };
+      }
       if (slope <= 1e-8 * Math.max(1, vectorNorm(gradient))) {
         const feasible = closure.nearTarget && vectorNorm(closure.residual) < tolerance;
         const status = feasible ? "stationary" : "stalled";
@@ -1258,6 +1278,48 @@
       this.flowTime = nextTime;
       this.update();
       return accepted.step;
+    }
+
+    /** Compare equal integration times in both orders, starting at this exact pose. */
+    compareFlowComposition(otherKind) {
+      if (otherKind !== "hierarchy" && otherKind !== "sine-gordon") {
+        throw new RangeError("Choose the second mKdV or the sine–Gordon flow.");
+      }
+      const flows = [["hierarchy", 1], [otherKind, otherKind === "hierarchy" ? 2 : 1]];
+      const fields = flows.map(([kind, order]) => this.vectorField(kind, order));
+      const speeds = fields.map(vectorNorm);
+      const times = speeds.map((speed) => Math.min(0.025, 0.04 / Math.max(speed, EPSILON)));
+      const start = this.snapshot();
+      const probe = new Model(this.toJSON());
+      function compose(sequence) {
+        probe.restore(start);
+        for (const i of sequence) {
+          let elapsed = 0;
+          for (let step = 0; step < 100 && elapsed < times[i]; step++) {
+            elapsed += probe.advanceFlow(...flows[i], Math.min(times[i] / 8, times[i] - elapsed));
+          }
+          if (times[i] - elapsed > 1e-12 * times[i]) {
+            throw new RangeError("These flows need smaller increments at this configuration.");
+          }
+        }
+        return probe.curvatures.slice();
+      }
+      const forward = compose([0, 1]);
+      const reversed = compose([1, 0]);
+      const i3 = (kappa) => thirdSpectralIntegral(kappa, this.sign);
+      const initialIntegral = i3(start.curvatures);
+      const products = fields[0].reduce((sum, x, i) => sum + x * fields[1][i], 0);
+      return {
+        times, speeds,
+        relativeTransverse: speeds.every((x) => x > 128 * Number.EPSILON * Math.max(1, ...speeds))
+          ? vectorNorm(fields[1].map((x, i) => x - products / speeds[0] ** 2 * fields[0][i])) / speeds[1]
+          : null,
+        endpointError: vectorNorm(forward.map((x, i) => x - reversed[i])),
+        initialIntegral, integralDrift: Math.max(
+          Math.abs(i3(forward) - initialIntegral), Math.abs(i3(reversed) - initialIntegral)),
+        foldMargin: Math.PI - Math.max(...curvatureAngles(start.curvatures).map(Math.abs)),
+        energyBound: 2 * Math.asin(Math.exp(-firstHamiltonian(start.curvatures) / 2)),
+      };
     }
 
     diagnostics() {
