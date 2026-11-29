@@ -103,10 +103,8 @@ no optimisation:
 - **Torus knot.** The explicit oriented ring with `N = 3M` hinges and
   `M`-fold symmetry. Its centre line is the `(turns, M)` torus knot and its
   self-linking `M · turns` grows quadratically with `N`.
-  When Model lab generates this family, Studio fits the tetrahedra, twisted ribbon and edit
-  handles to the initial pose. The half-width leaves clearance between
-  non-neighbouring edges and accounts for the fold at each shared hinge.
-  Use **Motion → Appearance → Ribbon half-width** to narrow it further.
+  **Motion → Appearance → Ribbon half-width** also shows a conservative
+  half-width that leaves clearance between strands of the generated knot.
 
 The **Phase on the critical circle** slider moves `omega` over one period `4K`.
 This traverses the critical circle exactly, which the first mKdV flow `X(1)`
@@ -191,11 +189,12 @@ Use the selector beneath **Kaleidocycle Studio** to switch between **Tetrahedra*
 **Twisted ribbon** and **Printable links**. Each ribbon link has constant width
 and twists from one hinge axis to the next. On an anti-oriented ring its two
 edges exchange sides after one circuit. **Ribbon half-width** sets the half-width
-in units of the centre-line edge length. Each library example opens with a
-width fitted to the size of the ring, the spacing between strands and the
-folds at its hinges. Contact examples retain a visible band. You can narrow
-or widen it under **Motion → Appearance**. The width stays fixed during
-playback and editing. Choosing an example fits the new pose afresh.
+in units of the centre-line edge length. Choosing a library example or generating
+a model in Model lab fits the width to the size of the ring, the spacing
+between strands and the folds at its hinges. Contact examples retain a visible
+band. You can narrow or widen it under **Motion → Appearance**. The width stays
+fixed during playback, phase changes and editing. Regenerating a model fits its
+new starting pose.
 
 The Appearance card can colour links along the ring, by curvature (a diverging
 map of `kappa[n]` at each hinge), alternately, or in one colour. **Remove rigid

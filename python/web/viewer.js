@@ -1724,10 +1724,10 @@
     rebuildGeometry();
   }
 
-  function fitModelWidth(libraryExample, previousWidth) {
+  function fitModelWidth(fitForDisplay, previousWidth) {
     const slider = controls.ribbonWidth;
     const exactKnot = modelMetadata.family_parameters?.family === "torus_knot";
-    fittedWidth = libraryExample || exactKnot;
+    fittedWidth = fitForDisplay || exactKnot;
     const hint = element("ribbonWidthHint");
     hint.hidden = !fittedWidth;
     slider.disabled = false;
@@ -1735,18 +1735,27 @@
       Object.assign(slider, ordinaryWidth);
     } else {
       const widths = Mathematics.ribbonHalfWidths(model.configuration.vertices, model.torsionAngle);
-      if (libraryExample) {
-        Object.assign(slider, { min: "0.005", max: ordinaryWidth.max, step: "0.005" });
+      const limit = Math.min(Number(ordinaryWidth.max), widths.clearance);
+      const clearanceStep = limit > 0 ? 10 ** (Math.floor(Math.log10(limit)) - 2) : 0;
+      const clearanceWidth = clearanceStep ? Math.floor(limit / clearanceStep) * clearanceStep : 0;
+      if (fitForDisplay) {
+        // Use the catalogue's visual fit for the same geometry in Model lab.
+        const fineKnotSlider = generatedSource?.type === "knot" && clearanceStep > 0;
+        const step = fineKnotSlider ? Math.min(0.005, clearanceStep) : 0.005;
+        Object.assign(slider, { min: String(step), max: ordinaryWidth.max, step: String(step) });
         slider.value = String(Math.round(widths.display / 0.005) * 0.005);
-        hint.textContent = "Initial width follows the ring size, strand spacing and hinge angles. Adjust it for this view.";
+        hint.textContent = "Initial width follows the ring size, strand spacing and hinge angles.";
+        if (fineKnotSlider) {
+          hint.textContent += ` A half-width of ${clearanceWidth.toPrecision(3)} or less leaves clearance in this initial pose.`;
+        }
       } else {
-        // Model lab's explicit knot constructor keeps a clearance-limited slider.
-        const limit = Math.min(Number(ordinaryWidth.max), widths.clearance);
-        const step = limit > 0 ? 10 ** (Math.floor(Math.log10(limit)) - 2) : 0;
-        const max = step ? Math.floor(limit / step) * step : 0;
-        Object.assign(slider, { min: String(step), max: max.toPrecision(3), step: step ? String(step) : "any" });
-        slider.value = String(Math.min(Number(ordinaryWidth.value), max));
-        slider.disabled = max === 0;
+        // Imported explicit knots retain their clearance-limited slider.
+        Object.assign(slider, {
+          min: String(clearanceStep), max: clearanceWidth.toPrecision(3),
+          step: clearanceStep ? String(clearanceStep) : "any",
+        });
+        slider.value = String(Math.min(Number(ordinaryWidth.value), clearanceWidth));
+        slider.disabled = clearanceWidth === 0;
         hint.textContent = "The maximum width leaves clearance in the loaded knot.";
       }
     }
@@ -1777,7 +1786,7 @@
         : options.circle;
       currentPhase = options.phase ?? Number(modelMetadata.family_parameters?.phase ?? 0);
       generatedSource = options.generated || null;
-      fitModelWidth(Boolean(sampleKey || options.libraryMirror), options.halfWidth);
+      fitModelWidth(Boolean(sampleKey || generatedSource || options.libraryMirror), options.halfWidth);
       element("commentEditor").open = false;
       displayRotation = IDENTITY.slice();
       displayReference = null;
