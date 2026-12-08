@@ -62,7 +62,8 @@
         radial-gradient(circle at 35% 28%, rgba(74, 112, 88, 0.18), transparent 32%),
         linear-gradient(145deg, #111916 0%, #080c0a 72%);
     }
-    #viewport > canvas { display: block; width: 100%; height: 100%; }
+    /* Orbiting and sculpting take the whole touch gesture; the page must not pan instead. */
+    #viewport > canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     #printContactOverlay {
       position: absolute; inset: 0; z-index: 3; pointer-events: none;
       --link-a: #ff9a59; --link-b: #7fdcff;
@@ -579,6 +580,13 @@
     .chip.warn { color: var(--amber); border-color: rgba(241, 188, 106, 0.35); }
 
     .segmented.three { grid-template-columns: 1fr 1fr 1fr; }
+    .segmented.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .segmented.four button { padding-inline: 0; font-size: 11px; letter-spacing: -0.01em; white-space: nowrap; }
+    .flow-constants { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .flow-constants th { padding: 3px 0; color: var(--muted); font-size: 11px; font-weight: 500; text-align: right; }
+    .flow-constants td { padding: 4px 0; border-top: 1px solid var(--line); text-align: right; }
+    .flow-constants th:first-child, .flow-constants td:first-child { text-align: left; }
+    .flow-constants tr.selected td { color: var(--lime); }
     .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .lab-info {
       min-height: 30px;
@@ -753,10 +761,10 @@
           </section>
           <section id="viewportAnalysis" aria-labelledby="toggleViewportAnalysis" hidden></section>
         </div>
-        <div class="status-rack" aria-live="polite">
-          <div class="pill"><span class="signal"></span><strong id="cycleStatus">Loading</strong></div>
+        <div class="status-rack">
+          <div class="pill"><span class="signal"></span><strong id="cycleStatus" role="status">Loading</strong></div>
           <div class="pill" id="closurePill">Closure <strong id="closureStatus">—</strong></div>
-          <div class="pill" id="flowPill">Flow <strong id="flowStatus">Paused</strong></div>
+          <div class="pill" id="flowPill">Flow <strong id="flowStatus" role="status">Paused</strong></div>
         </div>
       </div>
       <div class="gesture-hint" id="gestureHint">Drag a vertex to sculpt · drag the background to orbit · scroll to zoom</div>
@@ -825,16 +833,16 @@
           <details class="comment-editor" id="commentEditor">
             <summary>Edit example comment</summary>
             <textarea id="exampleComment" aria-label="Example comment" aria-describedby="commentHelp" rows="4"></textarea>
-            <div id="commentHelp">Use $…$ for inline math or $$…$$ for a displayed equation. Export JSON to save.</div>
+            <div id="commentHelp">Use $…$ for inline maths or $$…$$ for a displayed equation. Export JSON to save.</div>
           </details>
           <div class="chips" id="modelChips"></div>
         </details>
 
         <details class="motion-options">
           <summary>Model lab</summary>
-          <div class="segmented" role="tablist" aria-label="Family">
-            <button id="labCriticalTab" class="active" role="tab" aria-selected="true">Critical circle</button>
-            <button id="labKnotTab" role="tab" aria-selected="false">Torus knot</button>
+          <div class="segmented" role="group" aria-label="Family">
+            <button id="labCriticalTab" class="active" aria-pressed="true">Critical circle</button>
+            <button id="labKnotTab" aria-pressed="false">Torus knot</button>
           </div>
           <div id="labCritical">
             <label class="control">
@@ -860,7 +868,7 @@
             <button class="ghost-button" id="labPrincipal" title="The global torsion minimum for this N">Principal family</button>
           </div>
 
-          <p class="hint">cn families κₙ = A cn(ω + nδ; k) close at the moduli where the closing angle Θ(k) = −2πj. The phase ω moves exactly along the critical circle.</p>
+          <p class="hint">cn families κₙ = A cn(ω + nδ; k) close at the moduli where the closing angle Θ(k) = −2πj. The phase ω moves exactly along the critical circle. <strong>Analysis → Critical circles</strong> charts every such circle.</p>
         </details>
 
         <details class="motion-options">
@@ -911,6 +919,7 @@
               <select id="analysisView">
                 <option value="overview">Overview</option>
                 <option value="optimisation">Shape optimisation</option>
+                <option value="census">Critical circles</option>
                 <option value="hessian">Hessian modes</option>
                 <option value="axis">Axis &amp; braid</option>
                 <option value="continuum">Continuum limit</option>
@@ -959,10 +968,11 @@
           </section>
           <section class="card" data-analysis-view="overview">
             <div class="card-title"><h3>Plots</h3><span id="analysisTag">Live</span></div>
-            <div class="segmented three" role="tablist" aria-label="Analysis view">
-              <button id="analysisProfile" class="active" role="tab" aria-selected="true">Curvature</button>
-              <button id="analysisPortrait" role="tab" aria-selected="false">Phase plane</button>
-              <button id="analysisClosing" role="tab" aria-selected="false">Closing Θ(k)</button>
+            <div class="segmented four" role="group" aria-label="Plot">
+              <button id="analysisProfile" class="active" aria-pressed="true">Curvature</button>
+              <button id="analysisPortrait" aria-pressed="false">Phase plane</button>
+              <button id="analysisClosing" aria-pressed="false">Closing Θ(k)</button>
+              <button id="analysisSpectrum" aria-pressed="false" title="Closing defect at every spectral angle">Spectrum</button>
             </div>
             <label id="closingSourceControl" class="control" hidden><span class="label-line">Branch</span>
               <select id="closingSource"><option value="current">Current model</option><option value="lab">Model lab preview</option></select>
@@ -987,6 +997,9 @@
             <details class="theory-note"><summary>Invariants and criticality</summary>
               <p>The hierarchy conserves E₁, E₂ and μ. The criticality residual tests the stationary curvature recurrence. Self-linking is SL = Wr + Nμ/(2π) for a ribbon with disjoint centre-line strands.</p>
             </details>
+          </section>
+          <section class="card" data-analysis-view="census" id="censusSection" aria-label="Critical circles" hidden>
+            <div id="censusLab"></div>
           </section>
           <section class="card" data-analysis-view="hessian" id="hessianSection" aria-label="Hessian modes" hidden>
             <div id="hessianLab"></div>
@@ -1018,6 +1031,18 @@
             </div>
             <details class="theory-note"><summary>Why compare the two orders?</summary>
               <p>Commuting flows reach the same configuration after equal times in either order. Endpoint error and drift of the third spectral integral measure numerical agreement. The transverse component measures the independence of the two fields.</p>
+            </details>
+          </section>
+          <section class="card" data-analysis-view="flows" id="flowConstantsSection" aria-labelledby="flowConstantsTitle" hidden>
+            <div class="card-title"><h3 id="flowConstantsTitle">Flow constants</h3><span id="flowConstantsTag">—</span></div>
+            <p class="hint" id="flowConstantsStatus" role="status"></p>
+            <table class="flow-constants" id="flowConstantsTable" hidden>
+              <thead><tr><th scope="col">Flow</th><th scope="col">Predicted</th><th scope="col">Along X(1)</th><th scope="col">Transverse</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <details class="theory-note"><summary>Every flow is the same motion</summary>
+              <p>On a torsion-critical ring every flow of the hierarchy is a constant multiple of the first, X(j) = β(j) X(1), with β(1) = 1, β(2) = λ and β(3) = λ² − 2(J − 1). The generating function is Σ β(j) t^(j−1) = (1 − 2λt + w²t²)^(−1/2) with w² = λ² + 4(J − 1); equivalently β(j) = w^(j−1) P(λ/w) for the Legendre polynomial P of degree j − 1, so X(j) rests on the circle exactly when λ/w is a zero of that polynomial.</p>
+              <p>On an anti-oriented ring the sine–Gordon flow is −(1 − cos μ)/χ times X(1), with χ² = (1 − λ/2)² + J − 1. Away from the critical circles the fields are independent: the last column is the fraction of each field transverse to X(1).</p>
             </details>
           </section>
         </div>
@@ -1084,6 +1109,7 @@
   <script src="sample-fallback.js"></script>
   <script src="sim.js"></script>
   <script src="families.js"></script>
+  <script src="stationary.js"></script>
   <script src="printmodel.js"></script>
   <script src="vendor/katex.min.js"></script>
   <script src="vendor/katex-auto-render.min.js"></script>
@@ -1094,6 +1120,7 @@
   <script src="configuration-orbits.js"></script>
   <script src="configuration-overlay.js"></script>
   <script src="axial-lab.js"></script>
+  <script src="census-lab.js"></script>
   <script src="hessian-lab.js"></script>
   <script src="continuum-lab.js"></script>
   <script src="viewer.js"></script>

@@ -150,6 +150,25 @@ async function clearance(builder, data, overrides) {
   assert.ok(trace.periodic, "the flow returns to its start");
   assert.equal(trace.states[0].flowTime, 0.75);
   assert.ok(trace.states[1].flowTime > trace.states[0].flowTime);
+  // Tracing in slices, as the studio does, gives the same poses.
+  const sliced = new Model(data);
+  sliced.flowTime = 0.75;
+  const tracer = Print.cycleTracer(sliced, "hierarchy", 2);
+  let slices = 0;
+  while (!tracer.run(-Infinity)) slices += 1;
+  assert.equal(slices, trace.states.length - 1);
+  assert.equal(tracer.periodic, true);
+  assert.deepEqual(tracer.states.map((state) => state.flowTime), trace.states.map((state) => state.flowTime));
+  assert.deepEqual(tracer.states.at(-1).points, trace.states.at(-1).points);
+  // A caller may supply its own step, for instance along an exact orbit.
+  const stepped = new Model(data);
+  const own = Print.traceCycle(stepped, "hierarchy", 2, {
+    maxSteps: 5,
+    advance: (ring) => ring.advanceFlow("hierarchy", 1, 0.004),
+  });
+  assert.equal(own.states.length, 6);
+  assert.equal(own.periodic, false);
+  assert.ok(Math.abs(own.states[5].flowTime - 0.02) < 1e-15);
   const alpha = placementsOf(trace.states[0], 1)[0].alpha;
   const cfg = Print.config({ torsion_angle: alpha, ...overrides });
   const parts = builder.unit(cfg);

@@ -929,8 +929,14 @@
    * cad_check.trace_kaleidocycle_motion: steps until the curvature angles
    * return to their starting values.  ``model`` is a studio Model (it is
    * moved; pass a copy). Each pose retains the geometry, solver state and flow time.
+   *
+   * The tracer works in slices, so that a page can stay responsive while an
+   * expensive flow is traced: ``run(deadline)`` steps until the cycle is
+   * complete or ``performance.now()`` passes the deadline, and returns whether
+   * the trace is complete. ``advance(model)`` replaces the default step
+   * ``model.advanceFlow(kind, order, 1)``.
    */
-  function traceCycle(model, kind, order, { maxSteps = 6000 } = {}) {
+  function cycleTracer(model, kind, order, { maxSteps = 6000, advance } = {}) {
     const angles = () => model.curvatures.map((k) => 2 * Math.atan(k / 2));
     const start = angles();
     const snapshot = () => ({
@@ -939,26 +945,46 @@
       state: typeof model.snapshot === "function" ? model.snapshot() : null,
       flowTime: model.flowTime,
     });
-    const states = [snapshot()];
+    const tracer = { states: [snapshot()], periodic: false, done: false, run };
     let leftStart = false;
     let previous = 0;
-    for (let step = 1; step <= maxSteps; step += 1) {
-      model.advanceFlow(kind, order, 1);
-      if (step % 12 === 0) model.project(2);
-      const now = angles();
-      let deviation = 0;
-      for (let i = 0; i < now.length; i += 1) {
-        const difference = Math.atan2(Math.sin(now[i] - start[i]), Math.cos(now[i] - start[i]));
-        deviation = Math.max(deviation, Math.abs(difference));
+    let step = 0;
+    function run(deadline = Infinity) {
+      while (!tracer.done) {
+        if (step === maxSteps) {
+          tracer.done = true;
+          break;
+        }
+        step += 1;
+        if (advance) advance(model);
+        else {
+          model.advanceFlow(kind, order, 1);
+          if (step % 12 === 0) model.project(2);
+        }
+        const now = angles();
+        let deviation = 0;
+        for (let i = 0; i < now.length; i += 1) {
+          const difference = Math.atan2(Math.sin(now[i] - start[i]), Math.cos(now[i] - start[i]));
+          deviation = Math.max(deviation, Math.abs(difference));
+        }
+        leftStart = leftStart || deviation > 0.3;
+        if (leftStart && previous < 0.03 && deviation > previous) {
+          tracer.periodic = tracer.done = true;
+          break;
+        }
+        tracer.states.push(snapshot());
+        previous = deviation;
+        if (performance.now() >= deadline) break;
       }
-      leftStart = leftStart || deviation > 0.3;
-      if (leftStart && previous < 0.03 && deviation > previous) {
-        return { states, periodic: true };
-      }
-      states.push(snapshot());
-      previous = deviation;
+      return tracer.done;
     }
-    return { states, periodic: false };
+    return tracer;
+  }
+
+  function traceCycle(model, kind, order, options) {
+    const tracer = cycleTracer(model, kind, order, options);
+    tracer.run();
+    return { states: tracer.states, periodic: tracer.periodic };
   }
 
   /**
@@ -1189,6 +1215,7 @@
     plateLayout,
     stl,
     threeMF,
+    cycleTracer,
     traceCycle,
     transformPoint,
     validate,

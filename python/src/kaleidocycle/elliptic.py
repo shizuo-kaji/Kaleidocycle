@@ -12,9 +12,17 @@ Every such sequence solves the stationary recurrence
 ``sigma = (-1)**m``.  Its torsion cosine is the explicit branch
 ``c_m(k) = cn(delta) + sn(delta)/dn(delta) Z(delta; k)``, and it closes up
 exactly when the closing angle ``Theta(k)`` of the frame monodromy reaches
-``-2*pi*j`` (Proposition "elliptic closure count").  The principal family
-``m = 3, j = 1`` realises the global minimum ``mu_N`` of the torsion angle
-over anti-oriented rings.
+``-2*pi*j`` (Proposition "elliptic closure count").  Here ``-Theta`` is the
+sum of the angles that the edges sweep about the axis of the chain; it has
+a closed form and decreases strictly from ``0`` to ``-m*pi``.  The principal
+family ``m = 3, j = 1`` realises the global minimum ``mu_N`` of the torsion
+angle over anti-oriented rings.
+
+The regular critical points of the torsion angle are exactly the circles
+``Gamma_{m,j}`` with ``3 <= m <= N - 3`` and ``1 <= j < min(m, N - m) / 2``
+(Theorem "the critical circles"); :func:`critical_circles` lists them.  For
+six hinges the single circle ``Gamma_{3,1}``, the classical Kaleidocycle, is
+the whole anti-oriented configuration space.
 
 The module also provides the quadratic forms behind the index theorem: the
 Jacobi operator of the recurrence and the second variation of the torsion on
@@ -39,10 +47,12 @@ from scipy.optimize import brentq
 from scipy.special import ellipe, ellipj, ellipk, ellipkinc, elliprd, elliprf, elliprj
 
 from .integrable import FramedPolygon, reconstruct_framed_polygon
+from .stationary import axial_angles
 
 FloatArray = NDArray[np.float64]
 
 __all__ = [
+    "CriticalCircle",
     "EllipticFamily",
     "TorsionHessian",
     "branch_continuum_constants",
@@ -51,6 +61,8 @@ __all__ = [
     "closing_moduli",
     "continuum_closing_density",
     "continuum_constants",
+    "critical_circle",
+    "critical_circles",
     "elliptic_family",
     "elliptic_torsion_cosine",
     "fixed_torsion_jacobian",
@@ -61,6 +73,7 @@ __all__ = [
     "project_to_design_space",
     "principal_family",
     "quadratic_inertia",
+    "restricted_jacobi_inertia",
     "right_angle_family",
     "torsion_hessian",
     "torsion_limit_modulus",
@@ -261,8 +274,8 @@ class EllipticFamily:
         """Return (radius, unwrapped azimuth, height) for vertices 0 through N.
 
         Use the Jacobi cylindrical vertex formula for 0 < m <= N/2, in
-        unit-edge coordinates. Heights use the package's positive torsion
-        convention (opposite the heights in the Jacobi manuscript). The
+        unit-edge coordinates. Heights use the positive torsion convention
+        shared with the Jacobi manuscript. The
         final minus initial azimuth and height give the screw monodromy.
         The default angle enforces axial closure. Supplying another angle
         retains the cn curvature but permits axial drift and rotation.
@@ -358,13 +371,43 @@ class EllipticFamily:
         """Principal value of the rotation angle of ``R`` about ``M``.
 
         ``R`` fixes the multiplier vector, and the family closes exactly when
-        this angle vanishes.  Use :func:`closing_angle_curve` for the
-        continuous lift ``Theta`` with ``Theta(0+) = 0``.
+        this angle vanishes.  :meth:`closing_angle_lift` is the continuous
+        lift ``Theta`` with ``Theta(0+) = 0``.
         """
 
         return _rotation_angle_about(
             self.closing_rotation(phase), self.multiplier_vector(phase)
         )
+
+    def axial_angles(self, phase: float = 0.0) -> FloatArray:
+        """Angles ``alpha[0..N-1]`` swept by the edges about the axis.
+
+        Each lies in ``(0, pi)``; see :func:`~kaleidocycle.stationary.axial_angles`.
+        They are evaluated in closed form, without reconstructing the chain,
+        with ``4 (J - 1) = 4 k^2 (1 - k^2) (sn(delta) / dn(delta))^4``.
+        """
+
+        k = self.modulus
+        sn, _, dn, _ = ellipj(self.step, k * k)
+        return axial_angles(
+            self.curvatures(phase),
+            self.multiplier,
+            self.torsion_cosine,
+            sign=self.sign,
+            excess=float(4.0 * k * k * (1.0 - k) * (1.0 + k) * (sn / dn) ** 4),
+        )
+
+    def closing_angle_lift(self, phase: float = 0.0) -> float:
+        """The closing angle ``Theta = -sum(alpha)``.
+
+        It agrees with :meth:`closing_angle` modulo ``2*pi``.  For
+        ``0 < m < N/2`` it does not depend on the phase and decreases
+        strictly from ``0`` to ``-m*pi`` as the modulus increases over the
+        admissible interval; the family closes at ``Theta = -2*pi*j``, and
+        ``j`` is the number of turns of the centre line about its axis.
+        """
+
+        return -float(np.sum(self.axial_angles(phase)))
 
 
 def elliptic_family(n_hinges: int, winding: int, modulus: float) -> EllipticFamily:
@@ -404,11 +447,13 @@ def elliptic_torsion_cosine(n_hinges: int, winding: int, modulus: float) -> floa
 
 
 def torsion_limit_modulus(n_hinges: int, winding: int, *, cosine: float = 1.0) -> float:
-    """Modulus at which the increasing torsion branch reaches ``cosine``.
+    """A modulus at which the torsion branch ``c_m`` takes the value ``cosine``.
 
-    For ``0 < m < N/2`` the branch increases from ``cos(pi m / N)`` to
-    infinity, so the default returns the endpoint ``q_m^*`` of the
-    admissible interval (``c_m = 1``).
+    For ``0 < m < N/2`` the branch tends to ``cos(pi m / N)`` as the modulus
+    tends to ``0`` and to infinity as it tends to ``1``, and the moduli with
+    ``c_m < 1`` form one interval.  The default returns the endpoint of this
+    admissible interval (``c_m = 1``).  No monotonicity of ``c_m`` is used:
+    for another value the result is a root of ``c_m = cosine`` in ``(0, 1)``.
     """
 
     m = int(winding)
@@ -429,12 +474,11 @@ def closing_angle_curve(
     samples: int = 240,
     phase: float = 0.0,
 ) -> tuple[FloatArray, FloatArray]:
-    """Return moduli and the continuous closing angle ``Theta`` on them.
+    """Return moduli and the closing angle ``Theta`` on them.
 
-    The default grid covers ``(0, q_m^*)`` up to ``c_m = 1 - 1e-8``.  The lift
-    is normalised by ``Theta(0+) = 0``; by the paper it decreases strictly to
-    ``-m*pi``.  On the default grid, intervals whose principal values jump by
-    more than ``pi/2`` are bisected before unwrapping.
+    The default grid covers ``(0, q_m^*)`` up to ``c_m = 1 - 1e-8``.  The
+    angle is :meth:`EllipticFamily.closing_angle_lift`; by the paper it
+    decreases strictly from ``0`` to ``-m*pi``.
     """
 
     if moduli is None:
@@ -444,25 +488,9 @@ def closing_angle_curve(
         grid = np.asarray(moduli, dtype=float)
         if grid.ndim != 1 or grid.size < 2 or np.any(np.diff(grid) <= 0.0):
             raise ValueError("moduli must be a strictly increasing 1-D array")
-
-    def principal_values(values: FloatArray) -> FloatArray:
-        return np.array(
-            [elliptic_family(n_hinges, winding, k).closing_angle(phase) for k in values]
-        )
-
-    angles = principal_values(grid)
-    for _ in range(6):
-        jumps = np.angle(np.exp(1j * np.diff(angles)))
-        coarse = np.nonzero(np.abs(jumps) > np.pi / 2)[0]
-        if coarse.size == 0 or moduli is not None:
-            break
-        midpoints = 0.5 * (grid[coarse] + grid[coarse + 1])
-        grid = np.sort(np.concatenate((grid, midpoints)))
-        angles = principal_values(grid)
-    jumps = np.angle(np.exp(1j * np.diff(angles)))
-    theta = angles[0] + np.concatenate(([0.0], np.cumsum(jumps)))
-    # Normalise the lift so that Theta(0+) = 0.
-    theta -= 2.0 * np.pi * np.round(theta[0] / (2.0 * np.pi))
+    theta = np.array(
+        [elliptic_family(n_hinges, winding, k).closing_angle_lift(phase) for k in grid]
+    )
     return grid, theta
 
 
@@ -481,22 +509,24 @@ def closing_moduli(n_hinges: int, winding: int) -> tuple[float, ...]:
     levels = range(1, (m - 1) // 2 + 1)
     if not levels:
         return ()
-    ks, theta = closing_angle_curve(n, m)
+    upper = torsion_limit_modulus(n, m, cosine=1.0 - 1e-8)
 
-    def principal(k: float) -> float:
-        return elliptic_family(n, m, k).closing_angle()
+    def excess(k: float, target: float) -> float:
+        return elliptic_family(n, m, k).closing_angle_lift() - target
 
-    roots = []
-    for level in levels:
-        target = -2.0 * np.pi * level
-        crossing = np.nonzero((theta[:-1] - target) * (theta[1:] - target) <= 0.0)[0]
-        if crossing.size == 0:
-            raise RuntimeError(f"closing level {level} not bracketed for N={n}, m={m}")
-        index = int(crossing[0])
-        roots.append(
-            float(brentq(principal, ks[index], ks[index + 1], xtol=1e-15, rtol=1e-15))
+    return tuple(
+        float(
+            brentq(
+                excess,
+                1e-4,
+                upper,
+                args=(-2.0 * np.pi * level,),
+                xtol=1e-15,
+                rtol=1e-15,
+            )
         )
-    return tuple(roots)
+        for level in levels
+    )
 
 
 def closed_elliptic_family(
@@ -543,6 +573,146 @@ def right_angle_family(n_hinges: int, level: int = 1) -> EllipticFamily:
     if not 1 <= j < n / 4:
         raise ValueError(f"level must satisfy 1 <= level < N/4 for N={n}")
     return elliptic_family(n, n // 2, float(np.sin(2.0 * np.pi * j / n)))
+
+
+@dataclass(frozen=True, slots=True)
+class CriticalCircle:
+    """The critical circle ``Gamma_{m,j}`` of the torsion angle.
+
+    ``winding`` is ``m`` and ``level`` is ``j``.  The circle is the phase
+    orbit of the closed cn family ``family``: for ``m < N/2`` the one at the
+    ``j``-th closing modulus, for ``m = N/2`` the right-angle circle, and
+    for ``m > N/2`` the mirror image of ``Gamma_{N-m,j}``, which is the cn
+    family with winding ``m`` at the same modulus.
+    """
+
+    n_hinges: int
+    winding: int
+    level: int
+    family: EllipticFamily
+
+    @property
+    def sign(self) -> int:
+        """Monodromy sign ``(-1)**m``."""
+
+        return self.family.sign
+
+    @property
+    def modulus(self) -> float:
+        """Elliptic modulus of the closed family."""
+
+        return self.family.modulus
+
+    @property
+    def torsion_angle(self) -> float:
+        """Torsion angle of the rings on the circle."""
+
+        return self.family.torsion_angle
+
+    @property
+    def kind(self) -> str:
+        """``"acute"``, ``"right"`` or ``"obtuse"``: ``m`` against ``N/2``."""
+
+        if 2 * self.winding < self.n_hinges:
+            return "acute"
+        return "right" if 2 * self.winding == self.n_hinges else "obtuse"
+
+    @property
+    def inertia(self) -> tuple[int, int, int]:
+        """Inertia ``(N - m - 3, m - 3, 1)`` of the torsion Hessian.
+
+        The order is (positive, negative, zero), modulo rotations; the zero
+        direction is the circle itself.
+        """
+
+        return (self.n_hinges - self.winding - 3, self.winding - 3, 1)
+
+    @property
+    def is_local_minimum(self) -> bool:
+        """Whether the circle consists of local minima (``m = 3``)."""
+
+        return self.winding == 3
+
+    @property
+    def is_local_maximum(self) -> bool:
+        """Whether the circle consists of local maxima (``m = N - 3``)."""
+
+        return self.winding == self.n_hinges - 3
+
+    @property
+    def mirror(self) -> tuple[int, int]:
+        """Indices ``(N - m, j)`` of the mirror circle."""
+
+        return (self.n_hinges - self.winding, self.level)
+
+    def curvatures(self, phase: float = 0.0) -> FloatArray:
+        """Cayley curvatures at elliptic phase ``omega``."""
+
+        return self.family.curvatures(phase)
+
+    def configuration(self, phase: float = 0.0) -> FramedPolygon:
+        """The closed ring at elliptic phase ``omega``."""
+
+        return self.family.configuration(phase)
+
+
+def _census_levels(n_hinges: int, winding: int) -> range:
+    """Closing indices ``1 <= j < min(m, N - m) / 2``."""
+
+    smaller = min(winding, n_hinges - winding)
+    return range(1, (smaller - 1) // 2 + 1)
+
+
+def critical_circle(n_hinges: int, winding: int, level: int = 1) -> CriticalCircle:
+    """The critical circle ``Gamma_{m,j}`` with ``N`` hinges.
+
+    The indices must satisfy ``3 <= m <= N - 3`` and
+    ``1 <= j < min(m, N - m) / 2``.
+    """
+
+    n = int(n_hinges)
+    m = int(winding)
+    j = int(level)
+    if not 3 <= m <= n - 3:
+        raise ValueError(f"winding must satisfy 3 <= m <= N - 3 for N={n}")
+    levels = _census_levels(n, m)
+    if j not in levels:
+        raise ValueError(f"level must lie in 1..{len(levels)} for N={n}, m={m}")
+    if 2 * m == n:
+        family = right_angle_family(n, j)
+    else:
+        modulus = closing_moduli(n, min(m, n - m))[j - 1]
+        family = elliptic_family(n, m, modulus)
+    return CriticalCircle(n, m, j, family)
+
+
+def critical_circles(
+    n_hinges: int, sign: int | None = None
+) -> tuple[CriticalCircle, ...]:
+    """All critical circles of the torsion angle on rings with ``N`` hinges.
+
+    Modulo rotations, the regular closed torsion-critical configurations
+    with monodromy sign ``sigma`` are exactly the circles ``Gamma_{m,j}`` with
+
+        3 <= m <= N - 3,   (-1)**m = sigma,   1 <= j < min(m, N - m) / 2.
+
+    ``sign=None`` lists both signs.  The result is ordered by ``(m, j)`` and
+    is empty for ``N <= 5``.  For ``N >= 7`` the only regular local minima
+    form ``Gamma_{3,1}`` and the only regular local maxima ``Gamma_{N-3,1}``.
+    For ``N = 6`` the list is the classical Kaleidocycle ``Gamma_{3,1}``
+    alone, which is the whole anti-oriented configuration space; there is
+    no regular oriented ring with six hinges.
+    """
+
+    n = int(n_hinges)
+    if sign not in (None, 1, -1):
+        raise ValueError("sign must be 1, -1 or None")
+    return tuple(
+        critical_circle(n, m, j)
+        for m in range(3, n - 2)
+        if sign is None or (-1) ** m == sign
+        for j in _census_levels(n, m)
+    )
 
 
 def torus_knot_binormals(cells: int, turns: int, *, mirror: bool = False) -> FloatArray:
@@ -637,6 +807,32 @@ def jacobi_operator(
     weights = 1.0 + kappa**2 / 4.0
     diagonal = float(multiplier) * (1.0 - kappa**2 / 4.0) / (2.0 * weights**2)
     return 0.5 * (shift + shift.T) - np.diag(diagonal)
+
+
+def restricted_jacobi_inertia(
+    curvatures: ArrayLike,
+    multiplier: float,
+    *,
+    sign: int = 1,
+    tol: float | None = None,
+) -> tuple[int, int, int]:
+    """Inertia of the Jacobi operator on the complement of ``grad E1``.
+
+    On the cn family with ``0 < m < N/2`` it is ``(m - 1, N - m - 1, 1)`` at
+    every modulus, closing or not, and the radical is spanned by the first
+    mKdV field.  This is the algebraic input of the index theorem.
+    """
+
+    kappa = np.asarray(curvatures, dtype=float)
+    jacobi = jacobi_operator(kappa, multiplier, sign=sign)
+    gradient = kappa / (2.0 * (1.0 + kappa**2 / 4.0))
+    if not np.any(gradient):
+        raise ValueError("the gradient of E1 vanishes at the zero sequence")
+    basis, _ = np.linalg.qr(
+        np.column_stack((gradient, np.eye(kappa.size))), mode="reduced"
+    )
+    complement = basis[:, 1 : kappa.size]
+    return quadratic_inertia(complement.T @ jacobi @ complement, tol=tol)
 
 
 def _split_binormals(binormals: ArrayLike, sign: int) -> FloatArray:

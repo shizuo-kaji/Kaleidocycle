@@ -85,7 +85,17 @@
       }
       return { radius: Math.hypot(x, y), angle, height: z };
     });
-    return { point, direction, projected, coordinates, turns: angle / TAU };
+    // The axis vector V has height kappa[n] over the hinge direction B[n], and
+    // pairs with the vector area A of the centre line to <V, A> = N.
+    const heightError = Math.max(...q.map((value, i) =>
+      Math.abs(dot(force, [frames[i][2], frames[i][5], frames[i][8]]) - value)));
+    const area = [0, 0, 0];
+    for (let i = 0; i < model.n; i++) {
+      const product = cross(vertices[i], vertices[i + 1]);
+      for (let d = 0; d < 3; d++) area[d] += product[d] / 2;
+    }
+    return { point, direction, projected, coordinates, turns: angle / TAU,
+      force, area, pairing: dot(force, area), heightError };
   }
 
   // Count only regular diagrams. Endpoint hits, collinear overlaps, triple
@@ -262,6 +272,7 @@
             <div><dt>Crossings</dt><dd data-slot="crossings"></dd></div>
             <div><dt>Signed sum w</dt><dd data-slot="exponent"></dd></div>
             <div><dt>Self-linking SL</dt><dd data-slot="linking"></dd></div>
+            <div><dt>Pairing ⟨V, A⟩</dt><dd data-slot="pairing"></dd></div>
           </dl>
           <p class="hint" data-slot="crossingStatus" hidden></p>
           <label class="control"><span class="label-line">Vertex <strong data-slot="vertexNumber">0</strong></span>
@@ -274,6 +285,7 @@
           <details class="theory-note"><summary>Braid and winding</summary>
             <p data-slot="classification"></p>
             <p>Blue and amber mark positive and negative crossings. Azimuth and height are relative to vertex 0.</p>
+            <p>The axis vector V has height κₙ over each hinge direction Bₙ. With the vector area A of the centre line, ⟨V, A⟩ = N for every critical ring, so A ≠ 0 and the closing defect vanishes to order exactly four.</p>
             <dl class="analysis-values"><div><dt>Edge azimuth step (rad)</dt><dd data-slot="steps"></dd></div></dl>
           </details>
         </div>
@@ -344,6 +356,7 @@
         slots.crossings.textContent = count ? diagram.hits.length : '—';
         slots.exponent.textContent = count ? diagram.exponent : '—';
         slots.linking.textContent = count ? diagram.exponent + circle.winding / 2 : '—';
+        slots.pairing.textContent = format(geometry.pairing, 6) + ' (N = ' + circle.n + ')';
         slots.crossingStatus.hidden = count;
         slots.crossingStatus.textContent = count ? '' : topology.embedded === false
           ? 'The centre line intersects itself at this phase.' : diagram.reason;

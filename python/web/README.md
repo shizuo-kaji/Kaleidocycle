@@ -64,13 +64,30 @@ steps between redraws. For expensive flows the achieved speed depends on
 the time needed for each step. **Single step** uses a finer increment of
 0.0012 flow-time units at 1×.
 
-Time integration uses RK4. Negative flows compare a full step with two half
-steps to control the integration error. Positive flows also use this check
-when intermediate velocities change rapidly or the displacement exceeds its
-limit. High orders can require very small steps, even near a stationary
-configuration. The displayed
+Time integration uses RK4. The negative flows, and the positive flows of order
+three and above, compare a full step with two half steps to control the
+integration error. `X(1)` and `X(2)` take plain steps and use this check only
+when intermediate velocities change rapidly. High orders can require very
+small steps, even near a stationary configuration; playback that makes no
+visible progress for three seconds stops with a message. The displayed
 `t` accumulates the accepted steps. A periodic constraint correction controls
 floating-point drift.
+
+A step moves each hinge by at most 0.018 in the variable
+`s = 2 asinh(kappa / 2)`, for which `1 + kappa² / 4 = cosh²(s / 2)`. This is
+the curvature itself for a gentle bend and `2 log|kappa|` near a fold, where
+the curvature and its rate of change are both large while the ring turns
+slowly: a ring with `|kappa|` up to 86 is then followed in a fortieth of the
+steps that a bound on `kappa` itself would need.
+
+The fields `X(j)` come from a recurrence whose rounding error grows like
+`2^j`. From order 8 the line under the flow controls gives this error as a
+fraction of the field, estimated as `2^(j−1) ε max|kappa| / max|X(j)|`, and
+advises a lower order once it dominates. The recurrence of the negative fields
+`X(−r)` amplifies rounding errors by a factor of order `(N / pi)²` with each
+order, whatever the size of the field; there the error is estimated from the
+change of the field when the curvatures move in their last bits. On a critical
+circle with `N = 21` it reaches the size of the field at order 12.
 
 The Diagnostics panel updates **Wr** (standard Gauss writhe) and the
 normalised self-linking **SL = Wr + Nμ/(2π)** with each flow step or edit;
@@ -89,6 +106,30 @@ D[n] (kappa[n-1] + kappa[n+1]) = lambda kappa[n],   lambda = 2 cos(mu) + E2 / N,
 with `D[n] = 1 + kappa[n]^2 / 4`. It vanishes exactly at torsion-critical
 configurations and is of order one for generic rings.
 
+On a torsion-critical ring every flow of either hierarchy is a constant
+multiple of the first: `X(j) = beta[j] X(1)`, with
+`sum beta[j] t^(j−1) = (1 − 2 lambda t + (lambda² + 4 (J − 1)) t²)^(−1/2)`, and
+the sine–Gordon field is another multiple. The line under the flow controls
+then gives the constant for the selected flow, so a higher flow is seen to be
+the same motion along the phase circle at another, possibly negative, speed.
+
+On a known critical circle (a Model lab ring, or an example that records its
+family) the studio does not integrate at all, until the pose is edited. Every
+flow moves the phase at a constant rate, and for `X(j)` and `X(−1)` this rate
+is the closed-form constant times the rate of `X(1)`: the ring is moved along
+its circle by that amount, exactly, at every order up to `N`. A flow much
+faster than `X(1)` is shown at no more than two turns of the phase per second;
+the flow time then advances more slowly, and the line under the flow controls
+says so. A higher negative flow `X(−r)` has no closed-form constant here: its
+rate is read from the computed field while that field is tangent to the
+circle, and otherwise the flow is integrated and returned to the circle after
+every step.
+
+An integrated flow would not stay on the circles with closing index `j ≥ 2`:
+there a perturbation of size `1e-10` grew exponentially under `X(1)` in every
+case tried, at rates between 0.1 and 1 per unit of flow time. No growth was
+seen on the circles with `j = 1`. These are numerical observations.
+
 ## Model lab: exact families
 
 The Model lab builds exact configurations in the browser (`families.js`), with
@@ -96,14 +137,18 @@ no optimisation:
 
 - **Critical circle.** The Jacobi elliptic family
   `kappa[n] = A cn(omega + n delta; k)` with `delta = 2 K(k) m / N`. For
-  `3 ≤ m < N/2` the studio computes the closing angle `Theta(k)` of the frame
-  monodromy, which decreases from 0 to `−m pi`, and solves `Theta(k) = −2 pi j`
+  `3 ≤ m < N/2` the studio evaluates the closing angle `Theta(k)` of the frame
+  monodromy in closed form, as a sum of `N` arctangents in
+  `kappa[n] kappa[n+1]` with no frame transport or unwrapping. It decreases
+  from 0 to `−m pi`, and the studio solves `Theta(k) = −2 pi j`
   for each closing index `j = 1, …, ⌊(m − 1)/2⌋`. For `m = N/2` it uses the
   right-angle circles `k = sin(2 pi j / N)`, `1 ≤ j < N/4`. The information line
   shows `k`, `mu`, `sigma = (−1)^m` and the torsion Hessian inertia
   `(N − m − 3, m − 3, 1)`: `m = 3` is the minimum (**Principal family**),
   `m = N − 3` the maximum, and everything in between is a saddle. **Mirror dual**
-  gives `mu* = pi − mu` and winding `N − m`.
+  gives `mu* = pi − mu` and winding `N − m`. With six hinges the right-angle
+  circle is the whole anti-oriented configuration space: such a ring closes
+  only at `mu = pi/2`, and the torsion slider says so.
 - **Torus knot.** The explicit oriented ring with `N = 3M` hinges and
   `M`-fold symmetry. Its centre line is the `(turns, M)` torus knot and its
   self-linking `M · turns` grows quadratically with `N`.
@@ -111,14 +156,20 @@ no optimisation:
   half-width that leaves clearance between strands of the generated knot.
 
 The **Phase on the critical circle** slider moves `omega` over one period `4K`.
-This traverses the critical circle exactly, which the first mKdV flow `X(1)`
-also does, up to time reparametrisation. The JavaScript elliptic functions use
-the AGM and the descending Landen transformation. Its closing moduli agree with
-`src/kaleidocycle/elliptic.py` to about `1e-15`.
+This traverses the critical circle exactly. The first mKdV flow `X(1)` moves
+along the same circle, up to time reparametrisation. The JavaScript elliptic
+functions use the AGM and the descending Landen transformation. Its closing
+moduli agree with `src/kaleidocycle/elliptic.py` to about `1e-15`: up to
+`N = 60` both are within `2e-15` of roots computed with 50 digits.
 
 The selected example, the closing index and the mirror setting are recorded in the
 URL hash (`#sample=…`, `#critical=N,m,j&phase=…`, `#knot=M,turns`, optionally
-`&mirror=1`), so **Copy link** (⧉) reproduces the current model.
+`&mirror=1`), so **Copy link** (⧉) reproduces the current model. An example
+that has moved along its critical circle adds `&phase=…` as well. An edited
+pose has no link of its own: the link then opens the starting model, and a
+dropped file has none, so use **Export JSON** for those. A link that names a
+model outside the Model lab is refused with a message, and the model on screen
+stays.
 
 ## Shape optimisation
 
@@ -136,6 +187,11 @@ minimising circle. The quadratic bending energy Σφ² and second Hamiltonian E�
 use fixed torsion. **Torsion μ** varies the common angle in radians. Each step preserves ring
 closure and the frame boundary condition for the selected orientation.
 The search is local. A stationary starting shape can finish at step zero.
+A run ends as **Stationary** when the constrained gradient vanishes within
+tolerance, as **Converged** when the predicted change of the objective falls
+below the numerical tolerance, as **Limit reached** when the torsion angle
+comes within 0.08 rad of 0 or π, the range handled here, and as **Stalled**
+when no improving step keeps the ring closed.
 Use **Motion → Model information & files → Export JSON** to save a resulting pose.
 
 ## Configuration spaces and elliptic branches
@@ -171,6 +227,15 @@ torus, then click the diagram to choose a pose. To change the torsion, use
 
 Choose a tool from **Analysis view** to work with the current model. All views run offline.
 
+- **Critical circles.** The complete list of torsion-critical circles of
+  regular rings: one circle for each winding `3 ≤ m ≤ N − 3` and closing
+  index `1 ≤ j < min(m, N − m)/2`. The chart plots their torsion angles
+  against the winding for the current hinge count, or against the hinge count
+  for `N = 6, …, 24`; the marker shape is the orientation, the colour the
+  closing index, and the mirror symmetry `mu ↦ pi − mu` is visible at a
+  glance. Hover over a marker to read its modulus, Hessian inertia and
+  critical type, and click it (or use the arrow keys and Enter) to load that
+  circle.
 - **Hessian modes.** Load a critical circle and measure the
   constrained Hessian at the current phase. Compare its numerical inertia to
   (N − m − 3, m − 3, 1) and select an eigenmode to see its signed hinge tilts.
@@ -180,6 +245,9 @@ Choose a tool from **Analysis view** to work with the current model. All views r
   signs when the diagram is regular. In **Screw monodromy at fixed k**, vary
   the trial torsion and compare the measured slope of the rotation angle with
   the negative axial displacement. The 3D ring stays on its closed branch.
+  **Pairing ⟨V, A⟩** checks that the axis vector, whose height over each
+  hinge direction is `kappa[n]`, pairs with the vector area of the centre
+  line to exactly `N`.
   Generated circles report the all-phase knot type or self-intersection when
   the branch is classified. The crossing sum and SL on screen use Studio's
   orientation convention.
@@ -193,7 +261,10 @@ Choose a tool from **Analysis view** to work with the current model. All views r
   on an anti-oriented ring, in both orders from one pose. The readout gives the
   curvature endpoint discrepancy, field speeds, the component transverse to
   X(1), the drift of the third spectral integral and the bending-energy bound
-  on the angular margin to a fold.
+  on the angular margin to a fold. **Flow constants** lists, for the current
+  pose, the component of each field along X(1) beside the constant predicted
+  for a critical ring, and the relative size of the transverse remainder: it
+  vanishes on a critical circle and is of order one on a generic ring.
 
 ## Analysis plots
 
@@ -205,6 +276,13 @@ Choose a tool from **Analysis view** to work with the current model. All views r
 - **Closing Θ(k)** uses the current model’s elliptic branch by default and
   highlights its closing index. Select **Branch → Model lab preview** to plot
   another branch, including when the model has no identified elliptic branch.
+- **Spectrum**: the closing defect `D(nu) = 3 − tr(F[N](nu) H)` of the chain
+  with the current curvatures and trial torsion angle `nu`, where
+  `H = diag(1, sigma, sigma)`. A closed ring is a zero of order at least four
+  at `nu = mu`, with leading coefficient `|A|²` for the vector area `A`; the
+  dotted curve is that quartic. Every flow preserves the whole curve, so it
+  stays on its faint initial copy during playback and moves only when the
+  shape is edited.
 
 ## Mirror duality and display tools
 
@@ -263,6 +341,8 @@ as STL. STEP files need the Python package.
 
 Set **Minimum clearance (mm)** to the distance below which **Check contacts**
 flags a pair of links (default 0.4 mm). The check traces the selected flow from the current pose
+(in short slices, so the page stays responsive and a change of pose or flow
+cancels it; on a known critical circle it samples the circle itself)
 and measures, as `check_kaleidocycle_clearance` does, the smallest gap between
 links that do not share a hinge (in up to 72 poses) and between adjacent links
 away from their shared hinge. Two adjacent links are placed relative to each
@@ -300,14 +380,19 @@ each update the editor:
 
 The selected point follows the pointer only as far as the local configuration
 space permits. The rest of the ring moves coherently and constant torsion is
-preserved by reconstruction.
+preserved by reconstruction. At a torsion extremum the closure equations are
+degenerate and the projection converges only linearly, so it is completed when
+the pointer is released; the status beside **Interactive geometry** then says
+whether the constraints were restored.
 
 ### Changing torsion
 
 The torsion-angle slider changes `mu` by continuation. Each small change in
 `mu` is followed by a least-norm curvature correction. If the requested value
 leaves the current local branch, the previous valid configuration is restored
-and the interface reports that the limit was reached.
+and the interface reports that the limit was reached. The slider covers half a
+radian on either side of the ring's torsion, stays at least 0.08 rad from 0 and
+π, and re-centres when it is released.
 
 After editing, **Use as initial** makes the current shape the reset state.
 **Export JSON** writes the constrained configuration in the package's usual
@@ -403,18 +488,28 @@ python scripts/build_web_samples.py
 
 - `index.html` — British-English interface and responsive styling.
 - `viewer.js` — three.js rendering, camera gestures, picking and UI wiring.
+  The scene is drawn when something changes, not in every frame.
 - `optimizer-ui.js` — optimisation controls and objective history.
 - `example-library.js` — topic and family navigation, catalogue search and centre-line previews.
 - `sim.js` — server-independent curvature model, constraints, flows,
   criticality diagnostics and display alignment; it can also be loaded by Node
   for mathematical tests.
-- `families.js` — Jacobi elliptic functions, closing moduli, critical circles,
-  right-angle circles, torus-knot rings and mirror duality.
+- `families.js` — Jacobi elliptic functions, the closing angle, closing
+  moduli, critical circles and their complete list, right-angle circles,
+  torus-knot rings and mirror duality.
+- `stationary.js` — the stationary Lax vector and its invariant, the flow
+  constants of a critical ring, the closing defect and the vector area.
+- `hessian-lab.js`, `axial-lab.js`, `census-lab.js`, `continuum-lab.js`,
+  `fibre-lab.js` — the tools of **Analysis view**.
 - `printmodel.js` — printable twisted-plate links, pins and captive rings (the
   geometry of `cad.py` on manifold-3d), link placement along the ring,
   contact check, and STL and 3MF writers.
 - `test_sim.js` — Node checks of both scripts against the Python package
   (`node test_sim.js`).
+- `test_stationary.js` — Node checks of the closing angle, the list of
+  critical circles, the flow constants and the closing defect against the
+  Python package (`node test_stationary.js`). The other `test_*.js` files
+  check the corresponding tools in the same way.
 - `test_print.js` — Node checks of `printmodel.js` against build123d and the
   Python contact check (`node test_print.js`).
 - `../scripts/build_featured_samples.py` — exact featured samples.

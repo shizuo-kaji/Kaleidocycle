@@ -44,6 +44,8 @@ per twisted period. The nine-hinge unknots have one or two half-twists.
 | `negative_hierarchy_field(kappa, order, mu)` | Anti-periodic source hierarchy at arbitrary positive order. Order 1 agrees with sine–Gordon. |
 | `negative_hierarchy_hamiltonians(kappa, count, mu)` | Coefficients of the source Hamiltonian through order \(-\mathrm{count}\), in the same normalisation as the field. |
 | `lift_coefficients` | Moving-frame vertex and angular velocities `(v[n], w[n])` for `mkdvN`, `negativeN`, and sine–Gordon. |
+| `recursion_operator`, `scalar_lax_vector` | The recursion operator `R^[h] f` with a fixed primitive `h`, and the Lax vectors `W[n][f, h](nu)` with `W[n+1] - L[n+1](nu)^T W[n] = ((R^[h] - 2 cos nu) f)[n+1] / D[n+1] e3`. |
+| `hierarchy_scalar_data` | The pair `(f, h)` of the `order`-th positive flow at a torsion angle, with `R^[h] f = 2 cos(mu) f + X^(order)`; its Lax vector is the angular lift returned by `lift_coefficients`. |
 | `lifted_velocities` | World-coordinate vertex and binormal velocities, including the terminal value. |
 | `integrate_curvature_flow` | DOP853 integration sampled at user-provided times. |
 | `IntegrableEvolution` | Curvature history, arbitrary spectral/Hamiltonian histories, and lazy frame reconstruction. |
@@ -86,6 +88,33 @@ The routines use double precision. The Jacobi manuscript gives rational
 root enclosures and separate segment inequalities for its eight finite
 torus-knot examples.
 
+### Critical circles
+
+Modulo rotations, the regular closed torsion-critical configurations with
+`N >= 7` hinges are exactly the circles `Gamma_{m,j}` with
+`3 <= m <= N - 3` and `1 <= j < min(m, N - m) / 2`; the monodromy sign is
+`(-1)^m`.
+
+| API | Purpose |
+| --- | --- |
+| `critical_circles(N, sign=None)` | The complete list, ordered by `(m, j)`; empty for `N <= 5`. For `N = 6` it is the classical Kaleidocycle `Gamma_{3,1}` alone, which is the whole anti-oriented configuration space. |
+| `critical_circle(N, m, j)` | One circle: the cn family at the `j`-th closing modulus for `m < N/2`, the right-angle circle for `m = N/2`, and the mirror image of `Gamma_{N-m,j}` for `m > N/2`. |
+| `CriticalCircle` | `winding`, `level`, `sign`, `modulus`, `torsion_angle`, `kind` (`"acute"`, `"right"`, `"obtuse"`), `inertia = (N - m - 3, m - 3, 1)`, `is_local_minimum` (`m = 3`), `is_local_maximum` (`m = N - 3`), `mirror`, and `curvatures(phase)`, `configuration(phase)`. |
+| `EllipticFamily.axial_angles`, `EllipticFamily.closing_angle_lift` | The angles swept by the edges about the axis and the closing angle `Theta = -sum(alpha)`, in closed form. `Theta` decreases strictly from `0` to `-m pi` in the modulus, and `Theta = -2 pi j` at the `j`-th closing modulus, where `j` is the number of turns about the axis. `closing_moduli` solves this equation; with `I = 4 k^2 (1 - k^2) (sn(delta) / dn(delta))^4` in closed form its roots are correct to about `1e-15` up to `N = 60`. |
+| `restricted_jacobi_inertia` | Inertia of the Jacobi operator on the complement of `grad E1`: `(m - 1, N - m - 1, 1)` on the cn family with `0 < m < N/2`, with radical spanned by `X^(1)`. |
+
+```python
+from kaleidocycle import critical_circles
+
+for circle in critical_circles(11, sign=-1):
+    print(circle.winding, circle.level, circle.kind,
+          circle.torsion_angle, circle.inertia)
+```
+
+`python scripts/verify_critical_circles.py` checks closure, criticality, the
+Hessian inertia, the axial winding and `<V, A> = N` on every circle for a
+range of `N`, and repeats the random search behind the six-hinge theorem.
+
 ### Hamiltonian and variational structure
 
 | API | Purpose |
@@ -104,6 +133,23 @@ torus-knot examples.
 | `critical_multiplier` | Evaluate the critical-locus identity `lambda = 2*c + E2/N`. |
 | `variational_recurrence_residual` | Residual of `D[n](kappa[n-1]+kappa[n+1]) = lambda kappa[n]`. |
 | `qrt_invariant` | Biquadratic invariant of the recurrence. |
+| `kinematic_residuals` | Residuals of the two identities between consecutive tangents and hinge directions on which the criticality proof rests. |
+| `height_vector` | Least-squares `V` with `<V, B[n]> = kappa[n]` and its residual; the residual vanishes exactly at torsion-critical configurations. |
+| `hinge_plucker_matrix`, `hinge_line_complex`, `LineComplex` | Pluecker vectors `(B[n], gamma[n] x B[n])` of the hinge lines and their singular values: rank five (one linear line complex, one state of self-stress) at a critical ring, rank six otherwise. |
+| `kirchhoff_constant`, `critical_wrench` | Closed formulas `W = 2 s T[n] + kappa[n] B[n+1] + s gamma[n] x V` and the self-stress `(W - c V, s V)`. |
+| `stationary_angular_velocity` | `F[n](w2[n] - lambda w1[n])`, constant and equal to `-s^2 V` on the stationary recurrence. |
+| `twisted_holonomy`, `closing_defect` | The rotation `F[N](nu) H_sigma` of the chain with the same curvature and torsion angle `nu`, and the defect `D(nu) = 3 - tr Hol(nu) = 4 - sigma Delta_sigma(exp(i nu/2))^2`, conserved by every flow. |
+| `closing_defect_derivatives`, `closing_order` | Taylor data of the defect at a torsion angle. The order of vanishing is `0` without frame monodromy, `2` with it, and at least `4` exactly for closed rings, where `D''''/24` is the squared vector area. |
+| `vector_area`, `vector_area_velocity` | Vector area `(1/2) sum gamma[n] x gamma[n+1]` of the centre line and its rate of change for given vertex velocities; the rate vanishes for the lifted velocities of every flow. |
+| `holonomy_axis` | Axial vector of the twisted holonomy at a source angle `eta`, carried into the moving frames: `a[n+1] = L[n+1](eta)^T a[n]`, `a[n+N] = H_sigma a[n]`. |
+| `closing_defect_gradient`, `closing_defect_field` | Exact gradient `2 a[n,3] / D[n]` of `D(eta)` and the generating flow `a[n,2] + kappa[n] a[n,1] / 2`, the Hamiltonian field of `-D(eta) / (4 sin eta)`. The defects at different angles are in involution. |
+| `generating_lax_vector`, `generating_lift` | Lax vectors of the generating flow of a transported sequence, with a simple pole at `cos(nu) = cos(eta)`, and the lift `(v[n], w[n])` of the flow of `D(eta)` at a torsion angle. At `eta = 0` and `a[n] = (cos u[n], sin u[n], 0)` this is the sine–Gordon lift up to the factor `-2 (1 - cos mu)`. |
+| `stationary_lax_vector`, `stationary_invariant` | The stationary Lax vector `a[n](nu) = (lambda - 2 cos nu - kappa[n] kappa[n+1]/2, cos nu kappa[n] - kappa[n+1], sin nu kappa[n])`, transported at every angle exactly on the recurrence, and the invariant `J` with `|a[n](nu)|^2 = (lambda - 2 cos nu)^2 + 4 (J - 1)`. Its generating flow is `-X^(1)`, and it spans the axis of the twisted holonomy at every angle. |
+| `flow_proportionality` | Constants `beta[j]` with `X^(j) = beta[j] X^(1)` on the recurrence: the Taylor coefficients of `(1 - 2 lambda t + (lambda^2 + 4 (J - 1)) t^2)^(-1/2)`, so `beta = 1, lambda, lambda^2 - 2 (J - 1), ...`. |
+| `sine_gordon_proportionality`, `closing_defect_proportionality` | The constants `r` with `X^sG = r X^(1)` (`r = -(1 - cos mu) / chi`, `a[n](0) = -2 chi (cos u[n], sin u[n], 0)`) and with `closing_defect_field(eta) = r X^(1)`. |
+| `stationary_axis`, `StationaryAxis` | Axis `V = F[n] a[n](mu) / s` and moment `W = 2 s T[n] + kappa[n] B[n+1] + s gamma[n] x V` of a chain, closed or not, whose curvature solves the recurrence: `<V, B[n]> = kappa[n]`, `s^2 |V|^2 = (lambda - 2c)^2 + 4 (J - 1)`, `<W, V> = 2 (lambda - 2c)`. On a critical ring `<V, A> = N` for the vector area `A`. |
+| `axial_advance` | `N (lambda - 2c) - E2`, which is `s <gamma[N] - gamma[0], V>` for a chain with frame monodromy; the chain closes exactly when it vanishes. |
+| `axial_projection`, `AxialProjection`, `axial_angles` | Radius vectors `h[n]` from the axis and the angles `alpha[n]` swept by the edges about it, from the chain and in closed form: `cot alpha[n] = (4 I + c v^2 b[n]) / (v (2 I + xi b[n]))` with `I = 4 (J - 1)`, `xi = lambda - 2c`, `v = |V|`, `b[n] = kappa[n] kappa[n+1]`. On the cn families every angle lies in `(0, pi)` and the closing angle is `-sum(alpha)`. `excess=` supplies `I` when it is known in closed form; the default `4 (J - 1)` loses digits when `J` is close to 1. |
 
 `bending_energy()` now treats a one-dimensional input as Cayley curvature and
 returns `E1`. Its two-dimensional tangent-vector form evaluates the equivalent

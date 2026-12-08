@@ -175,6 +175,37 @@
     return rotationAngleAbout(rotation, multiplierVector(family, phase));
   }
 
+  /**
+   * The closing angle Theta = −sum(alpha[n]) in closed form. Each edge sweeps
+   * the angle alpha[n] in (0, pi) about the axis of the stationary chain, with
+   *   cot(alpha[n]) = (4 I + c v² b[n]) / (v (2 I + xi b[n])),
+   * b[n] = kappa[n] kappa[n+1], xi = lambda − 2c, v² = (xi² + I) / (1 − c²) and
+   * I = 4 (J − 1) = 4 k² (1 − k²) (sn(delta) / dn(delta))⁴. No frame is
+   * reconstructed and no branch has to be followed: Theta is the continuous
+   * lift with Theta(0+) = 0, it does not depend on the phase, and it agrees
+   * with `closingAngle` modulo 2 pi.
+   */
+  function closingAngleLift(family, phase = 0) {
+    const kappa = family.curvatures(phase);
+    const next = Mathematics.twistedShift(kappa, 1, family.sign);
+    const c = family.torsionCosine;
+    if (!(c > -1 && c < 1)) throw new Error("The torsion cosine has left (−1, 1).");
+    const { sn, dn } = jacobiFunctions(family.step, family.modulus);
+    const k = family.modulus;
+    const invariant = 4 * k * k * (1 - k) * (1 + k) * (sn / dn) ** 4;
+    const xi = family.multiplier - 2 * c;
+    const length = Math.sqrt((xi * xi + invariant) / ((1 - c) * (1 + c)));
+    let total = 0;
+    for (let index = 0; index < kappa.length; index += 1) {
+      const product = kappa[index] * next[index];
+      total += Math.atan2(
+        length * (2 * invariant + xi * product),
+        4 * invariant + c * length * length * product,
+      );
+    }
+    return -total;
+  }
+
   function bisect(fn, lower, upper, iterations = 200) {
     let left = lower;
     let right = upper;
@@ -193,7 +224,11 @@
     return 0.5 * (left + right);
   }
 
-  /** Modulus where the increasing torsion branch c_m(k) reaches `cosine`. */
+  /**
+   * A modulus where the torsion branch c_m(k) takes the value `cosine`. The
+   * branch runs from cos(pi m / N) to infinity and the moduli with c_m < 1
+   * form one interval; the default is (numerically) its endpoint.
+   */
   function torsionLimitModulus(n, winding, cosine = 1 - 1e-8) {
     if (!(0 < 2 * winding && 2 * winding < n)) {
       throw new Error("The torsion limit requires 0 < m < N/2.");
@@ -205,34 +240,17 @@
     );
   }
 
-  /** Moduli and the continuous lift Theta(k), normalised by Theta(0+) = 0. */
+  /** Moduli and the closing angle Theta(k), which decreases from 0 to −m pi. */
   function closingAngleCurve(n, winding, samples = 240) {
     const upper = torsionLimitModulus(n, winding);
-    let grid = Array.from(
+    const moduli = Array.from(
       { length: samples },
       (_, index) => 1e-4 + ((upper - 1e-4) * index) / (samples - 1),
     );
-    const principal = (values) =>
-      values.map((k) => closingAngle(ellipticFamily(n, winding, k)));
-    const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
-    let angles = principal(grid);
-    for (let pass = 0; pass < 6; pass += 1) {
-      const coarse = [];
-      for (let index = 0; index + 1 < grid.length; index += 1) {
-        if (Math.abs(wrap(angles[index + 1] - angles[index])) > Math.PI / 2) {
-          coarse.push(0.5 * (grid[index] + grid[index + 1]));
-        }
-      }
-      if (!coarse.length) break;
-      grid = [...grid, ...coarse].sort((left, right) => left - right);
-      angles = principal(grid);
-    }
-    const theta = [angles[0]];
-    for (let index = 1; index < grid.length; index += 1) {
-      theta.push(theta[index - 1] + wrap(angles[index] - angles[index - 1]));
-    }
-    const offset = 2 * Math.PI * Math.round(theta[0] / (2 * Math.PI));
-    return { moduli: grid, theta: theta.map((value) => value - offset) };
+    return {
+      moduli,
+      theta: moduli.map((k) => closingAngleLift(ellipticFamily(n, winding, k))),
+    };
   }
 
   const modulusCache = new Map();
@@ -242,7 +260,7 @@
     const key = `${n}:${winding}`;
     if (modulusCache.has(key)) return modulusCache.get(key);
     const m = Number(winding);
-    let roots = [];
+    const roots = [];
     if (2 * m === n) {
       for (let level = 1; level < n / 4; level += 1) {
         roots.push(Math.sin((2 * Math.PI * level) / n));
@@ -251,21 +269,16 @@
       if (!(0 < 2 * m && 2 * m < n)) {
         throw new Error("Closing moduli need 0 < m ≤ N/2.");
       }
-      const curve = closingAngleCurve(n, m);
-      roots = [];
-      for (let level = 1; level <= Math.floor((m - 1) / 2); level += 1) {
-        const target = -2 * Math.PI * level;
-        const index = curve.theta.findIndex((value, position) =>
-          position + 1 < curve.theta.length &&
-          (value - target) * (curve.theta[position + 1] - target) <= 0);
-        if (index < 0) {
+      const levels = Math.floor((m - 1) / 2);
+      const upper = levels ? torsionLimitModulus(n, m) : 0;
+      // Theta is strictly decreasing, so each level has exactly one root.
+      for (let level = 1; level <= levels; level += 1) {
+        const excess = (k) =>
+          closingAngleLift(ellipticFamily(n, m, k)) + 2 * Math.PI * level;
+        if (!(excess(1e-4) > 0 && excess(upper) < 0)) {
           throw new Error(`Closing level ${level} is not bracketed for N=${n}, m=${m}.`);
         }
-        roots.push(bisect(
-          (k) => closingAngle(ellipticFamily(n, m, k)),
-          curve.moduli[index],
-          curve.moduli[index + 1],
-        ));
+        roots.push(bisect(excess, 1e-4, upper));
       }
     }
     modulusCache.set(key, roots);
@@ -321,6 +334,46 @@
     };
   }
 
+  const censusCache = new Map();
+
+  /**
+   * The critical circles Gamma_{m,j} with N hinges, ordered by (m, j):
+   *   3 ≤ m ≤ N − 3,   sigma = (−1)^m,   1 ≤ j < min(m, N − m) / 2.
+   * For N ≥ 7 these are all the regular closed torsion-critical rings modulo
+   * rotations, and Gamma_{m,j} has torsion Hessian inertia (N − m − 3, m − 3, 1).
+   * Each entry records the acute or right-angle representative `base` and
+   * whether the circle is its mirror dual, which is how `criticalCircle`
+   * builds it.
+   */
+  function criticalCircles(n) {
+    const size = Number(n);
+    if (!Number.isInteger(size) || size < 3) throw new Error("N must be an integer ≥ 3.");
+    if (censusCache.has(size)) return censusCache.get(size);
+    const circles = [];
+    for (let m = 3; m <= size - 3; m += 1) {
+      const base = Math.min(m, size - m);
+      const mirror = 2 * m > size;
+      closingModuli(size, base).forEach((modulus, index) => {
+        const angle = 2 * base === size
+          ? Math.PI / 2
+          : familyTorsionAngle(ellipticFamily(size, base, modulus));
+        circles.push(Object.freeze({
+          n: size,
+          winding: m,
+          level: index + 1,
+          base,
+          mirror,
+          sign: m % 2 === 0 ? 1 : -1,
+          modulus,
+          torsionAngle: mirror ? Math.PI - angle : angle,
+          inertia: Object.freeze([size - m - 3, m - 3, 1]),
+        }));
+      });
+    }
+    censusCache.set(size, Object.freeze(circles));
+    return censusCache.get(size);
+  }
+
   /** Explicit torus-knot ring of the quadratic-linking proposition. */
   function torusKnotHinges(cells, turns, { mirror = false } = {}) {
     const m = Number(cells);
@@ -353,9 +406,11 @@
   global.KaleidocycleFamilies = Object.freeze({
     closingAngle,
     closingAngleCurve,
+    closingAngleLift,
     closingLevelCount,
     closingModuli,
     criticalCircle,
+    criticalCircles,
     ellipticFamily,
     ellipticK,
     gcd,

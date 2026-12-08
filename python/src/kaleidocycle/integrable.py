@@ -989,6 +989,142 @@ def _parse_flow(flow: FlowSpec) -> tuple[str, int | None, str]:
     raise ValueError(f"unknown flow {flow!r}")
 
 
+def recursion_operator(
+    curvatures: ArrayLike,
+    characteristic: ArrayLike,
+    primitive: ArrayLike,
+    *,
+    sign: int = 1,
+) -> FloatArray:
+    """Apply the recursion operator with a fixed primitive.
+
+    With ``z = kappa / 2`` and ``D = 1 + z**2``, the result is
+
+        D[n] (f[n+1] + f[n-1] + z[n+1] h[n+1] - z[n-1] h[n]),
+
+    where ``f`` is ``characteristic`` and ``h`` is ``primitive``.  The
+    sequence ``h`` is periodic and is a primitive of ``f``:
+    ``h[n+1] - h[n] = 2 z[n] f[n] / D[n]``.
+    """
+
+    kappa = _vector(curvatures, name="curvatures")
+    f = _vector(characteristic, name="characteristic")
+    h = _vector(primitive, name="primitive")
+    if f.shape != kappa.shape or h.shape != kappa.shape:
+        raise ValueError("characteristic and primitive must match curvatures")
+    boundary_sign = _sign(sign)
+    z = kappa / 2.0
+    return curvature_weights(kappa) * (
+        twisted_shift(f, 1, sign=boundary_sign)
+        + twisted_shift(f, -1, sign=boundary_sign)
+        + twisted_shift(z, 1, sign=boundary_sign) * twisted_shift(h, 1)
+        - twisted_shift(z, -1, sign=boundary_sign) * h
+    )
+
+
+def _scalar_lax(
+    kappa: FloatArray, angle: float, f: FloatArray, h: FloatArray, *, sign: int
+) -> FloatArray:
+    z = kappa / 2.0
+    cosine, sine = np.cos(angle), np.sin(angle)
+    next_h = twisted_shift(h, 1)
+    return np.column_stack(
+        (
+            sine * next_h,
+            sine * (f - z * next_h),
+            twisted_shift(f, 1, sign=sign)
+            - cosine * f
+            + (twisted_shift(z, 1, sign=sign) + cosine * z) * next_h,
+        )
+    )
+
+
+def scalar_lax_vector(
+    curvatures: ArrayLike,
+    spectral_angle: float,
+    characteristic: ArrayLike,
+    primitive: ArrayLike,
+    *,
+    sign: int = 1,
+) -> FloatArray:
+    """Lax vectors ``W[n]`` built from a characteristic and a primitive.
+
+    For ``f = characteristic``, its periodic primitive ``h = primitive``,
+    ``z = kappa / 2`` and the spectral angle ``nu``, row ``n`` is
+
+        (sin(nu) h[n+1],
+         sin(nu) (f[n] - z[n] h[n+1]),
+         f[n+1] - cos(nu) f[n] + (z[n+1] + cos(nu) z[n]) h[n+1]).
+
+    These vectors satisfy
+
+        W[n+1] - L[n+1](nu)^T W[n] = g[n+1] / D[n+1] e3,
+
+    with ``g = recursion_operator(kappa, f, h) - 2 cos(nu) f``.  Thus ``W``
+    is the angular lift of the curvature evolution ``g``.
+    """
+
+    kappa = _vector(curvatures, name="curvatures")
+    f = _vector(characteristic, name="characteristic")
+    h = _vector(primitive, name="primitive")
+    if f.shape != kappa.shape or h.shape != kappa.shape:
+        raise ValueError("characteristic and primitive must match curvatures")
+    return _scalar_lax(kappa, float(spectral_angle), f, h, sign=_sign(sign))
+
+
+def _hierarchy_scalar_data(
+    kappa: FloatArray, order: int, mu: float, *, sign: int
+) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
+    """The data ``f, h`` of the ``order``-th lift and their ``mu``-derivatives."""
+
+    x = 2.0 * np.cos(mu)
+    x_derivative = -2.0 * np.sin(mu)
+    lead = order - 1
+    fields = np.zeros((lead, kappa.size), dtype=float)
+    primitives = np.zeros((lead, kappa.size), dtype=float)
+    if lead:
+        coefficients = _spectral_primitive_coefficients(kappa, lead, sign=sign)
+        for index in range(lead):
+            fields[index] = mkdv_hierarchy_field(kappa, index + 1, sign=sign)
+            primitives[index] = (
+                _hierarchy_hamiltonian_weights(index + 1) @ coefficients[: index + 1]
+            )
+    exponents = lead - np.arange(1, order)
+    weights = x**exponents
+    slopes = exponents * x ** np.maximum(exponents - 1, 0) * x_derivative
+    f = weights @ fields
+    h = x**lead + weights @ primitives
+    f_derivative = slopes @ fields
+    h_derivative = lead * x ** max(lead - 1, 0) * x_derivative + slopes @ primitives
+    return f, h, f_derivative, h_derivative
+
+
+def hierarchy_scalar_data(
+    curvatures: ArrayLike, order: int, torsion_angle: float, *, sign: int = 1
+) -> tuple[FloatArray, FloatArray]:
+    """Scalar data ``(f, h)`` of the lift of the ``order``-th mKdV flow.
+
+    With ``x = 2 cos(mu)``, the fields ``K^(r)`` of the hierarchy and their
+    zero-normalised primitives ``g^(r)``,
+
+        f = sum_{r < order} x^(order-1-r) K^(r),
+        h = x^(order-1) + sum_{r < order} x^(order-1-r) g^(r).
+
+    Then ``h`` is a primitive of ``f``,
+    ``recursion_operator(kappa, f, h) = x f + K^(order)``, and
+    ``scalar_lax_vector(kappa, mu, f, h)`` is the angular lift of the flow.
+    """
+
+    kappa = _vector(curvatures, name="curvatures")
+    f, h, _, _ = _hierarchy_scalar_data(
+        kappa,
+        _positive_integer(order, name="order"),
+        _torsion_angle(torsion_angle),
+        sign=_sign(sign),
+    )
+    return f, h
+
+
 def _hierarchy_lift_coefficients(
     curvatures: FloatArray,
     torsion_angle: float,
@@ -996,125 +1132,30 @@ def _hierarchy_lift_coefficients(
     *,
     sign: int,
 ) -> LiftCoefficients:
-    """Construct the Doliwa--Santini lift of a positive hierarchy flow."""
+    """Lift of a positive hierarchy flow from its scalar data.
+
+    The angular coefficients are the Lax vectors of ``(f, h)`` at the
+    torsion angle, and the vertex coefficients are their derivatives in
+    that angle.
+    """
 
     kappa = _vector(curvatures, name="curvatures")
     hierarchy_order = _positive_integer(order, name="order")
     boundary_sign = _sign(sign)
     mu = _torsion_angle(torsion_angle)
-    cosine = np.cos(mu)
-    sine = np.sin(mu)
-    spectral_x = 2.0 * cosine
-    spectral_x_derivative = -2.0 * sine
-
-    # The paper uses q_k = z_{n+1}.  The arrays below are indexed by k=n.
-    q_values = twisted_shift(kappa / 2.0, 1, sign=boundary_sign)
-    varpi = np.zeros_like(q_values)
-    varpi_derivative = np.zeros_like(q_values)
-    coefficient_v = np.full_like(q_values, 2.0 * spectral_x ** (order - 1))
-    if hierarchy_order == 1:
-        coefficient_v_derivative = np.zeros_like(q_values)
-    else:
-        coefficient_v_derivative = np.full_like(
-            q_values,
-            2.0
-            * (hierarchy_order - 1)
-            * spectral_x ** (hierarchy_order - 2)
-            * spectral_x_derivative,
-        )
-
-    if hierarchy_order > 1:
-        primitive_coefficients = _spectral_primitive_coefficients(
-            2.0 * q_values,
-            hierarchy_order - 1,
-            sign=boundary_sign,
-        )
-        for field_order in range(1, hierarchy_order):
-            power = hierarchy_order - 1 - field_order
-            field = mkdv_hierarchy_field(
-                2.0 * q_values, field_order, sign=boundary_sign
-            )
-            primitive = (
-                _hierarchy_hamiltonian_weights(field_order)
-                @ primitive_coefficients[:field_order]
-            )
-            factor = spectral_x**power
-            varpi += 2.0 * factor * field
-            coefficient_v += 2.0 * factor * primitive
-            if power:
-                factor_derivative = (
-                    power * spectral_x ** (power - 1) * spectral_x_derivative
-                )
-                varpi_derivative += 2.0 * factor_derivative * field
-                coefficient_v_derivative += 2.0 * factor_derivative * primitive
-
-    next_v = twisted_shift(coefficient_v, 1)
-    next_v_derivative = twisted_shift(coefficient_v_derivative, 1)
-    next_u = varpi - q_values * next_v
-    next_u_derivative = varpi_derivative - q_values * next_v_derivative
-    coefficient_u = twisted_shift(next_u, -1, sign=boundary_sign)
-    coefficient_u_derivative = twisted_shift(next_u_derivative, -1, sign=boundary_sign)
-
-    q_weight = 1.0 + q_values**2
-    coefficient_a = (
-        2.0 * q_values / q_weight * next_v
-        + (1.0 - q_values**2) / q_weight * next_u
-        - cosine * coefficient_u
+    f, h, f_derivative, h_derivative = _hierarchy_scalar_data(
+        kappa, hierarchy_order, mu, sign=boundary_sign
     )
-    coefficient_a_derivative = (
-        2.0 * q_values / q_weight * next_v_derivative
-        + (1.0 - q_values**2) / q_weight * next_u_derivative
-        + sine * coefficient_u
-        - cosine * coefficient_u_derivative
+    angular = _scalar_lax(kappa, mu, f, h, sign=boundary_sign)
+    planar = f - kappa / 2.0 * twisted_shift(h, 1)
+    vertex = _scalar_lax(kappa, mu, f_derivative, h_derivative, sign=boundary_sign)
+    vertex += np.column_stack(
+        (
+            np.cos(mu) * twisted_shift(h, 1),
+            np.cos(mu) * planar,
+            np.sin(mu) * planar,
+        )
     )
-
-    scaled_u = sine * coefficient_u
-    scaled_v = sine * coefficient_v
-    scaled_u_derivative = cosine * coefficient_u + sine * coefficient_u_derivative
-    scaled_v_derivative = cosine * coefficient_v + sine * coefficient_v_derivative
-    conjugation = np.array([[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]])
-
-    angular = np.empty((kappa.size, 3), dtype=float)
-    vertex = np.empty((kappa.size, 3), dtype=float)
-    for index in range(kappa.size):
-        spherical_matrix = np.array(
-            [
-                [0.0, scaled_v[index], scaled_u[index]],
-                [-scaled_v[index], 0.0, coefficient_a[index]],
-                [-scaled_u[index], -coefficient_a[index], 0.0],
-            ]
-        )
-        spherical_derivative = np.array(
-            [
-                [
-                    0.0,
-                    scaled_v_derivative[index],
-                    scaled_u_derivative[index],
-                ],
-                [
-                    -scaled_v_derivative[index],
-                    0.0,
-                    coefficient_a_derivative[index],
-                ],
-                [
-                    -scaled_u_derivative[index],
-                    -coefficient_a_derivative[index],
-                    0.0,
-                ],
-            ]
-        )
-        angular_matrix = 0.5 * conjugation @ spherical_matrix.T @ conjugation.T
-        vertex_matrix = 0.5 * conjugation @ spherical_derivative.T @ conjugation.T
-        angular[index] = (
-            angular_matrix[2, 1],
-            angular_matrix[0, 2],
-            angular_matrix[1, 0],
-        )
-        vertex[index] = (
-            vertex_matrix[2, 1],
-            vertex_matrix[0, 2],
-            vertex_matrix[1, 0],
-        )
     return LiftCoefficients(vertex=vertex, angular=angular)
 
 
@@ -1473,6 +1514,7 @@ __all__ = [
     "hierarchy_hamiltonian_gradients",
     "hierarchy_hamiltonians",
     "hierarchy_orbit_jacobian",
+    "hierarchy_scalar_data",
     "integrate_curvature_flow",
     "lift_coefficients",
     "lifted_velocities",
@@ -1484,8 +1526,10 @@ __all__ = [
     "qrt_invariant",
     "reconstruct_framed_polygon",
     "recurrence_multiplier",
+    "recursion_operator",
     "rotation_1",
     "rotation_3",
+    "scalar_lax_vector",
     "second_hamiltonian",
     "sine_gordon_field",
     "sine_gordon_potential",

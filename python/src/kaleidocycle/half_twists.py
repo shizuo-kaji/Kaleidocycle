@@ -14,9 +14,9 @@ def analytic_nine_binormals(oriented: bool) -> NDArray[np.float64]:
     The ten rows include the signed terminal copy of the first binormal.
     The oriented ring has torsion cosine 1/2 and two half-twists. The
     anti-oriented ring has torsion cosine -3/4 and one half-twist. Both
-    centre lines are unknots. With the package tangent B[n] x B[n+1],
-    normalised self-linking is +1 or +1/2 respectively. The Japanese
-    paper reflects the centre line and obtains -1 or -1/2.
+    centre lines are unknots. With the shared tangent B[n] x B[n+1],
+    normalised self-linking is +1 or +1/2 respectively, matching the
+    Japanese paper.
 
     The radical formulas and the brackets for the scalar closing equation
     are those of the nine-hinge example in the paper. The returned vectors

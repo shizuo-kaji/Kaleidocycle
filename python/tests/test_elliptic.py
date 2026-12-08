@@ -13,6 +13,7 @@ from kaleidocycle.elliptic import (
     closing_moduli,
     continuum_constants,
     elliptic_family,
+    elliptic_torsion_cosine,
     fixed_torsion_jacobian,
     jacobi_operator,
     jacobi_zeta,
@@ -21,6 +22,7 @@ from kaleidocycle.elliptic import (
     right_angle_family,
     quadratic_inertia,
     torsion_hessian,
+    torsion_limit_modulus,
 )
 from kaleidocycle.integrable import (
     critical_multiplier,
@@ -107,6 +109,24 @@ def test_family_solves_stationary_recurrence(n: int, m: int, k: float) -> None:
     # The zeta formula for c_m equals (lambda - E2/N) / 2.
     lam = critical_multiplier(kappa, family.torsion_cosine, sign=sign)
     assert lam == pytest.approx(family.multiplier, abs=1e-12)
+
+
+@pytest.mark.parametrize(("n", "m"), [(7, 3), (9, 4), (13, 6), (15, 7)])
+def test_torsion_branch_is_positive_with_one_admissible_interval(
+    n: int, m: int
+) -> None:
+    moduli = np.linspace(1e-3, 1.0 - 1e-6, 400)
+    cosines = np.array([elliptic_torsion_cosine(n, m, k) for k in moduli])
+    _, cn, _, _ = ellipj(2.0 * ellipk(moduli**2) * m / n, moduli**2)
+    assert np.all(cn > 0.0)
+    assert np.all(cosines > cn)
+    assert cosines[0] == pytest.approx(np.cos(np.pi * m / n), abs=1e-5)
+    # The moduli with c_m < 1 form one interval ending at the planar modulus.
+    admissible = cosines < 1.0
+    assert admissible[0] and not admissible[-1]
+    assert np.count_nonzero(np.diff(admissible.astype(int))) == 1
+    limit = torsion_limit_modulus(n, m)
+    assert moduli[admissible][-1] < limit < moduli[~admissible][0]
 
 
 def test_closing_angle_is_monotone_with_paper_endpoints() -> None:

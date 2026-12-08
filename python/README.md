@@ -98,7 +98,7 @@ the project environment.
 | [`ExplicitConstructionWithTheta`](notebooks/ExplicitConstructionWithTheta.ipynb) | Analytic theta-function solutions, compared with the elliptic families. |
 | [`AlternatingTwistedK6`](notebooks/AlternatingTwistedK6.ipynb) | K6 rings built from twisted paper links whose consecutive edge cosines alternate between `−cos α` and `cos α`, constructed explicitly and solved numerically, with a check of their threefold symmetry. |
 | [`IntegrableDeformations`](notebooks/IntegrableDeformations.ipynb) | The positive mKdV hierarchy, its spectral Hamiltonians and lifts, the anti-periodic sine–Gordon flow, and numerical conservation. |
-| [`IntegrableTheorems`](notebooks/IntegrableTheorems.ipynb) | Interactive tour of Theorems A–E of *Integrable deformations of Kaleidocycles*: dimension counts and rank loss, commuting flows, the QRT curve, the torsion index of the elliptic families, the global minimum and nearby fibres, and the continuum limit. |
+| [`IntegrableTheorems`](notebooks/IntegrableTheorems.ipynb) | Interactive tour of Theorems A–D of *Integrable deformations of Kaleidocycles*: dimension counts and rank loss, commuting flows, the QRT curve and the constants of the proportional flows, the torsion index and the complete list of critical circles, the global minimum, nearby fibres and the six-hinge circle, and the continuum limit. |
 | [`SelfCrossing`](notebooks/SelfCrossing.ipynb) | Certifies a K12 self-crossing under the first mKdV flow, with static diagnostics and an interactive 3D time slider. |
 | [`KaleidocycleProperties`](notebooks/KaleidocycleProperties.ipynb) | Structural properties and residuals. |
 | [`LocalDoF`](notebooks/LocalDoF.ipynb) | Infinitesimal and finite degrees of freedom of the constraint-preserving motion at a given configuration. |
@@ -131,9 +131,14 @@ constrained editing of closed constant-torsion kaleidocycles. Its Model lab
 builds exact elliptic critical circles, right-angle circles and torus-knot
 rings in the browser. The lower-left **Analysis** button opens the same
 workspace and settings as the sidebar tab, with **Motion** controls available
-alongside it. **Overview** plots the curvature profile, the QRT phase plane
-and the closing angle Θ(k). The closing plot follows the current elliptic
-branch. Select **Model lab preview** to examine another branch. **Theory notes**
+alongside it. **Overview** plots the curvature profile, the QRT phase plane,
+the closing angle Θ(k) and the closing defect D(ν), a curve that no flow
+changes. The closing plot follows the current elliptic
+branch. Select **Model lab preview** to examine another branch. Under
+**Analysis view**, **Critical circles** charts the complete list of
+torsion-critical circles and loads any of them with a click, and
+**Commuting flows** tabulates the constants β(j) with X(j) = β(j) X(1) on a
+critical ring. **Theory notes**
 reveals the mathematical background. The 3D print tab builds the
 printable twisted-plate links of [`cad.py`](src/kaleidocycle/cad.py) in the
 browser, animates the assembled ring with the flow, saves STL and 3MF print
@@ -214,7 +219,18 @@ are tabulated in the [API reference](api.md).
   torsion-critical families `kappa_n = A cn(omega + n delta; k)`, the torsion
   branch and closing angle, closing moduli, the principal family and minimum
   torsion `mu_N`, right-angle circles, torus-knot rings, the Jacobi operator,
-  the torsion Hessian (index theorem) and continuum constants.
+  the torsion Hessian (index theorem), the complete list of critical circles
+  and continuum constants.
+- [`holonomy.py`](src/kaleidocycle/holonomy.py): closure as a spectral
+  condition: the twisted holonomy, the closing defect and its order of
+  vanishing, the vector area, and the generating flows of the holonomy axis.
+- [`line_complex.py`](src/kaleidocycle/line_complex.py): the height vector of
+  a critical ring, the linear line complex of its hinge lines and the
+  self-stress.
+- [`stationary.py`](src/kaleidocycle/stationary.py): the stationary
+  recurrence: its Lax vector, the constants by which all flows are multiples
+  of the first mKdV flow, and the axis, moment and axial projection of a
+  chain whose curvature solves the recurrence.
 - [`theta.py`](src/kaleidocycle/theta.py): Jacobi theta functions, closure
   equations, analytic curves, theta binormals and theta animations.
 - [`transform.py`](src/kaleidocycle/transform.py): mirror, involution,
@@ -314,6 +330,35 @@ for k in closing_moduli(13, 5):
 
 print(continuum_constants())          # (k_inf, C_inf) = (0.63092..., 8.09349...)
 ```
+
+These families account for every regular critical point. For `N >= 7` the
+regular closed torsion-critical configurations form exactly the circles
+`Gamma_{m,j}` with `3 <= m <= N - 3` and `1 <= j < min(m, N - m) / 2`, of
+monodromy sign `(-1)^m`; `Gamma_{3,1}` is the only regular local minimum
+and its mirror image `Gamma_{N-3,1}` the only regular local maximum.
+`critical_circles(N)` returns the list:
+
+```python
+from kaleidocycle import critical_circles, flow_proportionality, stationary_invariant
+
+for circle in critical_circles(11, sign=-1):
+    # m, j, acute/right/obtuse, torsion angle, Hessian inertia (N-m-3, m-3, 1)
+    print(circle.winding, circle.level, circle.kind,
+          circle.torsion_angle, circle.inertia)
+
+# On a critical ring every flow is a multiple of the first mKdV flow:
+# X^(j) = beta[j] X^(1), with generating function
+# (1 - 2 lambda t + (lambda^2 + 4 (J - 1)) t^2)^(-1/2).
+circle = critical_circles(11, sign=-1)[0]
+kappa, lam = circle.curvatures(0.3), circle.family.multiplier
+print(flow_proportionality(lam, stationary_invariant(kappa, lam, sign=-1), 4))
+```
+
+With six hinges the list is the classical Kaleidocycle `Gamma_{3,1}` alone,
+and it is the whole anti-oriented configuration space: six links close in
+the anti-oriented way only at the right angle, and in the oriented way only
+with a fold. `python scripts/verify_critical_circles.py` checks the list and
+repeats the random search that illustrates the six-hinge statement.
 
 ### Right-angle circles and torus knots
 
@@ -655,12 +700,16 @@ printed position.
   lines. [`AGENTS.md`](AGENTS.md) records the remaining conventions.
 - `node web/test_sim.js` checks the studio's mathematics against the Python
   package, and `node web/test_print.js` its 3D-print links against build123d.
+  The other `web/test_*.js` files check the analysis tools; among them
+  `test_stationary.js` covers the closing angle, the list of critical
+  circles, the flow constants and the closing defect.
 
 | Script | Purpose |
 | --- | --- |
 | [`build_web_samples.py`](scripts/build_web_samples.py) | Rebuild `catalog.json` and `web/sample-fallback.js` after changing `data/kaleidocycles/`. |
 | [`build_featured_samples.py`](scripts/build_featured_samples.py) | Regenerate the exact featured samples and the fallback. |
 | [`build_self_crossing.py`](scripts/build_self_crossing.py) | Rebuild the self-crossing sample from `data/counterexamples/`. |
+| [`verify_critical_circles.py`](scripts/verify_critical_circles.py) | Check closure, criticality, Hessian inertia, axial winding and `<V, A> = N` on every critical circle for a range of `N`, and search at random for closed six-hinge rings. |
 | [`vendor_manifold.py`](scripts/vendor_manifold.py) | Repackage the npm package manifold-3d as `web/vendor/manifold-classic.js` for the studio's 3D print card. |
 
 ## Further documentation
@@ -686,7 +735,8 @@ printed position.
   in *Nonlinear Systems and Their Remarkable Mathematical Structures*, Vol. 2,
   CRC Press, 2019: the semi-discrete mKdV and sine–Gordon motions.
 - *Integrable deformations of Kaleidocycles* (manuscript): the hierarchy,
-  elliptic families and theorems behind `integrable.py`, `elliptic.py` and
+  elliptic families and theorems behind `integrable.py`, `holonomy.py`,
+  `line_complex.py`, `stationary.py`, `elliptic.py` and
   `IntegrableTheorems.ipynb`.
 
 See the [repository README](../README.md#references--further-reading) for the

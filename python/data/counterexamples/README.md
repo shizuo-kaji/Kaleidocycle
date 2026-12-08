@@ -15,9 +15,8 @@ closure to a single scalar equation in the respective manuscripts.
 
 `mkdv_self_crossing_k12.json` specifies an anti-oriented K12 with torsion angle
 `mu = 6/5`. Edge indices are zero-based. Edges 0 and 6 meet at time zero.
-Proposition 4.10 of *Integrable deformations of kaleidocycles* proves the
-contact from a printed integer matrix, Taylor bounds and a contraction.
-Its five intervals for the prescribed turning angles include this example.
+Section 4.5 of *Integrable deformations of kaleidocycles* states this
+example and refers to the interval certificate described here.
 All decimal strings in `center` and `inverse_jacobian` are exact certificate
 inputs; they must not be rounded or converted through binary floats before
 interval evaluation.

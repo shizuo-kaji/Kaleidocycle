@@ -133,4 +133,35 @@ const presetChart = orbits.periodic(preset, {seed, times});
 const expected = lab.cellCoordinates(...times).map(v => v - Math.floor(v));
 assert.ok(distance(presetChart.coordinates(preset), expected) < 1e-10);
 assert.ok(distance(presetChart.target(...expected).curvatures, preset.curvatures) < 1e-7);
-console.log('Exact phases, both K7 components and K8 period cells passed.');
+// On a critical circle every flow moves the phase at a constant rate: X(1) is
+// a constant multiple of the tangent, and X(j), X(-1) are the closed-form
+// multiples of X(1). The studio moves a ring on a known circle by these rates.
+require('./stationary.js');
+const S = global.KaleidocycleStationary;
+const inner = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+for (const [n, m, j, mirror] of [[9,3,1,false], [11,5,2,false], [11,5,2,true], [20,8,2,true], [24,12,3,false]]) {
+  const circle = F.criticalCircle(n, m, j, {mirror});
+  const tangent = orbits.circleTangent(circle, .137), h = 1e-5;
+  const ahead = orbits.circleCurvatures(circle, .137 + h), behind = orbits.circleCurvatures(circle, .137 - h);
+  assert.ok(distance(tangent, ahead.map((v, i) => (v - behind[i]) / (2 * h))) < 1e-6 * norm(tangent));
+  const rates = [.05, .31, .62, .9].map(phase => {
+    const kappa = orbits.circleCurvatures(circle, phase), t = orbits.circleTangent(circle, phase);
+    const field = K.hierarchyField(kappa, 1, circle.sign), rate = inner(field, t) / inner(t, t);
+    assert.ok(distance(field, t.map(v => rate * v)) < 1e-12 * norm(field));
+    return rate;
+  });
+  assert.ok(Math.max(...rates) - Math.min(...rates) < 1e-12 * Math.abs(rates[0]));
+  const kappa = orbits.circleCurvatures(circle, .137);
+  const lambda = K.recurrenceDiagnostics(kappa, circle.torsionAngle, circle.sign).multiplier;
+  const beta = S.flowProportionality(lambda, S.stationaryInvariant(kappa, lambda, circle.sign), 5);
+  const fields = beta.map((b, i) => [b, K.hierarchyField(kappa, i + 1, circle.sign)]);
+  if (circle.sign === -1) {
+    fields.push([S.sineGordonProportionality(kappa, lambda, circle.torsionAngle),
+      K.sineGordonField(kappa, circle.torsionAngle, -1)]);
+  }
+  for (const [constant, field] of fields) {
+    const rate = inner(field, tangent) / inner(tangent, tangent);
+    assert.ok(Math.abs(rate - constant * rates[0]) < 1e-10 * Math.max(1, Math.abs(constant)) * Math.abs(rates[0]));
+  }
+}
+console.log('Exact phases, constant phase rates, both K7 components and K8 period cells passed.');

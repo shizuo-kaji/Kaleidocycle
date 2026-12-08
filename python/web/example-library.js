@@ -193,6 +193,14 @@
       if (button && onChoose(button.dataset.key)) dialog.close();
     });
     element("closeLibrary").addEventListener("click", () => dialog.close());
+    // Browsers without closedby="any" do not close a dialog from its backdrop.
+    dialog.addEventListener("click", (event) => {
+      if (event.target !== dialog) return;
+      const box = dialog.getBoundingClientRect();
+      const inside = event.clientX >= box.left && event.clientX <= box.right &&
+        event.clientY >= box.top && event.clientY <= box.bottom;
+      if (!inside) dialog.close();
+    });
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();

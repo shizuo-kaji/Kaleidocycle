@@ -220,8 +220,28 @@ assert.throws(() => crossedRing.advanceFlow("hierarchy", 10, Infinity), /finite/
 assert.deepEqual(crossedRing.snapshot(), crossedState);
 assert.equal(crossedRing.flowTime, crossedTime);
 
+// Near a fold the curvature is large and so is its rate of change, while the
+// ring turns slowly. The step is limited in 2 asinh(κ/2), so the first flow
+// crosses this stretch in tens of steps and still conserves its integrals.
+const folded = new K.Model(fixture("oscillation_k11_acute.json"));
+const foldedInitial = folded.diagnostics();
+assert.ok(Math.max(...folded.curvatures.map(Math.abs)) > 80);
+for (const [kind, order] of [["hierarchy", 1], ["hierarchy", 2], ["negative", 1]]) {
+  folded.restore();
+  const rate = Math.max(...folded.vectorField(kind, order).map(Math.abs));
+  let calls = 0;
+  for (; folded.flowTime < 30 / rate; calls += 1) folded.advanceFlow(kind, order, 0.008);
+  assert.ok(calls < 400, `${kind} ${order}: ${calls} steps`);
+  const result = folded.diagnostics();
+  assert.ok(result.closure < 1e-9 && result.monodromy < 1e-9);
+  for (const name of ["hamiltonian1", "hamiltonian2"]) {
+    const drift = Math.abs(result[name] - foldedInitial[name]);
+    assert.ok(drift < 1e-10 * Math.max(1, Math.abs(foldedInitial[name])), `${name}: ${drift}`);
+  }
+}
+
 const model = new K.Model(fixture("generic_k15_noncritical.json"));
-const annotated = new K.Model({ ...model.toJSON(), comment: String.raw`曲率 $\kappa_n$` });
+const annotated =new K.Model({ ...model.toJSON(), comment: String.raw`曲率 $\kappa_n$` });
 assert.equal(annotated.toJSON().comment, String.raw`曲率 $\kappa_n$`);
 annotated.comment = "";
 assert.equal(annotated.toJSON().comment, "");

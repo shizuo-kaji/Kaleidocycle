@@ -562,13 +562,20 @@
     return negativeHierarchyField(curvatures, 1, torsionAngle, sign);
   }
 
+  // A step may move each hinge by this much in the variable s = 2 asinh(κ/2),
+  // for which 1 + κ²/4 = cosh²(s/2). It is the curvature itself for a gentle
+  // bend and 2 log|κ| near a fold, where the curvature and its rate of change
+  // are both large while the ring turns slowly.
   const displacementLimit = 0.018;
+  const reach = (change, curvatures) => change.reduce(
+    (largest, value, i) => Math.max(largest, Math.abs(value) / Math.hypot(1, curvatures[i] / 2)), 0,
+  );
 
   function rk4Trial(from, field, dt, firstStage, checkStageGrowth = false) {
     const stages = [firstStage];
     for (const fraction of [0.5, 0.5, 1]) {
       const slope = stages[stages.length - 1];
-      const displacement = Math.abs(dt * fraction) * Math.max(...slope.map(Math.abs));
+      const displacement = Math.abs(dt * fraction) * reach(slope, from);
       if (!(displacement <= displacementLimit)) return { displacement };
       const stage = from.map((x, i) => x + dt * fraction * slope[i]);
       stages.push(field(stage));
@@ -585,7 +592,7 @@
     const delta = from.map((_, i) =>
       dt * (k1[i] / 6 + k2[i] / 3 + k3[i] / 3 + k4[i] / 6),
     );
-    const displacement = Math.max(...delta.map(Math.abs));
+    const displacement = reach(delta, from);
     if (!(displacement <= displacementLimit)) return { displacement };
     return { next: from.map((x, i) => x + delta[i]) };
   }
@@ -720,12 +727,13 @@
       [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
     ];
     const vectors = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+    const scale = matrix.flat().reduce((sum, value) => sum + value * value, 0);
     for (let sweep = 0; sweep < 40; sweep += 1) {
       let off = 0;
       for (let p = 0; p < 4; p += 1) {
         for (let q = p + 1; q < 4; q += 1) off += matrix[p][q] ** 2;
       }
-      if (off < 1e-22) break;
+      if (off <= 1e-28 * scale) break;
       for (let p = 0; p < 4; p += 1) {
         for (let q = p + 1; q < 4; q += 1) {
           if (Math.abs(matrix[p][q]) < 1e-300) continue;
@@ -890,8 +898,14 @@
     }
     const statedN = Number(data.n ?? data.metadata?.n);
     const n = Number.isInteger(statedN) ? statedN : data.hinges.length - 1;
+    if (n < 3) throw new Error("A ring needs at least three hinges.");
     if (data.hinges.length < n + 1) {
       throw new Error("The hinges array must include its terminal value.");
+    }
+    for (const hinge of data.hinges.slice(0, n + 1)) {
+      if (!Array.isArray(hinge) || hinge.length !== 3 || !hinge.every(Number.isFinite)) {
+        throw new Error("Each hinge must be an array of three finite numbers.");
+      }
     }
     const binormals = data.hinges.slice(0, n + 1).map(normalise);
     const same = norm(subtract(binormals[n], binormals[0]));
@@ -939,6 +953,10 @@
       metadata: { ...(data.metadata || {}) },
     };
   }
+
+  // Torsion continuation and optimisation stay this far from 0 and pi, where
+  // the ring degenerates to a planar polygon.
+  const TORSION_MARGIN = 0.08;
 
   class Model {
     constructor(data) {
@@ -1052,11 +1070,12 @@
         );
       }
       this.update();
-      return vectorNorm(this.residual()) < 2e-5;
+      return vectorNorm(this.residual()) < Math.min(2e-5, 100 * tolerance);
     }
 
     setTorsion(target) {
-      const next = Math.max(0.08, Math.min(Math.PI - 0.08, Number(target)));
+      const next = Math.max(
+        TORSION_MARGIN, Math.min(Math.PI - TORSION_MARGIN, Number(target)));
       const previous = this.snapshot();
       const steps = Math.max(
         1,
@@ -1156,8 +1175,11 @@
           (value, site) => value + totalStep[site],
         );
       }
-      this.project(5, 2e-8);
-      return true;
+      // At a torsion extremum the closure Jacobian drops rank and Newton's
+      // restoration converges only linearly, so a few iterations do not close
+      // the ring: the caller finishes with project(96) when the drag ends.
+      // Elsewhere this stops after two or three iterations.
+      return this.project(24, 2e-8);
     }
 
     optimizationValue(objective) {
@@ -1168,6 +1190,17 @@
     optimizeStep(objective, direction) {
       if (direction !== "min" && direction !== "max") {
         throw new RangeError("Optimization direction must be min or max.");
+      }
+      // A sample stored with rounded hinges is open by slightly more than the
+      // feasibility tolerance below: close it before the first step. A ring
+      // that is open by more is left as it is and reported as stalled.
+      const defect = vectorNorm(this.residual());
+      if (defect >= 2e-10 && defect < 1e-5) {
+        const open = this.curvatures;
+        if (!this.project(60, 1e-12)) {
+          this.curvatures = open;
+          this.update();
+        }
       }
       const value = this.optimizationValue(objective);
       const varyTorsion = objective === "torsion" || objective === "design-e1";
@@ -1214,7 +1247,7 @@
         for (let iteration = 0; iteration < 10; iteration += 1) {
           const torsion = varyTorsion ? candidate[this.n] : this.torsionAngle;
           const angles = varyTorsion ? candidate.slice(0, this.n) : candidate;
-          if (!(torsion > 0 && torsion < Math.PI) ||
+          if (!(torsion >= TORSION_MARGIN && torsion <= Math.PI - TORSION_MARGIN) ||
               !angles.every((phi) => Math.abs(phi) < Math.PI)) break;
           const curvatures = angles.map((phi) => 2 * Math.tan(phi / 2));
           const configuration = reconstruct(curvatures, torsion, this.sign, this.initialFrame);
@@ -1261,7 +1294,13 @@
           }
         }
       }
-      return { status: "stalled", value };
+      // The acceptance threshold stops a run at a relative slope of about
+      // 1e-6, well below that of a run blocked by a fold or a singular fibre.
+      const settled = closure.nearTarget && vectorNorm(closure.residual) < tolerance &&
+        slope <= 2e-5 * Math.max(1, vectorNorm(gradient));
+      const atLimit = varyTorsion && Math.min(this.torsionAngle, Math.PI - this.torsionAngle) <
+        TORSION_MARGIN + 1e-4;
+      return { status: settled ? "converged" : atLimit ? "limit" : "stalled", value };
     }
 
     vectorField(kind, order = 1, values = this.curvatures) {
@@ -1278,7 +1317,7 @@
       const start = this.curvatures;
       const field = (values) => this.vectorField(kind, order, values);
       const first = field(start);
-      const speed = Math.max(...first.map(Math.abs));
+      const speed = reach(first, start);
       if (!Number.isFinite(speed) || !Number.isFinite(requestedStep)) {
         throw new RangeError("The flow requires a finite velocity and time step.");
       }
@@ -1286,7 +1325,10 @@
         Math.abs(requestedStep), speed === 0 ? Infinity : displacementLimit / speed,
       );
       let accepted;
-      if (kind !== "negative" && kind !== "sine-gordon") {
+      // The stage test of the plain step does not see the rounding noise of
+      // the higher fields, which grows like 2^order: those always go through
+      // the step-doubling check.
+      if (kind !== "negative" && kind !== "sine-gordon" && order <= 2) {
         const substeps = Math.abs(step) * speed > displacementLimit / 2 ? 2 : 1;
         let trial = { next: start };
         for (let j = 0; j < substeps && trial.next; j += 1) {

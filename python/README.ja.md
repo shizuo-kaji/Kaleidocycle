@@ -94,7 +94,7 @@ export_json(cycle, "classic_k6.json")
 | [`ExplicitConstructionWithTheta`](notebooks/ExplicitConstructionWithTheta.ipynb) | テータ関数による解析解と，楕円関数族との比較． |
 | [`AlternatingTwistedK6`](notebooks/AlternatingTwistedK6.ipynb) | 隣り合う辺の余弦が `−cos α` と `cos α` を交互にとる，ねじれた紙のリンクからなる K6．明示的な構成と数値解を求め，3 回対称性を確かめます． |
 | [`IntegrableDeformations`](notebooks/IntegrableDeformations.ipynb) | 正の mKdV 階層，そのスペクトル・ハミルトニアンと持ち上げ，反周期的な sine–Gordon フロー，保存量の数値的な確認． |
-| [`IntegrableTheorems`](notebooks/IntegrableTheorems.ipynb) | 論文 *Integrable deformations of Kaleidocycles* の定理 A–E を対話的にたどります．次元の数え上げと階数の低下，可換なフロー，QRT 曲線，楕円関数族の捩率の指数，大域的最小解と近くのファイバー，連続極限． |
+| [`IntegrableTheorems`](notebooks/IntegrableTheorems.ipynb) | 論文 *Integrable deformations of Kaleidocycles* の定理 A–D を対話的にたどります．次元の数え上げと階数の低下，可換なフロー，QRT 曲線とフローの比例定数，楕円関数族の捩率の指数と臨界円の完全な一覧，大域的最小解，近くのファイバーと 6 ヒンジの円，連続極限． |
 | [`SelfCrossing`](notebooks/SelfCrossing.ipynb) | 第 1 mKdV フローで K12 が自己交差することの精度保証付きの証明．静的な診断と，時刻スライダー付きの 3D 表示． |
 | [`KaleidocycleProperties`](notebooks/KaleidocycleProperties.ipynb) | 構造的な性質と残差． |
 | [`LocalDoF`](notebooks/LocalDoF.ipynb) | 与えられた配置で拘束を保つ運動の，無限小自由度と有限自由度． |
@@ -126,16 +126,17 @@ E₁ は **Bending at fixed μ** と **Bending with variable μ** を選べま�
 
 3D ビュー左下の **Analysis** ボタンで解析を開くと，サイドバーの **Motion** で模型を操作しながら結果を確認できます．サイドバーの **Analysis** タブからも同じ解析を開け，選択や設定は共有されます．**Overview** には現在の模型のグラフと診断値が表示され，**Analysis view** で調べたい項目を切り替えられます．数式や理論的背景は **Theory notes** をオンにすると読めます．
 
+- **Critical circles** は，正則なリングの捩率臨界円の完全な一覧を図示します．巻き数 `3 ≤ m ≤ N − 3` と閉じ指数 `1 ≤ j < min(m, N − m)/2` ごとに円が一つあり，現在のヒンジ数については巻き数に対して，`N = 6, …, 24` についてはヒンジ数に対して捩率角を並べます．印にポインタを重ねると母数，ヘッセ行列の慣性指数，臨界点の型が表示され，クリックするとその円を読み込みます．
 - **Hessian modes** では，楕円臨界円上の捩率 Hessian を数値計算し，理論上の指数と比較して，各固有モードでヒンジが傾く向きを確認できます．
-- **Axis & braid** では，楕円臨界円の保存軸，円筒座標，軸方向のブレイド図と交差符号和を表示します．**Screw monodromy at fixed k** では，楕円母数を保って試行捩率を変え，回転角の傾きと軸方向変位の関係を確かめられます．自己絡み数・交差符号は Studio の規約で表示します．
+- **Axis & braid** では，楕円臨界円の保存軸，円筒座標，軸方向のブレイド図と交差符号和を表示します．**Screw monodromy at fixed k** では，楕円母数を保って試行捩率を変え，回転角の傾きと軸方向変位の関係を確かめられます．**Pairing ⟨V, A⟩** は，軸ベクトルと中心線のベクトル面積の内積がちょうど `N` になることを示します．自己絡み数・交差符号は Studio の規約で表示します．
 - **Continuum limit** で **Compare current branch** を押すと，表示中の楕円枝と位相を使い，四つのヒンジ数で総捩率，曲率，中心線を滑らかな極限と比較します．鏡像では鋭角側の代表を使い，直角端点ではヒンジを一つ増やした模型から比較します．**Choose another branch** で別の枝も指定できます．
-- **Commuting flows** では，同じ配置から二つの流を逆順に合成し，終点の差とスペクトル保存量の誤差を比較できます．
+- **Commuting flows** では，同じ配置から二つの流を逆順に合成し，終点の差とスペクトル保存量の誤差を比較できます．**Flow constants** の表は，各流の `X(1)` 方向の成分を臨界リングでの理論値 `β(j)`（`X(j) = β(j) X(1)`）と並べ，横断成分の相対的な大きさを示します．臨界円上では横断成分が消え，一般のリングでは 1 程度になります．
 
 **[Kaleidocycle Studio をブラウザで開く](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
 [`web/`](web/) には，可積分階層によるアニメーションと，閉じた定捩率カライドサイクルの拘束付き編集のための
 three.js スタジオがあります．Model lab では楕円関数の臨界円，直角円，トーラス結び目のリングを
-ブラウザ上で厳密に構成できます．**Analysis → Overview** の **Closing Θ(k)** は，初めに現在の模型の楕円枝を表示します．別の枝を調べるときや楕円枝が特定できない模型では，**Branch → Model lab preview** を選べます．
+ブラウザ上で厳密に構成できます．**Analysis → Overview** の **Closing Θ(k)** は，初めに現在の模型の楕円枝を表示します．別の枝を調べるときや楕円枝が特定できない模型では，**Branch → Model lab preview** を選べます．**Spectrum** は閉じ欠損 `D(ν)` を試行捩率角 `ν` の関数として描きます．閉じたリングは `ν = μ` での4位以上の零点にあたり，どの流もこの曲線全体を保つので，再生中は初期配置の曲線と重なったままです．
 3D print タブでは [`cad.py`](src/kaleidocycle/cad.py) の印刷用ねじれ板リンクをブラウザ上で作り，
 組み上げたリングをフローで動かし，STL と 3MF の印刷プレートを保存し，運動を通してリンクの接触を検査できます．
 HTTP で配信すると，組み込みメニューはノートブックが `load_sample()` で読むのと同じ
@@ -206,7 +207,14 @@ export_sample(
   反周期的な sine–Gordon 場，Poisson 作用素，変分漸化式，QRT 不変量，時間積分．
 - [`elliptic.py`](src/kaleidocycle/elliptic.py): Jacobi の楕円関数による捩率臨界族
   `kappa_n = A cn(omega + n delta; k)`，捩率の分枝と閉じ角，閉じる母数，主族と最小捩率 `mu_N`，
-  直角円，トーラス結び目のリング，Jacobi 作用素，捩率のヘッセ行列（指数定理），連続極限の定数．
+  直角円，トーラス結び目のリング，Jacobi 作用素，捩率のヘッセ行列（指数定理），臨界円の完全な一覧，
+  連続極限の定数．
+- [`holonomy.py`](src/kaleidocycle/holonomy.py): スペクトル条件としての閉条件．ねじれホロノミー，
+  閉じ欠損とその零点の位数，ベクトル面積，ホロノミーの軸が生成するフロー．
+- [`line_complex.py`](src/kaleidocycle/line_complex.py): 臨界リングの高さベクトル，ヒンジ直線が属する
+  線形線叢，自己応力．
+- [`stationary.py`](src/kaleidocycle/stationary.py): 定常漸化式．その Lax ベクトル，すべてのフローが
+  第一 mKdV フローの定数倍になるときの比例定数，漸化式を満たす鎖の軸・モーメント・軸への射影．
 - [`theta.py`](src/kaleidocycle/theta.py): Jacobi のテータ関数，閉条件の方程式，解析的な曲線，
   テータ関数による従法線とアニメーション．
 - [`transform.py`](src/kaleidocycle/transform.py): 鏡映，対合，ねじれの反転，細分，逆順．
@@ -294,6 +302,31 @@ for k in closing_moduli(13, 5):
 
 print(continuum_constants())          # (k_inf, C_inf) = (0.63092..., 8.09349...)
 ```
+
+正則な臨界点はこれらの族で尽くされます．`N >= 7` のとき，正則で閉じた捩率臨界配置は，
+`3 <= m <= N - 3`，`1 <= j < min(m, N - m) / 2` を満たす臨界円 `Gamma_{m,j}`（モノドロミーの符号は
+`(-1)^m`）にちょうど一致します．正則な極小は `Gamma_{3,1}` だけ，正則な極大はその鏡像
+`Gamma_{N-3,1}` だけです．`critical_circles(N)` がこの一覧を返します．
+
+```python
+from kaleidocycle import critical_circles, flow_proportionality, stationary_invariant
+
+for circle in critical_circles(11, sign=-1):
+    # m，j，鋭角／直角／鈍角，捩率角，ヘッセ行列の慣性指数 (N-m-3, m-3, 1)
+    print(circle.winding, circle.level, circle.kind,
+          circle.torsion_angle, circle.inertia)
+
+# 臨界リングの上では，すべてのフローが第一 mKdV フローの定数倍になる:
+# X^(j) = beta[j] X^(1)，母関数は (1 - 2 lambda t + (lambda^2 + 4 (J - 1)) t^2)^(-1/2)．
+circle = critical_circles(11, sign=-1)[0]
+kappa, lam = circle.curvatures(0.3), circle.family.multiplier
+print(flow_proportionality(lam, stationary_invariant(kappa, lam, sign=-1), 4))
+```
+
+ヒンジが 6 個のとき，一覧は古典的なカライドサイクル `Gamma_{3,1}` だけで，これが anti-oriented な
+配置空間の全体です．6 個のリンクは，anti-oriented には直角でしか閉じず，oriented には折り重なった
+形でしか閉じません．`python scripts/verify_critical_circles.py` は一覧を検証し，6 ヒンジの主張を
+例示する乱数探索を行います．
 
 ### 直角円とトーラス結び目
 
@@ -598,13 +631,15 @@ Bambu Studio 02.08.02 は，Bambu のプロジェクト設定を持たない 3MF
 - `ruff format` と `ruff check` で，1 行 88 文字の PEP 8 に揃えます．その他の規約は
   [`AGENTS.md`](AGENTS.md)（英語）にあります．
 - `node web/test_sim.js` はスタジオの数値計算を Python パッケージと，`node web/test_print.js`
-  は 3D print のリンクを build123d と照合します．
+  は 3D print のリンクを build123d と照合します．ほかの `web/test_*.js` は解析ツールを検査し，
+  `test_stationary.js` は閉じ角，臨界円の一覧，流の比例定数，閉じ欠損を扱います．
 
 | スクリプト | 用途 |
 | --- | --- |
 | [`build_web_samples.py`](scripts/build_web_samples.py) | `data/kaleidocycles/` を変更した後に `catalog.json` と `web/sample-fallback.js` を再生成． |
 | [`build_featured_samples.py`](scripts/build_featured_samples.py) | 厳密解の注目サンプルとフォールバックを再生成． |
 | [`build_self_crossing.py`](scripts/build_self_crossing.py) | `data/counterexamples/` から自己交差のサンプルを再生成． |
+| [`verify_critical_circles.py`](scripts/verify_critical_circles.py) | 一定の範囲の `N` について，すべての臨界円で閉条件，臨界性，ヘッセ行列の慣性指数，軸のまわりの巻き数，`<V, A> = N` を検証し，6 ヒンジの閉じたリングを乱数で探索． |
 | [`vendor_manifold.py`](scripts/vendor_manifold.py) | npm パッケージ manifold-3d を，スタジオの 3D print カード用に `web/vendor/manifold-classic.js` として再パッケージ． |
 
 ## その他のドキュメント
@@ -626,7 +661,8 @@ Bambu Studio 02.08.02 は，Bambu のプロジェクト設定を持たない 3MF
   [*Linkage Mechanisms Governed by Integrable Deformations of Discrete Space Curves*](https://arxiv.org/abs/1903.06360),
   in *Nonlinear Systems and Their Remarkable Mathematical Structures*, Vol. 2,
   CRC Press, 2019: 半離散 mKdV 方程式・sine–Gordon 方程式による運動．
-- *Integrable deformations of Kaleidocycles*（原稿）: `integrable.py`，`elliptic.py`，
-  `IntegrableTheorems.ipynb` の基礎となる階層，楕円関数族，定理．
+- *Integrable deformations of Kaleidocycles*（原稿）: `integrable.py`，`holonomy.py`，
+  `line_complex.py`，`stationary.py`，`elliptic.py`，`IntegrableTheorems.ipynb` の
+  基礎となる階層，楕円関数族，定理．
 
 論文や解説記事の一覧は [リポジトリの README](../README.ja.md#参考資料) を参照してください．

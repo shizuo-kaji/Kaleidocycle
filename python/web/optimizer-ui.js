@@ -174,10 +174,13 @@
         if (history.length - 1 >= iterationLimit) state = "Iteration limit";
         onChange();
       } else {
-        state = { stationary: "Stationary", converged: "Converged", stalled: "Stalled" }[result.status];
+        state = {
+          stationary: "Stationary", converged: "Converged", limit: "Limit reached",
+        }[result.status] || "Stalled";
         note.textContent = state === "Stationary"
           ? "The constrained gradient is zero within tolerance."
-          : state === "Converged" ? "The predicted energy change is below the numerical tolerance."
+          : state === "Converged" ? "The predicted change of the objective is below the numerical tolerance."
+          : state === "Limit reached" ? "The torsion angle reached the end of the range handled here, 0.08 rad from 0 or π."
           : "The search found no improving step within the closure tolerance.";
         note.classList.remove("error");
         note.hidden = false;

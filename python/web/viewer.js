@@ -4,6 +4,7 @@
   const THREE = window.THREE;
   const Mathematics = window.Kaleidocycle;
   const Families = window.KaleidocycleFamilies;
+  const Stationary = window.KaleidocycleStationary;
   const Print = window.KaleidocyclePrint;
   const staticFallback = window.KALEIDOCYCLE_SAMPLE_FALLBACK;
   const webDirectory = new URL(".", window.location.href);
@@ -77,6 +78,7 @@
       profile: element("analysisProfile"),
       portrait: element("analysisPortrait"),
       closing: element("analysisClosing"),
+      spectrum: element("analysisSpectrum"),
     },
     analysisCanvas: element("analysisCanvas"),
     analysisHint: element("analysisHint"),
@@ -142,6 +144,18 @@
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   viewport.insertBefore(renderer.domElement, viewport.firstChild);
+
+  // The scene is drawn when something changed, not in every frame.
+  let renderRequested = true;
+  function requestRender() {
+    renderRequested = true;
+  }
+  // Controls change materials and visibility directly: redraw after any input.
+  for (const type of ["input", "change", "click", "keydown", "pointerup"]) {
+    document.addEventListener(type, requestRender, true);
+  }
+  document.addEventListener("visibilitychange", requestRender);
+  renderer.domElement.addEventListener("webglcontextrestored", requestRender);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 300);
@@ -264,6 +278,9 @@
     closestApproach: null,
     contactWitness: null,
     checking: false,
+    // A finished check, and the notice shown once its verdict is out of date.
+    checked: false,
+    contactNotice: "",
     contactRevision: 0,
   };
   let geometricSurface = controls.surfaceStyle.value;
@@ -271,7 +288,10 @@
 
   let model;
   let modelMetadata = {};
-  let axialLab, continuumLab, hessianLab;
+  let axialLab, censusLab, continuumLab, hessianLab;
+  let spectrumReference = null;
+  let flowConstantsPose = null;
+  let flowConstantsTime = 0;
   let comparedConfiguration = null;
   let configurationChart = null;
   let alternateMirrorComment = "";
@@ -279,10 +299,14 @@
   let running = false;
   let direction = 1;
   const flowTimePerSecond = 0.55;
+  // On a critical circle a flow is shown at no more than this many turns of
+  // the phase per second; the flow time then advances more slowly.
+  const maxTurnsPerSecond = 2;
   const maxSolverStep = 0.008;
   let lastFrameTime = performance.now();
   let projectionCounter = 0;
   let pendingTorsion = null;
+  let torsionReleased = false;
   let pendingDragTarget = null;
   let pendingPhase = null;
   let toastTimer;
@@ -295,6 +319,8 @@
   // Exact family behind the current model, if any (drives the phase slider).
   let currentCircle = null;
   let currentPhase = 0;
+  // The phase at which the current library sample was saved.
+  let samplePhase = 0;
   let generatedSource = null;
   // The exact family and catalogue invariants describe the source configuration.
   let poseEdit = "";
@@ -487,8 +513,19 @@
     return { points, binormals };
   }
 
+  function highlightHandles() {
+    handleGroup.children.forEach((handle, index) => {
+      handle.material =
+        index === pointerState.hovered || index === pointerState.vertex
+          ? handleHotMaterial
+          : handleMaterial;
+    });
+    requestRender();
+  }
+
   function rebuildGeometry() {
     if (!model) return;
+    requestRender();
     if (printState.contactWitness && printState.contactWitness.configuration !== model.configuration) {
       printState.contactWitness = null;
     }
@@ -614,11 +651,8 @@
     handleGroup.children.forEach((handle, index) => {
       handle.position.copy(points[index]);
       handle.scale.setScalar(handleScale);
-      handle.material =
-        index === pointerState.hovered || index === pointerState.vertex
-          ? handleHotMaterial
-          : handleMaterial;
     });
+    highlightHandles();
     const inspectingContact = showPrint && Boolean(printState.contactWitness);
     centreline.visible = controls.centreline.checked && !inspectingContact;
     hinges.visible = controls.hinges.checked && !inspectingContact;
@@ -678,9 +712,11 @@
 
   function invalidatePrintContacts() {
     printState.contactRevision++;
-    if (printState.checking || printState.closestApproach) {
-      setPrintStatus("Run Check contacts again to update the result.");
+    if (printState.checking || printState.checked || printState.closestApproach) {
+      printState.contactNotice = "Run Check contacts again to update the result.";
+      setPrintStatus(printState.contactNotice);
     }
+    printState.checked = false;
     printState.contactWitness = null;
     printState.closestApproach = null;
     controls.printClosest.disabled = true;
@@ -713,7 +749,7 @@
     controls.printMinClearance.setAttribute("aria-invalid", String(!validLimit));
     if (printState.error) setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
     else if (!validLimit) setPrintStatus("Enter a minimum contact clearance greater than 0 mm.", true);
-    else setPrintStatus("");
+    else setPrintStatus(printState.contactNotice);
   }
 
   function loadPrintEngine() {
@@ -1151,6 +1187,7 @@
     setRunning(false);
     optimizer.pause();
     invalidatePrintContacts();
+    printState.contactNotice = "";
     if (printState.enabled) rebuildGeometry();
     const checkedModel = model;
     const pose = model.configuration;
@@ -1173,7 +1210,30 @@
       const copy = new Mathematics.Model({ n: model.n, hinges: model.hinges() });
       copy.restore(model.snapshot());
       copy.flowTime = model.flowTime;
-      const trace = Print.traceCycle(copy, kind, order);
+      // On a known critical circle the cycle is the circle itself: sample it
+      // at the spacing the integrator would use.
+      const motion = circleMotion(copy, kind, order);
+      let advance;
+      if (motion && motion.rate !== 0) {
+        const circle = currentCircle;
+        let { fraction } = motion;
+        advance = (ring) => {
+          const tangent = orbits.circleTangent(circle, fraction);
+          const speed = ring.curvatures.reduce((largest, value, index) =>
+            Math.max(largest, Math.abs(tangent[index]) / Math.hypot(1, value / 2)), 0);
+          const turn = 0.018 / speed;
+          fraction += Math.sign(motion.rate) * turn;
+          moveOnCircle(ring, circle, fraction);
+          ring.flowTime += turn / Math.abs(motion.rate);
+        };
+      }
+      // Trace in slices: an expensive flow would otherwise freeze the page.
+      const trace = Print.cycleTracer(copy, kind, order, { advance });
+      while (!trace.run(performance.now() + 12)) {
+        setPrintStatus(`Tracing one cycle of ${flowLabel(kind, order)}: ${trace.states.length - 1} steps…`);
+        await nextTask();
+        if (cancelled()) return;
+      }
       const E = unit.cfg.edge_length;
       const zb = unit.cfg.zBottomHinge;
       const placementsOf = (state) => Print.linkPlacements(
@@ -1206,6 +1266,7 @@
         bodies.delete();
       }
       if (cancelled()) return;
+      printState.checked = true;
       const closest = result.closest;
       if (closest && closest.gap < result.searchLength) {
         const { state, flowTime } = trace.states[closest.stateIndex];
@@ -1215,7 +1276,7 @@
       const flow = flowLabel(kind, order);
       const span = trace.periodic
         ? `one cycle of ${flow}`
-        : `${trace.states.length} steps of ${flow}, which did not return to the start`;
+        : `${trace.states.length - 1} steps of ${flow}, which did not return to the start`;
       const describe = (item, links) => {
         if (!item) return "—";
         if (item.gap >= result.searchLength) return `at least ${Math.floor(result.searchLength * 100) / 100} mm`;
@@ -1394,10 +1455,12 @@
     const closurePill = element("closurePill");
     closurePill.classList.toggle("warn", diagnostics.closure >= 1e-6);
     closurePill.classList.toggle("bad", diagnostics.closure >= 1e-3);
-    element("flowTime").textContent = `t = ${model.flowTime.toExponential(2)}`;
+    element("flowTime").textContent = model.flowTime === 0
+      ? "t = 0" : `t = ${model.flowTime.toExponential(2).replace(/^-/, "−")}`;
     controls.torsionValue.textContent = `${model.torsionAngle.toFixed(4)} rad`;
     const critical = Boolean(exactCircleForPose()) || diagnostics.criticality < 1e-6;
     controls.analysisTag.textContent = critical ? "Critical" : "Not critical";
+    updateFlowHint();
     drawAnalysis();
     configurationOverlay.update();
     updateResearchPanels();
@@ -1414,6 +1477,7 @@
     const circle = exactCircleForPose();
     show.disabled = !circle;
     const axis = show.checked && circle && window.KaleidocycleAxialLab.axisGeometry(circle, model);
+    if (axisLine.visible || axis) requestRender();
     axisLine.visible = Boolean(axis);
     if (!axis) return;
     const vertices = model.configuration.vertices.slice(0, model.n).map(threeVector);
@@ -1453,6 +1517,80 @@
       });
       continuumLab.refresh(model);
     }
+    if (!element("censusSection").hidden && window.KaleidocycleCensusLab) {
+      censusLab ??= window.KaleidocycleCensusLab.create({
+        container: element("censusLab"), getCircle: exactCircleForPose, getState: () => model,
+        onSelect(entry) {
+          if (!generateCritical(entry.n, entry.base, entry.level, entry.mirror)) return;
+          showInModelLab(entry.n, entry.base, entry.level, entry.mirror);
+          toast(`Loaded ${window.KaleidocycleCensusLab.circleName(entry)} with N = ${entry.n}.`);
+        },
+      });
+      censusLab.refresh();
+    }
+    if (!element("flowConstantsSection").hidden) updateFlowConstants();
+  }
+
+  const constantText = (value) => !Number.isFinite(value) ? "—"
+    : value !== 0 && (Math.abs(value) >= 1e4 || Math.abs(value) < 1e-3)
+      ? value.toExponential(3).replace(/^-/, "−")
+      : value.toFixed(5).replace("-", "−");
+
+  // On a critical ring every flow is a constant multiple of X(1). The table
+  // compares the predicted constants with the fields at the current pose.
+  function updateFlowConstants() {
+    if (!Stationary || !model) return;
+    const now = performance.now();
+    const fresh = flowConstantsPose === model.configuration;
+    if (!fresh && running && now - flowConstantsTime < 400) return;
+    const kind = controls.flowKind.value;
+    const order = Number(controls.flowOrder.value);
+    const table = element("flowConstantsTable");
+    const mark = () => {
+      for (const row of table.tBodies[0].rows) {
+        row.classList.toggle("selected", row.dataset.flow === `${kind}:${order}`);
+      }
+    };
+    if (fresh) { mark(); return; }
+    flowConstantsPose = model.configuration;
+    flowConstantsTime = now;
+    let constants;
+    try {
+      constants = Stationary.flowConstants(
+        model.curvatures, model.torsionAngle, model.sign, Math.min(model.n, 6));
+    } catch (error) {
+      table.hidden = true;
+      element("flowConstantsStatus").textContent = String(error.message || error);
+      return;
+    }
+    const critical = Boolean(exactCircleForPose()) || constants.residual < 1e-6;
+    element("flowConstantsTag").textContent = critical ? "Critical" : "Not critical";
+    element("flowConstantsStatus").textContent = !(constants.speed > 0)
+      ? "X(1) vanishes at this pose."
+      : critical
+        ? `λ = ${constantText(constants.multiplier)} · J = ${constantText(constants.invariant)} · every flow is a multiple of X(1).`
+        : "This pose is not torsion-critical: the fields are independent.";
+    const entries = constants.rows.map((row) => [`hierarchy:${row.order}`, `X(${row.order})`, row]);
+    if (constants.sineGordon) entries.push(["negative:1", "X(−1)", constants.sineGordon]);
+    table.tBodies[0].replaceChildren(...entries.map(([flow, label, row]) => {
+      const line = document.createElement("tr");
+      line.dataset.flow = flow;
+      const cells = [
+        label,
+        critical ? constantText(row.predicted) : "—",
+        constantText(row.ratio),
+        Number.isFinite(row.transverse) ? row.transverse.toExponential(1) : "—",
+      ];
+      cells.forEach((value, index) => {
+        const cell = document.createElement(index ? "td" : "th");
+        if (!index) cell.scope = "row";
+        cell.textContent = value;
+        line.append(cell);
+      });
+      return line;
+    }));
+    table.hidden = false;
+    mark();
   }
 
   function currentBranch() {
@@ -1743,10 +1881,101 @@
 
   }
 
+  // The closing defect D(nu) of the chain with the current curvatures and
+  // torsion angle nu. Closure is a zero of order four at nu = mu, and every
+  // flow of the hierarchy preserves the whole curve.
+  function drawSpectrum() {
+    const { context, width, height } = prepareCanvas();
+    const samples = 181;
+    const sign = model.sign;
+    const curve = Stationary.closingDefectCurve(model.curvatures, sign, samples);
+    if (spectrumReference?.state !== model.initialState) {
+      spectrumReference = {
+        state: model.initialState,
+        values: Stationary.closingDefectCurve(model.initialState.curvatures, sign, samples).values,
+      };
+    }
+    const left = 30;
+    const right = width - 8;
+    const top = 10;
+    const bottom = height - 18;
+    const toScreen = (angle, value) => [
+      left + (angle / Math.PI) * (right - left),
+      bottom - (Math.min(Math.max(value, 0), 4) / 4) * (bottom - top),
+    ];
+    const trace = (points) => {
+      context.beginPath();
+      points.forEach(([angle, value], index) => {
+        const [x, y] = toScreen(angle, value);
+        if (index === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      });
+      context.stroke();
+    };
+    context.strokeStyle = plotColours.axis;
+    context.strokeRect(left, top, right - left, bottom - top);
+    context.fillStyle = plotColours.text;
+    context.textAlign = "right";
+    context.fillText("4", left - 4, top + 8);
+    context.fillText("0", left - 4, bottom);
+    context.textAlign = "left";
+    context.fillText("D(ν)", left + 4, top + 10);
+    context.fillText("0", left, height - 5);
+    context.textAlign = "center";
+    context.fillText("ν/π", 0.5 * (left + right), height - 5);
+    context.textAlign = "right";
+    context.fillText("1", right, height - 5);
+
+    const mu = model.torsionAngle;
+    const [muX] = toScreen(mu, 0);
+    context.strokeStyle = "rgba(241, 188, 106, 0.4)";
+    context.setLineDash([3, 3]);
+    context.beginPath();
+    context.moveTo(muX, top);
+    context.lineTo(muX, bottom);
+    context.stroke();
+    context.strokeStyle = plotColours.faint;
+    context.setLineDash([4, 4]);
+    trace(curve.angles.map((angle, index) => [angle, spectrumReference.values[index]]));
+    const area = Stationary.vectorArea(model.configuration.vertices);
+    const areaSquared = area.reduce((sum, value) => sum + value * value, 0);
+    const reach = areaSquared > 0 ? Math.min(Math.PI, (4 / areaSquared) ** 0.25) : 0;
+    if (reach > 0) {
+      context.strokeStyle = plotColours.blue;
+      context.setLineDash([2, 3]);
+      trace(Array.from({ length: 61 }, (_, index) => {
+        const angle = Math.min(Math.PI, Math.max(0, mu + reach * (index / 30 - 1)));
+        return [angle, areaSquared * (angle - mu) ** 4];
+      }));
+    }
+    context.setLineDash([]);
+    context.strokeStyle = plotColours.lime;
+    context.lineWidth = 1.6;
+    trace(curve.angles.map((angle, index) => [angle, curve.values[index]]));
+    context.lineWidth = 1;
+    const defect = Stationary.closingDefect(model.curvatures, sign, mu);
+    const [x, y] = toScreen(mu, defect);
+    context.fillStyle = plotColours.amber;
+    context.beginPath();
+    context.arc(x, y, 3.6, 0, 2 * Math.PI);
+    context.fill();
+    context.fillStyle = plotColours.text;
+    context.textAlign = muX > 0.5 * (left + right) ? "right" : "left";
+    context.fillText("μ", muX + (muX > 0.5 * (left + right) ? -5 : 5), top + 22);
+
+    const moved = Math.max(...curve.values.map(
+      (value, index) => Math.abs(value - spectrumReference.values[index])));
+    controls.analysisHint.textContent =
+      `D(μ) = ${defect.toExponential(1)} · |A|² = ${areaSquared.toFixed(4)} · ` +
+      (moved < 1e-6 ? "unchanged since the initial pose" : "moved from the initial pose (faint)");
+    element("plotTheory").textContent = "D(ν) = ½‖F_N(ν) − H‖² is the closing defect of the chain with these curvatures and torsion angle ν; it equals 4 sin²(θ/2) for the rotation angle θ of the twisted holonomy. The ring is closed exactly when D vanishes to order four at ν = μ, and then D ≈ |A|²(ν − μ)⁴ for the vector area A of the centre line (dotted blue). The closing defects at different angles Poisson-commute and generate the flows, so every flow leaves the whole curve fixed. Editing or optimising the shape moves it.";
+  }
+
   function drawAnalysis() {
     if (!model || !analysisVisible() || element("analysisView").value !== "overview") return;
     if (analysisMode === "portrait") drawPortrait();
     else if (analysisMode === "closing") drawClosing();
+    else if (analysisMode === "spectrum" && Stationary) drawSpectrum();
     else drawProfile();
   }
 
@@ -1755,7 +1984,7 @@
     element("closingSourceControl").hidden = mode !== "closing";
     Object.entries(controls.analysisButtons).forEach(([key, button]) => {
       button.classList.toggle("active", key === mode);
-      button.setAttribute("aria-selected", String(key === mode));
+      button.setAttribute("aria-pressed", String(key === mode));
     });
     drawAnalysis();
   }
@@ -1801,14 +2030,15 @@
     chip(model.sign === 1 ? "oriented · σ = +1" : "anti-oriented · σ = −1");
     const family = metadata.family_parameters;
     if (family?.family === "cn") {
-      chip(`m = ${family.m}${family.mirror ? "*" : ""}`);
-      chip(`j = ${family.j}`);
-      chip(`k = ${Number(family.k).toFixed(6)}`);
+      // The metadata of a dropped file is free-form: show only well-formed values.
+      if (Number.isInteger(family.m)) chip(`m = ${family.m}${family.mirror ? "*" : ""}`);
+      if (Number.isInteger(family.j)) chip(`j = ${family.j}`);
+      if (typeof family.k === "number" && Number.isFinite(family.k)) chip(`k = ${family.k.toFixed(6)}`);
     } else if (family?.family === "torus_knot") {
       chip(`cells ${family.cells} · turns ${family.turns}`);
     }
     const inertia = metadata.hessian_inertia;
-    if (Array.isArray(inertia)) {
+    if (Array.isArray(inertia) && inertia.length === 3 && inertia.every(Number.isInteger)) {
       chip(`inertia (${inertia.join(", ")})`);
       chip(inertiaType(inertia), "accent");
     }
@@ -1836,6 +2066,7 @@
     );
     camera.lookAt(target);
     updatePrintContactOverlay();
+    requestRender();
   }
 
   function preferredViewDirection(vertices) {
@@ -1926,11 +2157,101 @@
       negative: "X(−1) is the semi-discrete sine–Gordon flow. Increase the order " +
         "to follow a higher negative flow on this anti-oriented ring.",
     };
-    controls.flowHint.textContent = hints[kind];
+    flowHints = hints;
+    updateFlowHint();
+    if (model && !element("flowConstantsSection").hidden) updateFlowConstants();
     element("flowStatus").textContent = running
       ? `${direction < 0 ? "−" : "+"} ${flowLabel()}`
       : "Paused";
   }
+
+  let flowHints = {};
+
+  // On a torsion-critical ring the selected flow is a known multiple of X(1).
+  function updateFlowHint() {
+    const kind = controls.flowKind.value;
+    const order = Number(controls.flowOrder.value);
+    let text = flowHints[kind] || "";
+    const critical = model && Stationary && lastDiagnostics &&
+      (Boolean(exactCircleForPose()) || lastDiagnostics.criticality < 1e-6);
+    if (critical && (kind === "negative" ? order === 1 : order > 1)) {
+      const lambda = lastDiagnostics.multiplier;
+      const constant = kind === "negative"
+        ? Stationary.sineGordonProportionality(model.curvatures, lambda, model.torsionAngle)
+        : Stationary.flowProportionality(
+          lambda, Stationary.stationaryInvariant(model.curvatures, lambda, model.sign), order,
+        )[order - 1];
+      if (Number.isFinite(constant)) {
+        const name = kind === "negative" ? "X(−1)" : `X(${order})`;
+        text += ` This ring is torsion-critical, so ${name} = β X(1) with β = ${constantText(constant)}: ` +
+          `the same motion along the phase circle${constant < 0 ? ", reversed" : ""}.`;
+      }
+    }
+    // The warning does not concern a ring that is moved by a closed-form rate.
+    const moved = model && circleMotion(model, kind, order);
+    if (moved?.closedForm) {
+      if (kind === "negative" ? order === 1 : order > 1) {
+        text += " The ring is moved along its circle at exactly this rate, with no numerical integration.";
+      }
+    }
+    if (moved) {
+      const turns = Math.abs(moved.rate) * flowTimePerSecond * playbackRate();
+      if (turns > maxTurnsPerSecond) {
+        text += ` At this animation rate that is ${turns < 100 ? Math.round(turns) : turns.toExponential(0)} turns of the phase` +
+          ` per second: the animation is held at ${maxTurnsPerSecond}, and t advances accordingly.`;
+      }
+    }
+    if (!moved?.closedForm) {
+      const noise = fieldRoundingError();
+      const growth = kind === "negative"
+        ? "by a factor of order (N/π)² with each order" : "like 2 to the order";
+      if (noise > 0.1) {
+        text += ` At this order the computed field is mostly rounding error, which grows ${growth}: choose a lower order.`;
+      } else if (noise > 1e-6) {
+        text += ` At this order rounding error is about ${noise.toExponential(0)} of the field.`;
+      }
+    }
+    if (controls.flowHint.textContent !== text) controls.flowHint.textContent = text;
+  }
+
+  // The rounding error of the selected field in double precision, relative to
+  // the field. For X(j) it is close to 2^(j−1) ε max|κ| / max|X(j)|. The
+  // negative fields have no such law: their recurrence amplifies errors by
+  // about (N/π)² per order, whatever the size of the field, so the error is
+  // estimated from the change of the field when the curvatures move in their
+  // last bits. Both estimates were checked against the exact multiples of
+  // X(1) on critical circles (the second within a factor of about ten), and
+  // change little along a flow.
+  let fieldNoise = { pose: null, kind: "", order: 0, value: 0 };
+  function fieldRoundingError() {
+    const kind = controls.flowKind.value;
+    const order = Number(controls.flowOrder.value);
+    if (!model || order < (kind === "negative" ? 2 : 8)) return 0;
+    if (fieldNoise.kind === kind && fieldNoise.order === order &&
+        (fieldNoise.pose === model.configuration || (running && fieldNoise.model === model))) {
+      return fieldNoise.value;
+    }
+    const supremum = (values) => Math.max(...values.map(Math.abs));
+    const field = model.vectorField(kind, order);
+    const size = supremum(field);
+    let value = 0;
+    if (!(size > 0)) value = 0;
+    else if (kind === "hierarchy") {
+      value = 2 ** (order - 1) * Number.EPSILON * supremum(model.curvatures) / size;
+    } else {
+      for (const pattern of [(i) => (i % 2 ? 1 : -1), (i) => (Math.sin(12.9898 * (i + 1)) > 0 ? 1 : -1)]) {
+        const nudged = model.vectorField(kind, order, model.curvatures.map(
+          (v, i) => v * (1 + 2 * Number.EPSILON * pattern(i))));
+        value = Math.max(value, 8 * supremum(field.map((v, i) => v - nudged[i])) / size);
+      }
+    }
+    value = Number.isFinite(value) ? Math.min(1, value) : 1;
+    fieldNoise = { pose: model.configuration, model, kind, order, value };
+    return value;
+  }
+
+  // A phase that rounds up to one full period is the phase zero.
+  const phaseText = (fraction) => ((Math.round(fraction * 1e3) % 1e3) / 1e3).toFixed(3);
 
   function updatePhaseControl() {
     const enabled = Boolean(currentCircle) && !poseEdit;
@@ -1943,7 +2264,7 @@
     const period = currentCircle.family.phasePeriod;
     const fraction = ((currentPhase / period) % 1 + 1) % 1;
     controls.phase.value = String(fraction);
-    controls.phaseValue.textContent = `ω = ${fraction.toFixed(3)} · 4K`;
+    controls.phaseValue.textContent = `ω = ${phaseText(fraction)} · 4K`;
   }
 
   // ---------------------------------------------------------------------
@@ -1984,8 +2305,15 @@
     updateAbout();
     const source = generatedSource ? "generated" : currentSampleMirror ? "mirror" :
       currentSampleKey ? sampleSource : "file";
-    element("configurationTag").textContent = `N = ${model.n} · ${edit || source}`;
+    const state = edit === "optimized" ? "optimised" : edit;
+    element("configurationTag").textContent = `N = ${model.n} · ${state || source}`;
     updatePhaseControl();
+  }
+
+  // A model on an identified circle is marked as edited when it leaves the
+  // circle (updateDiagnostics); any other model as soon as its shape is edited.
+  function markEdited() {
+    if (!poseEdit && !currentCircle) setPoseEdit("edited");
   }
 
   function showEditedPose(edit) {
@@ -2052,8 +2380,14 @@
       pendingDragTarget = null;
       projectionCounter = 0;
       modelMetadata = { ...(data.metadata || {}) };
+      for (const field of ["label", "knot", "description"]) {
+        if (modelMetadata[field] != null && typeof modelMetadata[field] !== "string") {
+          delete modelMetadata[field];
+        }
+      }
       alternateMirrorComment = options.alternateComment ?? "";
       currentSampleKey = sampleKey;
+      currentSampleMirror = false;
       currentFileName = name.replace(/\.json$/i, "") || model.name;
       currentCircle = options.circle === undefined
         ? circleFromMetadata(modelMetadata) || orbits.principalCircle(model)
@@ -2087,6 +2421,7 @@
       for (const button of [controls.play, controls.reverse, controls.step]) {
         button.disabled = false;
       }
+      if (pointerState.mode === "vertex") pointerState.mode = null;
       pointerState.vertex = -1;
       pointerState.hovered = -1;
       updateFlowControls();
@@ -2094,6 +2429,8 @@
       updateAbout();
       rebuildGeometry();
       resetCamera();
+      // The diagnostics have just located a sample on its circle.
+      if (sampleKey) samplePhase = currentPhase;
       writeHash();
       return true;
     } catch (error) {
@@ -2111,6 +2448,8 @@
   // ---------------------------------------------------------------------
   // Model lab
   // ---------------------------------------------------------------------
+
+  const signedText = (value) => String(value).replace("-", "−");
 
   function populateWindings() {
     const n = Number(controls.labN.value);
@@ -2187,7 +2526,7 @@
         const cells = Number(controls.labCells.value);
         const turns = Number(controls.labTurns.value);
         const mirror = controls.labKnotMirror.checked;
-        const selfLinking = mirror ? 1.5 * cells - cells * turns : cells * turns;
+        const selfLinking = signedText(mirror ? 1.5 * cells - cells * turns : cells * turns);
         const sign = mirror && cells % 2 === 1 ? "−1" : "+1";
         const knot = turns === 1 ? "unknot" : `T(${turns},${cells}) torus knot`;
         controls.labInfo.textContent =
@@ -2197,7 +2536,7 @@
       const circle = labCircle();
       const inertia = circle.inertia
         ? `inertia (${circle.inertia.join(", ")}): ${inertiaType(circle.inertia)}`
-        : "one-parameter turning motion";
+        : "the whole configuration space of K6";
       controls.labInfo.textContent =
         `k = ${circle.family.modulus.toFixed(6)} · μ = ${(circle.torsionAngle / Math.PI).toFixed(5)}π · ` +
         `σ = ${circle.sign === 1 ? "+1" : "−1"} · ${inertia}`;
@@ -2208,12 +2547,22 @@
     if (analysisMode === "closing") drawAnalysis();
   }
 
+  function showInModelLab(n, m, j, mirror) {
+    controls.labN.value = String(n);
+    populateWindings();
+    controls.labWinding.value = String(m);
+    populateLevels();
+    controls.labLevel.value = String(j);
+    controls.labMirror.checked = mirror;
+    setLabMode("critical");
+  }
+
   function setLabMode(mode) {
     labMode = mode;
     controls.labCriticalTab.classList.toggle("active", mode === "critical");
     controls.labKnotTab.classList.toggle("active", mode === "knot");
-    controls.labCriticalTab.setAttribute("aria-selected", String(mode === "critical"));
-    controls.labKnotTab.setAttribute("aria-selected", String(mode === "knot"));
+    controls.labCriticalTab.setAttribute("aria-pressed", String(mode === "critical"));
+    controls.labKnotTab.setAttribute("aria-pressed", String(mode === "knot"));
     controls.labCritical.hidden = mode !== "critical";
     controls.labKnot.hidden = mode !== "knot";
     controls.labPrincipal.hidden = mode !== "critical";
@@ -2231,11 +2580,12 @@
       : m === 3 && j === 1 && !circle.mirror
         ? `Principal family · N = ${n}`
         : `cn ${star}circle · N = ${n}, m = ${m}, j = ${j}`;
-    const type = circle.inertia ? inertiaType(circle.inertia) : "the turning motion of K6";
     const description = [
       `Exact torsion-critical cn circle κₙ = A cn(ω + nδ; k), δ = 2Km/N, generated in the browser.`,
       window.KaleidocycleAxialLab.classifyCircle(circle).description,
-      `Torsion Hessian: ${type}.`,
+      circle.inertia
+        ? `Torsion Hessian: ${inertiaType(circle.inertia)}.`
+        : "With six hinges this circle is the whole anti-oriented configuration space: the ring closes only at μ = π/2.",
     ].join(" ");
     return {
       name: `cn_n${n}_m${m}_j${j}${circle.mirror ? "_mirror" : ""}`,
@@ -2276,7 +2626,7 @@
 
   function generateKnot(cells, turns, mirror) {
     const n = 3 * cells;
-    const selfLinking = mirror ? 1.5 * cells - cells * turns : cells * turns;
+    const selfLinking = signedText(mirror ? 1.5 * cells - cells * turns : cells * turns);
     const knot = turns === 1 ? null : `T(${turns},${cells})`;
     const data = {
       name: `torus_knot_m${cells}_k${turns}${mirror ? "_mirror" : ""}`,
@@ -2326,6 +2676,9 @@
     }
   }
 
+  const mirrorName = (name) => name.endsWith("_mirror")
+    ? name.slice(0, -"_mirror".length) : `${name}_mirror`;
+
   function mirrorModel() {
     if (!model) return;
     const hingesNow = Families.mirrorHinges(model.hinges());
@@ -2345,9 +2698,10 @@
       metadata.hessian_inertia = [negative, positive, zero];
     }
     if (sourceMetadata.knot) {
-      metadata.knot = sourceMetadata.knot.endsWith(" (mirror image)")
-        ? sourceMetadata.knot.replace(" (mirror image)", "")
-        : `${sourceMetadata.knot} (mirror image)`;
+      const knot = sourceMetadata.knot;
+      metadata.knot = knot.endsWith(" (mirror image)") ? knot.slice(0, -" (mirror image)".length)
+        : knot.startsWith("mirror of ") ? knot.slice("mirror of ".length)
+          : `${knot} (mirror image)`;
     }
     if (sourceMetadata.family_parameters?.family === "torus_knot") {
       metadata.family_parameters = {
@@ -2371,8 +2725,10 @@
         m: circle.winding,
         m_base: circle.family.winding,
         j: circle.level,
+        k: circle.family.modulus,
         mirror: circle.mirror,
         phase: currentPhase,
+        phase_period: circle.family.phasePeriod,
       };
     }
     const mirrored = !(generatedSource?.mirror || currentSampleMirror);
@@ -2381,9 +2737,9 @@
       : null;
     const sampleKey = poseEdit ? "" : currentSampleKey;
     const ok = loadData(
-      { name: `${model.name}_mirror`, n: model.n, hinges: hingesNow, metadata,
+      { name: mirrorName(model.name), n: model.n, hinges: hingesNow, metadata,
         comment: alternateMirrorComment },
-      `${currentFileName}_mirror`,
+      mirrorName(currentFileName),
       "",
       { circle, phase: currentPhase, generated: source, alternateComment: model.comment,
         libraryMirror: Boolean(sampleKey), halfWidth: controls.ribbonWidth.value },
@@ -2408,19 +2764,28 @@
   // URL state
   // ---------------------------------------------------------------------
 
+  // The phase in turns, to four places; a phase that rounds up to one full
+  // period is the phase zero.
+  const roundedPhase = (turns) => (Math.round((((turns % 1) + 1) % 1) * 1e4) % 1e4) / 1e4;
+
   function writeHash() {
     let hash = "";
     if (generatedSource?.type === "critical") {
       const { n, m, j, mirror } = generatedSource;
-      const fraction = currentCircle
-        ? ((currentPhase / currentCircle.family.phasePeriod) % 1 + 1) % 1
-        : 0;
-      hash = `critical=${n},${m},${j}${mirror ? "&mirror=1" : ""}&phase=${fraction.toFixed(4)}`;
+      const rounded = currentCircle
+        ? roundedPhase(currentPhase / currentCircle.family.phasePeriod) : 0;
+      hash = `critical=${n},${m},${j}${mirror ? "&mirror=1" : ""}&phase=${rounded.toFixed(4)}`;
     } else if (generatedSource?.type === "knot") {
       const { cells, turns, mirror } = generatedSource;
       hash = `knot=${cells},${turns}${mirror ? "&mirror=1" : ""}`;
     } else if (currentSampleKey) {
       hash = `sample=${encodeURIComponent(currentSampleKey)}${currentSampleMirror ? "&mirror=1" : ""}`;
+      // On its circle a sample records a phase other than the one it was saved at.
+      if (currentCircle && !poseEdit) {
+        const period = currentCircle.family.phasePeriod;
+        const rounded = roundedPhase(currentPhase / period);
+        if (rounded !== roundedPhase(samplePhase / period)) hash += `&phase=${rounded.toFixed(4)}`;
+      }
     }
     try {
       const url = new URL(window.location.href);
@@ -2439,31 +2804,46 @@
     try {
       if (parameters.has("critical")) {
         const [n, m, j] = parameters.get("critical").split(",").map(Number);
-        controls.labN.value = String(n);
-        populateWindings();
-        controls.labWinding.value = String(m);
-        populateLevels();
-        controls.labLevel.value = String(j);
-        controls.labMirror.checked = mirror;
-        setLabMode("critical");
-        const phase = Number(parameters.get("phase"));
-        return generateCritical(n, m, j, mirror, Number.isFinite(phase) ? phase : null);
+        if (![n, m, j].every(Number.isInteger) ||
+            n < Number(controls.labN.min) || n > Number(controls.labN.max)) {
+          throw new RangeError("The link does not name a critical circle of the Model lab.");
+        }
+        const phase = parameters.has("phase") ? Number(parameters.get("phase")) : NaN;
+        if (!generateCritical(n, m, j, mirror, Number.isFinite(phase) ? phase : null)) return false;
+        showInModelLab(n, m, j, mirror);
+        return true;
       }
       if (parameters.has("knot")) {
         const [cells, turns] = parameters.get("knot").split(",").map(Number);
+        const listed = [...controls.labCells.options].some((option) => Number(option.value) === cells);
+        if (!listed || !Number.isInteger(turns) || turns < 1 || 2 * turns >= cells ||
+            Families.gcd(cells, turns) !== 1) {
+          throw new RangeError("The link does not name a torus knot of the Model lab.");
+        }
+        if (!generateKnot(cells, turns, mirror)) return false;
         setLabMode("knot");
         controls.labCells.value = String(cells);
         populateKnotControls();
         controls.labTurns.value = String(turns);
         controls.labKnotMirror.checked = mirror;
         updateLabInfo();
-        return generateKnot(cells, turns, mirror);
+        return true;
       }
       if (parameters.has("sample")) {
         const key = parameters.get("sample");
+        if (!samples[key]) {
+          toast("The link names an example that this studio does not have.");
+          return false;
+        }
         if (!loadSample(key)) return false;
-        currentSampleMirror = false;
+        const phase = parameters.has("phase") ? Number(parameters.get("phase")) : NaN;
+        if (Number.isFinite(phase) && currentCircle) {
+          currentPhase = phase * currentCircle.family.phasePeriod;
+          model.setHinges(currentCircle.hingesAt(currentPhase));
+          rebuildGeometry();
+        }
         if (mirror) mirrorModel();
+        else writeHash();
         return true;
       }
     } catch (error) {
@@ -2558,18 +2938,21 @@
     if (nextHovered !== pointerState.hovered) {
       pointerState.hovered = nextHovered;
       renderer.domElement.style.cursor = hit ? "grab" : "default";
-      rebuildGeometry();
+      highlightHandles();
     }
   });
 
   function endPointer(event) {
-    if (pointerState.mode === "vertex") {
+    if (pointerState.mode === "vertex" && pointerState.vertex >= 0) {
       if (pendingDragTarget !== null) {
         model.dragVertex(pointerState.vertex, pendingDragTarget);
         pendingDragTarget = null;
+        invalidatePrintContacts();
+        markEdited();
       }
-      model.project(8);
-      element("editState").textContent = "Constraints restored";
+      // Run the restoration to convergence: it is only linear at a torsion extremum.
+      const restored = model.project(96);
+      element("editState").textContent = restored ? "Constraints restored" : "Closure not restored";
       setTimeout(() => {
         if (element("editState").textContent === "Constraints restored") {
           element("editState").textContent = "Ready";
@@ -2678,7 +3061,7 @@
     };
     download(
       new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
-      `${currentFileName}_edited.json`,
+      `${currentFileName}${poseEdit ? "_edited" : ""}.json`,
     );
     toast("The current constrained configuration was exported.");
   });
@@ -2791,6 +3174,7 @@
       const type = recorder.mimeType || mimeType || "video/webm";
       const extension = type.includes("mp4") ? "mp4" : "webm";
       download(new Blob(chunks, { type }), `${currentFileName}.${extension}`);
+      recorder.stream.getTracks().forEach((track) => track.stop());
       recorder = null;
       controls.record.classList.remove("recording");
       controls.record.setAttribute("aria-pressed", "false");
@@ -2807,6 +3191,10 @@
 
   controls.copyLink.addEventListener("click", async () => {
     writeHash();
+    if (!window.location.hash) {
+      toast("This model has no link. Use Export JSON to share it.");
+      return;
+    }
     const link = window.location.href;
     try {
       await navigator.clipboard.writeText(link);
@@ -2910,9 +3298,20 @@
     });
   }
 
-  function advanceSelectedFlow(target, maxCalls, deadline = Infinity) {
+  // maxTurn bounds the motion along a critical circle, in turns of its phase.
+  function advanceSelectedFlow(target, maxCalls, deadline = Infinity, maxTurn = Infinity) {
     const kind = controls.flowKind.value;
     const order = Number(controls.flowOrder.value);
+    const motion = circleMotion(model, kind, order);
+    flowHeld = false;
+    if (motion && Number.isFinite(model.flowTime + target)) {
+      // A flow far faster than X(1) would pass many turns between two frames.
+      flowHeld = Math.abs(motion.rate * target) > maxTurn;
+      const time = flowHeld ? Math.sign(target) * maxTurn / Math.abs(motion.rate) : target;
+      moveOnCircle(model, currentCircle, motion.fraction + motion.rate * time);
+      model.flowTime += time;
+      return time;
+    }
     const sign = Math.sign(target);
     let remaining = Math.abs(target);
     let advanced = 0;
@@ -2937,7 +3336,80 @@
       setRunning(false);
       toast(error.message);
     }
+    if (advanced) keepOnCircle();
     return advanced;
+  }
+
+  // On a critical circle every flow moves the phase at a constant rate and
+  // does nothing else. For X(j) = β(j) X(1) and for the sine–Gordon flow the
+  // rate is the closed-form constant times the rate of X(1), so the ring is
+  // moved along its circle with no numerical integration: this is exact at
+  // every order, whereas an integrated higher flow is stiff, loses its field
+  // to rounding error, and leaves the unstable circles with closing index
+  // j ≥ 2. A higher negative flow has no closed-form constant here; its rate
+  // is read from the computed field while that field is tangent to the circle.
+  // Returns the phase in turns and its rate per unit of flow time, or null.
+  let circleRate = { circle: null, kind: "", order: 0, value: null };
+  function circleMotion(ring, kind, order) {
+    if (!currentCircle || poseEdit || !Stationary) return null;
+    const circle = currentCircle;
+    const fraction = orbits.phaseOf(circle, ring);
+    if (fraction === null) return null;
+    if (circleRate.circle !== circle || circleRate.kind !== kind || circleRate.order !== order) {
+      const inner = (a, b) => a.reduce((sum, value, index) => sum + value * b[index], 0);
+      const kappa = orbits.circleCurvatures(circle, fraction);
+      const tangent = orbits.circleTangent(circle, fraction);
+      const along = (field) => inner(field, tangent) / inner(tangent, tangent);
+      const first = along(ring.vectorField("hierarchy", 1, kappa));
+      const lambda = Mathematics.recurrenceDiagnostics(kappa, circle.torsionAngle, circle.sign).multiplier;
+      let value = null;
+      let closedForm = true;
+      if (kind === "hierarchy") {
+        const invariant = Stationary.stationaryInvariant(kappa, lambda, circle.sign);
+        value = first * Stationary.flowProportionality(lambda, invariant, order)[order - 1];
+      } else if (kind === "negative" && order === 1) {
+        value = first * Stationary.sineGordonProportionality(kappa, lambda, circle.torsionAngle);
+      } else if (kind === "negative") {
+        closedForm = false;
+        const field = ring.vectorField("negative", order, kappa);
+        const rate = along(field);
+        const transverse = Math.hypot(...field.map((v, index) => v - rate * tangent[index]));
+        if (transverse <= 1e-6 * Math.hypot(...field)) value = rate;
+      }
+      circleRate = { circle, kind, order, value: Number.isFinite(value) ? value : null, closedForm };
+    }
+    return circleRate.value === null
+      ? null : { fraction, rate: circleRate.value, closedForm: circleRate.closedForm };
+  }
+
+  function moveOnCircle(ring, circle, fraction) {
+    ring.curvatures = orbits.circleCurvatures(circle, fraction);
+    ring.torsionAngle = circle.torsionAngle;
+    ring.update();
+  }
+
+  // An integrated flow that started on a critical circle is returned to the
+  // point of the circle at its phase while the pose is still on the circle.
+  function keepOnCircle() {
+    if (!currentCircle || poseEdit) return;
+    const phase = orbits.phaseOf(currentCircle, model);
+    if (phase !== null) moveOnCircle(model, currentCircle, phase);
+  }
+
+  // A flow whose reliable time steps are far below one frame does not move:
+  // say so instead of running at a frame or two per second.
+  let slowFlowSince = null;
+  let flowHeld = false;
+  function watchFlowProgress(advanced, target, now) {
+    if (!running || flowHeld || Math.abs(advanced) >= 1e-4 * Math.abs(target)) {
+      slowFlowSince = null;
+      return;
+    }
+    slowFlowSince ??= now;
+    if (now - slowFlowSince < 3000) return;
+    slowFlowSince = null;
+    setRunning(false);
+    toast(`${flowLabel()} needs time steps too small to animate here. Try a lower order.`);
   }
 
   function stepFlow() {
@@ -2945,7 +3417,7 @@
     optimizer.reset();
     const requested = direction * playbackRate() * 0.0012;
     const calls = Math.ceil(Math.abs(requested) / maxSolverStep);
-    if (!advanceSelectedFlow(requested, calls)) return;
+    if (!advanceSelectedFlow(requested, calls, Infinity, maxTurnsPerSecond / 60)) return;
     model.project(3);
     projectionCounter = 0;
     rebuildGeometry();
@@ -2963,6 +3435,7 @@
     optimizer.reset();
     currentPhase = Number(modelMetadata.family_parameters?.phase ?? currentPhase);
     showEditedPose(initialPoseEdit);
+    writeHash();
     toast("The initial configuration was restored.");
   }
 
@@ -3041,6 +3514,7 @@
     controls.torsionValue.textContent = `${pendingTorsion.toFixed(4)} rad`;
     element("editState").textContent = "Solving…";
   });
+  controls.torsion.addEventListener("change", () => { torsionReleased = true; });
   controls.resetShape.addEventListener("click", resetShape);
   controls.setInitial.addEventListener("click", () => {
     optimizer.reset();
@@ -3100,7 +3574,9 @@
 
   window.addEventListener("keydown", (event) => {
     if (element("exampleLibrary").open) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || !model) return;
+    // Some keyboard layouts type the brackets with AltGr or Option.
+    const bracket = event.key === "[" || event.key === "]";
+    if (event.metaKey || (!bracket && (event.ctrlKey || event.altKey)) || !model) return;
     const target = event.target;
     const tag = target?.tagName;
     if (tag === "SELECT" || tag === "TEXTAREA") return;
@@ -3108,16 +3584,17 @@
     const key = event.key;
     if (key === " " && tag !== "BUTTON" && tag !== "SUMMARY" && target.type !== "checkbox") {
       event.preventDefault();
-      setRunning(!running);
+      if (!event.repeat) setRunning(!running);
     } else if (key === ".") stepFlow();
-    else if (key === "b" || key === "B") reverseFlow();
     else if (key === "[" || key === "]") {
       const next = Number(controls.flowOrder.value) + (key === "]" ? 1 : -1);
       controls.flowOrder.value = String(
         Math.max(1, Math.min(Number(controls.flowOrder.max), next)),
       );
       changeContactFlow();
-    } else if (key === "r" || key === "R") resetShape();
+    } else if (event.repeat) return; // The remaining keys toggle or reset: once per press.
+    else if (key === "b" || key === "B") reverseFlow();
+    else if (key === "r" || key === "R") resetShape();
     else if (key === "m" || key === "M") mirrorModel();
     else if (key === "v" || key === "V") resetCamera();
     else if (key === "a" || key === "A") setAutoRotate(!autoRotate);
@@ -3127,22 +3604,27 @@
   });
 
   window.addEventListener("hashchange", () => {
-    // Ignore our own replaceState updates; react to edited links only.
-    applyHash();
+    // Ignore our own replaceState updates; react to edited links only. A link
+    // that cannot be followed gives way to the link of the model on screen.
+    if (!applyHash() && model) writeHash();
   });
 
   function resizeRenderer() {
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
     camera.aspect = width / Math.max(1, height);
     camera.updateProjectionMatrix();
     updatePrintContactOverlay();
+    requestRender();
   }
   const resizeObserver = new ResizeObserver(() => {
     resizeRenderer();
     drawAnalysis();
     optimizer.resize();
+    // The analysis tools size their canvases from the laid-out width.
+    updateResearchPanels();
   });
   resizeObserver.observe(viewport);
 
@@ -3154,12 +3636,23 @@
     if (pendingTorsion !== null) {
       const requested = pendingTorsion;
       pendingTorsion = null;
+      const previous = model.torsionAngle;
       const succeeded = model.setTorsion(requested);
       if (succeeded) invalidatePrintContacts();
+      if (model.torsionAngle !== previous) markEdited();
       controls.torsion.value = String(model.torsionAngle);
       element("editState").textContent = succeeded ? "Constraints restored" : "Limit reached";
-      if (!succeeded) toast("That torsion value is not reachable on this local branch.");
+      if (!succeeded) {
+        toast(model.n === 6 && model.sign === -1
+          ? "An anti-oriented ring with six hinges closes only at μ = π/2."
+          : "That torsion value is not reachable on this local branch.");
+      }
       rebuildGeometry();
+    }
+    if (torsionReleased && pendingTorsion === null) {
+      // Re-centre the window of the slider on the torsion that was reached.
+      torsionReleased = false;
+      if (model) syncTorsionSlider();
     }
     if (pendingPhase !== null && currentCircle) {
       const fraction = pendingPhase;
@@ -3168,7 +3661,7 @@
       try {
         model.setHinges(currentCircle.hingesAt(currentPhase));
         controls.torsion.value = String(model.torsionAngle);
-        controls.phaseValue.textContent = `ω = ${fraction.toFixed(3)} · 4K`;
+        controls.phaseValue.textContent = `ω = ${phaseText(fraction)} · 4K`;
         element("editState").textContent = "On the critical circle";
       } catch (error) {
         console.error(error);
@@ -3180,6 +3673,7 @@
       pendingDragTarget = null;
       model.dragVertex(pointerState.vertex, target);
       invalidatePrintContacts();
+      markEdited();
       rebuildGeometry();
     }
     optimizer.tick();
@@ -3188,15 +3682,20 @@
       // Allow up to ten solver calls per 60 Hz frame at 1×, proportionally more at higher rates.
       const maxCalls = Math.min(96, Math.ceil(600 * scaledElapsed));
       const target = direction * flowTimePerSecond * scaledElapsed;
-      if (advanceSelectedFlow(target, maxCalls, performance.now() + 6)) {
-        rebuildGeometry();
-      }
-    }
+      const advanced = advanceSelectedFlow(
+        target, maxCalls, performance.now() + 6, maxTurnsPerSecond * elapsed);
+      if (advanced) rebuildGeometry();
+      watchFlowProgress(advanced, target, now);
+    } else slowFlowSince = null;
     if (autoRotate && pointerState.mode !== "orbit" && elapsed > 0) {
       cameraState.yaw += elapsed * 0.32;
       updateCamera();
     }
-    renderer.render(scene, camera);
+    // A recording takes its frames from the canvas as they are drawn.
+    if (renderRequested || recorder) {
+      renderRequested = false;
+      renderer.render(scene, camera);
+    }
   }
 
   async function start() {
@@ -3204,10 +3703,7 @@
       await loadSampleData();
       resizeRenderer();
       const openLibrary = window.KaleidocycleExampleLibrary.create(
-        catalogue.samples, samples, friendlyName, (key) => {
-          currentSampleMirror = false;
-          return loadSample(key);
-        },
+        catalogue.samples, samples, friendlyName, loadSample,
       );
       controls.browse.disabled = false;
       controls.browse.addEventListener("click", () => openLibrary(currentSampleMirror ? "" : currentSampleKey));

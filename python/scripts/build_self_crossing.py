@@ -29,9 +29,10 @@ def main() -> None:
         comment=(
             r"This snapshot is $0.002$ time units before the local contact on the "
             r"first mKdV flow. At the contact $\mu=6/5$, and edges 0 and 6 cross "
-            r"with nonzero transverse velocity. The paper proves this for a box "
-            r"of five prescribed turning angles using rational bounds and a "
-            r"contraction. The displayed initial coordinates come from integration."
+            r"with nonzero transverse velocity. The contact and its "
+            r"transversality are certified with interval arithmetic by "
+            r"certify_crossing. The displayed initial coordinates come from "
+            r"integration."
         ),
         metadata={
             "kind": "counterexample",

@@ -6,9 +6,21 @@
   const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
   const difference = (a, b) => a.map((v, i) => v - b[i]);
 
+  /** The labelled curvatures of a critical circle at a phase given in turns. */
   function circleCurvatures(circle, fraction) {
     const q = circle.family.curvatures(wrap(fraction) * circle.family.phasePeriod);
     return circle.mirror ? q.map((v, i) => i % 2 ? -v : v) : q;
+  }
+
+  /** The derivative of circleCurvatures with respect to the phase in turns. */
+  function circleTangent(circle, fraction) {
+    const { amplitude, modulus, phasePeriod, step } = circle.family;
+    const phase = wrap(fraction) * phasePeriod;
+    return Array.from({ length: circle.n }, (_, i) => {
+      const { sn, dn } = F.jacobiFunctions(phase + i * step, modulus);
+      const value = -amplitude * sn * dn * phasePeriod;
+      return circle.mirror && i % 2 ? -value : value;
+    });
   }
 
   function phaseOf(circle, model) {
@@ -128,7 +140,11 @@
     try {
       if (two) {
         // These are starting guesses only. Re-shoot both periods on this very fibre.
-        periods = preset ? lab.returns : lab.returns.map(t => match(seed, seed, t, 0.8));
+        // The mirror dual reverses X(1) and keeps X(2), so on the obtuse side
+        // the first time of each return changes sign.
+        const guesses = initial.torsionAngle > Math.PI / 2
+          ? lab.returns.map(([a, b]) => [-a, b]) : lab.returns;
+        periods = preset ? guesses : guesses.map(t => match(seed, seed, t, 0.8));
         if (periods.some(t => !t)) return null;
         determinant = periods[0][0] * periods[1][1] - periods[0][1] * periods[1][0];
         if (Math.abs(determinant) < 1) return null;
@@ -206,5 +222,7 @@
     return chart;
   }
 
-  global.KaleidocycleConfigurationOrbits = Object.freeze({ phaseOf, principalCircle, phaseCircle, periodic });
+  global.KaleidocycleConfigurationOrbits = Object.freeze({
+    circleCurvatures, circleTangent, phaseOf, principalCircle, phaseCircle, periodic,
+  });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -68,7 +68,7 @@
     ]
   ],
   "n": 12,
-  "comment": "This snapshot is $0.002$ time units before the local contact on the first mKdV flow. At the contact $\\mu=6/5$, and edges 0 and 6 cross with nonzero transverse velocity. The paper proves this for a box of five prescribed turning angles using rational bounds and a contraction. The displayed initial coordinates come from integration.",
+  "comment": "This snapshot is $0.002$ time units before the local contact on the first mKdV flow. At the contact $\\mu=6/5$, and edges 0 and 6 cross with nonzero transverse velocity. The contact and its transversality are certified with interval arithmetic by certify_crossing. The displayed initial coordinates come from integration.",
   "metadata": {
     "name": "counterexample_k12_self_crossing",
     "kind": "counterexample",
