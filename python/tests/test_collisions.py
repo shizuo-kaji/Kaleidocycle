@@ -30,7 +30,7 @@ def test_planar_contact_opens_transversely() -> None:
     _, u, v = closest_segment_points(*polygon.vertices[1:3], *polygon.vertices[5:7])
     assert u == pytest.approx(5 * np.sqrt(3) / 12)
     assert v == pytest.approx(13 * np.sqrt(3) / 12 - 1)
-    velocities, _ = lifted_velocities(polygon)
+    velocities, _ = lifted_velocities(polygon, flow=1)
     assert (1 - u) * velocities[1, 2] + u * velocities[2, 2] == pytest.approx(-1.25)
     assert (1 - v) * velocities[5, 2] + v * velocities[6, 2] > 0
 
@@ -58,9 +58,9 @@ def test_flow_crossing_changes_writhe_without_losing_closure() -> None:
     assert result.min_distance[0] > 0.006
     assert result.min_distance[-1] > 0.006
     assert result.min_distance[2] < 1e-12
-    assert np.isnan(result.writhe[2]) and np.isnan(result.linking[2])
-    assert np.allclose(result.linking[:2], 4.5, atol=1e-10)
-    assert np.allclose(result.linking[-2:], 2.5, atol=1e-10)
+    assert np.isnan(result.writhe[2]) and np.isnan(result.self_linking[2])
+    assert np.allclose(result.self_linking[:2], 4.5, atol=1e-10)
+    assert np.allclose(result.self_linking[-2:], 2.5, atol=1e-10)
     assert result.writhe[3] - result.writhe[1] == pytest.approx(-2, abs=1e-10)
     assert result.closure.max() < 1e-10
     assert result.monodromy.max() < 1e-10

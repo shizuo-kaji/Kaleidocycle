@@ -77,7 +77,7 @@
   }
 
   /**
-   * The constant with X(sG) = −(1 − cos mu) / chi · X(1) on an anti-oriented
+   * The constant with X(−1) = −(1 − cos mu) / chi · X(1) on an anti-oriented
    * critical ring, where a[n](0) = −2 chi (cos u[n], sin u[n], 0) for the
    * sine–Gordon potential u and chi² = (1 − lambda / 2)² + J − 1.
    */
@@ -94,10 +94,11 @@
   }
 
   /**
-   * Compare the fields X(1), …, X(count), and the sine–Gordon field on an
-   * anti-oriented ring, with X(1). `ratio` is the component along X(1) and
-   * `transverse` the relative size of the remainder; `predicted` is the
-   * constant of the critical case and is meaningful when `residual` vanishes.
+   * Compare the fields X(1), …, X(count), and the sine–Gordon field X(−1) on
+   * an anti-oriented ring, with X(1). In each row `ratio` is the component
+   * along X(1) and `transverse` the relative size of the remainder;
+   * `predicted` is the constant of the critical case and is meaningful when
+   * `residual` vanishes.
    */
   function flowConstants(curvatures, torsionAngle, sign, count = 6) {
     const recurrence = Mathematics.recurrenceDiagnostics(curvatures, torsionAngle, sign);
@@ -105,7 +106,8 @@
     const invariant = stationaryInvariant(curvatures, multiplier, sign);
     const orders = Math.max(1, Math.min(count, curvatures.length));
     const beta = flowProportionality(multiplier, invariant, orders);
-    const first = Mathematics.hierarchyField(curvatures, 1, sign);
+    const field = (flow) => Mathematics.flowField(curvatures, torsionAngle, flow, sign);
+    const first = field(1);
     const firstSquared = dot(first, first);
     const compare = (field) => {
       if (!(firstSquared > 0)) return { ratio: NaN, transverse: NaN };
@@ -118,23 +120,23 @@
       };
     };
     const rows = beta.map((predicted, index) => ({
-      order: index + 1,
+      flow: index + 1,
       predicted,
-      ...compare(Mathematics.hierarchyField(curvatures, index + 1, sign)),
+      ...compare(field(index + 1)),
     }));
-    const sineGordon = sign === -1
-      ? {
+    if (sign === -1) {
+      rows.push({
+        flow: -1,
         predicted: sineGordonProportionality(curvatures, multiplier, torsionAngle),
-        ...compare(Mathematics.sineGordonField(curvatures, torsionAngle, -1)),
-      }
-      : null;
+        ...compare(field(-1)),
+      });
+    }
     return {
       multiplier,
       invariant,
       residual: recurrence.residual,
       speed: Math.sqrt(firstSquared),
       rows,
-      sineGordon,
     };
   }
 

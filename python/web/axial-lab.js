@@ -5,20 +5,16 @@
   const Families = global.KaleidocycleFamilies;
   const Mathematics = global.Kaleidocycle;
   const TAU = 2 * Math.PI;
-  const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
-  const scale = (v, factor) => v.map(x => factor * x);
-  const subtract = (a, b) => a.map((x, i) => x - b[i]);
-  const cross = (a, b) => [
-    a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
-  ];
-  const unit = v => scale(v, 1 / Math.hypot(...v));
+  const { dot, scale, difference, cross, unit } = global.KaleidocycleFormat;
   const determinant = (a, b) => a[0] * b[1] - a[1] * b[0];
   const applyFrame = (frame, v) => [0, 3, 6].map(i =>
     frame[i] * v[0] + frame[i + 1] * v[1] + frame[i + 2] * v[2]);
 
   function classifyCircle(circle) {
-    const { n, level: p, mirror } = circle;
-    const m = circle.family.winding;
+    // The mirror circles m > N/2 carry the mirror knots of Γ_{N−m,j}.
+    const { n, level: p } = circle;
+    const mirror = 2 * circle.winding > n;
+    const m = Math.min(circle.winding, n - circle.winding);
     const cover = Families.gcd(n, Families.gcd(m, p));
     if (cover > 1 || (n === 2 * m && p > 1)) {
       const reason = cover > 1
@@ -48,8 +44,8 @@
         '-strand braid about the conserved axis. The axial diagram displays the current phase.' + limitType };
   }
 
-  // Work with the actual pose, including the optimiser's initial-frame convention
-  // and mirror duals. The force and moment use the positive-torsion Frenet frame.
+  // Work with the actual pose, including the optimiser's initial-frame
+  // convention. The force and moment use the positive-torsion Frenet frame.
   function axisGeometry(circle, model) {
     if (!circle || !model || model.n !== circle.n || model.sign !== circle.sign
       || Math.abs(model.torsionAngle - circle.torsionAngle) > 2e-6) return null;
@@ -57,10 +53,10 @@
     const q = model.curvatures;
     const mu = model.torsionAngle;
     const c = Math.cos(mu), s = Math.sin(mu);
-    const lambda = (circle.mirror ? -1 : 1) * circle.family.multiplier;
+    const lambda = circle.family.multiplier;
     const recurrence = Mathematics.recurrenceDiagnostics(q, mu, model.sign);
     if (!(recurrence.residual < 1e-5) || Math.abs(lambda - recurrence.multiplier) > 2e-5
-      || Math.hypot(...subtract(vertices[model.n], vertices[0])) > 1e-6) return null;
+      || Math.hypot(...difference(vertices[model.n], vertices[0])) > 1e-6) return null;
     const force = applyFrame(frames[0], [
       (lambda - 2 * c - q[0] * q[1] / 2) / s, (c * q[0] - q[1]) / s, q[0],
     ]);
@@ -70,11 +66,11 @@
     const localMoment = applyFrame(frames[0], [2, -q[0], c * q[0] / s]);
     const point = scale(cross(direction, localMoment), 1 / magnitude)
       .map((v, i) => v + vertices[0][i]);
-    const reference = subtract(vertices[0], point);
-    const xAxis = unit(subtract(reference, scale(direction, dot(reference, direction))));
+    const reference = difference(vertices[0], point);
+    const xAxis = unit(difference(reference, scale(direction, dot(reference, direction))));
     const yAxis = cross(direction, xAxis);
     const projected = vertices.map(vertex => {
-      const v = subtract(vertex, point);
+      const v = difference(vertex, point);
       return [dot(v, xAxis), dot(v, yAxis), dot(v, direction)];
     });
     let angle = 0;
@@ -107,12 +103,12 @@
     const uncertain = reason => ({ hits: [], exponent: null, reason });
     const tol = 2e-8 * Math.max(1, ...points.map(p => Math.hypot(...p)));
     for (let i = 0; i < n; i++) {
-      const a = points[i], u = subtract(points[i + 1], a);
+      const a = points[i], u = difference(points[i + 1], a);
       const lengthU = Math.hypot(u[0], u[1]);
       if (lengthU <= tol) return uncertain('An edge projects to a point.');
       for (let j = i + 2; j < n; j++) {
         if (i === 0 && j === n - 1) continue;
-        const b = points[j], v = subtract(points[j + 1], b), d = subtract(b, a);
+        const b = points[j], v = difference(points[j + 1], b), d = difference(b, a);
         const lengthV = Math.hypot(v[0], v[1]);
         if (lengthV <= tol) return uncertain('An edge projects to a point.');
         const det = determinant(u, v);
@@ -145,11 +141,9 @@
     const f = circle.family;
     const q = f.curvatures(0);
     const next = Mathematics.twistedShift(q, 1, f.sign);
-    const mirrorSign = circle.mirror ? -1 : 1;
     const { sn, dn } = Families.jacobiFunctions(f.step, f.modulus);
     const invariant = 4 * f.modulus ** 2 * (1 - f.modulus ** 2) * (sn / dn) ** 4;
-    return { products: q.map((v, i) => mirrorSign * v * next[i]), invariant,
-      multiplier: mirrorSign * f.multiplier };
+    return { products: q.map((v, i) => v * next[i]), invariant, multiplier: f.multiplier };
   }
 
   // Sum the exact per-edge cylindrical angle and height formulae. Θ is the
@@ -225,9 +219,9 @@
     if (!meridian) {
       diagram.hits.forEach(hit => {
         const centre = screen([hit.x, hit.y]);
-        const d = subtract(screen(points[hit.over + 1]), screen(points[hit.over]));
+        const d = difference(screen(points[hit.over + 1]), screen(points[hit.over]));
         const along = scale(d, 3.8 / Math.hypot(...d));
-        const bridge = [subtract(centre, along), centre.map((v, i) => v + along[i])];
+        const bridge = [difference(centre, along), centre.map((v, i) => v + along[i])];
         stroke(ctx, bridge, '#141b17', 5);
         stroke(ctx, bridge, hit.sign > 0 ? blue : amber, 2.4);
       });

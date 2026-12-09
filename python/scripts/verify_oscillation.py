@@ -4,10 +4,10 @@ No floating-point step enters an acceptance decision. This script does
 not run Newton or regenerate the certificate.
 """
 
-from pathlib import Path
-from fractions import Fraction as F
 import json
 import sys
+from fractions import Fraction as Q
+from pathlib import Path
 
 
 def cross(a, b):
@@ -19,34 +19,34 @@ def cross(a, b):
 
 
 def dot(a, b):
-    return sum((x * y for x, y in zip(a, b)), F(0))
+    return sum((x * y for x, y in zip(a, b, strict=True)), Q(0))
 
 
 def constraints_and_jacobian(point, n, sigma):
-    B = [point[3 * i : 3 * i + 3] for i in range(n)]
+    b = [point[3 * i : 3 * i + 3] for i in range(n)]
     c = point[-1]
-    values = [F(0) for _ in range(2 * n + 3)]
-    J = [[F(0) for _ in range(3 * n + 1)] for _ in range(2 * n + 3)]
+    values = [Q(0) for _ in range(2 * n + 3)]
+    jac = [[Q(0) for _ in range(3 * n + 1)] for _ in range(2 * n + 3)]
     for i in range(n):
         j = (i + 1) % n
         sg = sigma if i == n - 1 else 1
-        values[i] = dot(B[i], B[i]) - 1
-        values[n + i] = sg * dot(B[i], B[j]) - c
-        area = cross(B[i], B[j])
+        values[i] = dot(b[i], b[i]) - 1
+        values[n + i] = sg * dot(b[i], b[j]) - c
+        area = cross(b[i], b[j])
         for k in range(3):
             values[2 * n + k] += sg * area[k]
         for a in range(3):
-            J[i][3 * i + a] = 2 * B[i][a]
-            J[n + i][3 * i + a] += sg * B[j][a]
-            J[n + i][3 * j + a] += sg * B[i][a]
-            unit = [F(0), F(0), F(0)]
-            unit[a] = F(1)
-            left, right = cross(unit, B[j]), cross(B[i], unit)
+            jac[i][3 * i + a] = 2 * b[i][a]
+            jac[n + i][3 * i + a] += sg * b[j][a]
+            jac[n + i][3 * j + a] += sg * b[i][a]
+            unit = [Q(0), Q(0), Q(0)]
+            unit[a] = Q(1)
+            left, right = cross(unit, b[j]), cross(b[i], unit)
             for k in range(3):
-                J[2 * n + k][3 * i + a] += sg * left[k]
-                J[2 * n + k][3 * j + a] += sg * right[k]
-        J[n + i][-1] = F(-1)
-    return values, J
+                jac[2 * n + k][3 * i + a] += sg * left[k]
+                jac[2 * n + k][3 * j + a] += sg * right[k]
+        jac[n + i][-1] = Q(-1)
+    return values, jac
 
 
 def verify(path):
@@ -56,47 +56,50 @@ def verify(path):
     s = raw["summary"]
     n, sg = s["n"], s["sigma"]
     chosen = s["dependent_columns"]
-    p = list(map(F, raw["point"]))
-    A = [list(map(F, row)) for row in raw["approximate_inverse"]]
+    p = list(map(Q, raw["point"]))
+    inverse = [list(map(Q, row)) for row in raw["approximate_inverse"]]
     rows = 2 * n + 3
     assert sg in [-1, 1] and len(p) == 3 * n + 1
     assert len(chosen) == rows and len(set(chosen)) == rows
     assert all(0 <= j < len(p) for j in chosen)
-    assert len(A) == rows and all(len(row) == rows for row in A)
-    f, fullJ = constraints_and_jacobian(p, n, sg)
-    J = [[row[j] for j in chosen] for row in fullJ]
-    delta = max(abs(dot(row, f)) for row in A)
+    assert len(inverse) == rows and all(len(row) == rows for row in inverse)
+    f, full_jac = constraints_and_jacobian(p, n, sg)
+    jac = [[row[j] for j in chosen] for row in full_jac]
+    delta = max(abs(dot(row, f)) for row in inverse)
     residual = max(
         sum(
             (
-                abs(F(i == j) - sum((A[i][k] * J[k][j] for k in range(rows)), F(0)))
+                abs(
+                    Q(i == j)
+                    - sum((inverse[i][k] * jac[k][j] for k in range(rows)), Q(0))
+                )
                 for j in range(rows)
             ),
-            F(0),
+            Q(0),
         )
         for i in range(rows)
     )
-    anorm = max(sum(map(abs, row), F(0)) for row in A)
-    radius = F(s["radius"])
+    anorm = max(sum(map(abs, row), Q(0)) for row in inverse)
+    radius = Q(s["radius"])
     assert radius > 0
-    L = 4 * n
-    q = residual + anorm * L * radius
-    assert residual < F(1, 10**70)
-    assert delta < F(1, 10**80)
-    assert anorm < F(s["inverse_norm_upper_integer"])
-    assert q < F(1, 2)
+    lipschitz = 4 * n
+    q = residual + anorm * lipschitz * radius
+    assert residual < Q(1, 10**70)
+    assert delta < Q(1, 10**80)
+    assert anorm < Q(s["inverse_norm_upper_integer"])
+    assert q < Q(1, 2)
     assert delta + q * radius < radius
     assert all(abs(x) <= 1 for x in p[:-1])
     assert abs(p[-1]) + radius < 1
     if s["name"] == "anti_n11_m1_acute":
         assert p[-1] - radius > 0
-    B = [p[3 * i : 3 * i + 3] for i in range(n)]
+    b = [p[3 * i : 3 * i + 3] for i in range(n)]
     det = []
     den = []
     for i in range(n):
-        prev = [(sg if i == 0 else 1) * x for x in B[(i - 1) % n]]
-        nxt = [(sg if i == n - 1 else 1) * x for x in B[(i + 1) % n]]
-        det.append(dot(prev, cross(B[i], nxt)))
+        prev = [(sg if i == 0 else 1) * x for x in b[(i - 1) % n]]
+        nxt = [(sg if i == n - 1 else 1) * x for x in b[(i + 1) % n]]
+        det.append(dot(prev, cross(b[i], nxt)))
         den.append(1 - dot(prev, nxt))
     det_error = 18 * (1 + radius) ** 2 * radius
     den_error = 6 * (1 + radius) * radius
@@ -108,8 +111,8 @@ def verify(path):
     )
     assert signs == s["curvature_signs"] and m == s["m"]
     print(
-        f"VERIFIED {path.name}: N={n}, sigma={sg}, m={m}; "
-        f"existence, regularity, and all curvature signs certified by exact rational arithmetic."
+        f"VERIFIED {path.name}: N={n}, sigma={sg}, m={m}; existence, regularity, "
+        "and all curvature signs certified by exact rational arithmetic."
     )
     return True
 

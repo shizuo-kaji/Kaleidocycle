@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 require('./sim.js');
 require('./families.js');
+require('./studio-format.js');
 require('./fibre-lab.js');
 require('./configuration-chart.js');
 
@@ -29,7 +30,7 @@ function validateTarget(model, chart, x, y, sheet = 0) {
 const mu7 = F.criticalCircle(7,3).torsionAngle;
 const seven = global.KaleidocycleFibreLab.makeSeed(7, mu7 + 0.045);
 const eight = sample('generic_k8_nonoriented');
-const mirrorEight = new K.Model({n: 8, hinges: F.mirrorHinges(eight.hinges())});
+const mirrorEight = new K.Model({n: 8, hinges: F.mirrorBinormals(eight.binormals)});
 for (const model of [seven, eight, mirrorEight]) {
   const chart = create(model), d = model.n - 6, seed = model.snapshot();
   assert.equal(chart.kind, 'local');
@@ -41,7 +42,7 @@ for (const model of [seven, eight, mirrorEight]) {
     for (const y of d === 2 ? [-1,-0.55,0,0.32,1] : [0]) validateTarget(model, chart, x,y);
   }
   model.restore(seed);
-  model.advanceFlow('hierarchy', 1, 0.015);
+  model.advanceFlow(1, 0.015);
   const xy = chart.coordinates(model);
   assert.ok(xy && norm(xy) > 1e-4);
   const expected = model.curvatures.slice();
@@ -49,14 +50,14 @@ for (const model of [seven, eight, mirrorEight]) {
   model.torsionAngle += 0.05;
   assert.equal(chart.coordinates(model), null);
   model.restore(seed);
-  for (let i = 0; i < 500 && chart.coordinates(model); i++) model.advanceFlow('hierarchy', 1, 0.02);
+  for (let i = 0; i < 500 && chart.coordinates(model); i++) model.advanceFlow(1, 0.02);
   assert.equal(chart.coordinates(model), null);
   assert.deepEqual(create(model).coordinates(model), [0,0]);
 }
 
 const circle = F.criticalCircle(8,4);
-for (const phase of [0, 0.3, 1.9, 4.0]) {
-  const saddle = new K.Model({n: 8, hinges: circle.hingesAt(phase)});
+for (const phase of [0, 0.04, 0.26, 0.54]) {
+  const saddle = new K.Model({n: 8, hinges: circle.binormals(phase)});
   const singular = create(saddle);
   assert.equal(singular.kind, 'unavailable');
   assert.equal(singular.dimension, null);
@@ -118,7 +119,7 @@ assert.equal(torusChart.kind, 'torus');
 torusModel.curvatures = torusChart.target(.28, .33).curvatures;
 torusModel.update();
 assert.ok(norm(torusModel.residual()) < 1e-7);
-torusModel.advanceFlow('negative', 1, -0.007);
+torusModel.advanceFlow(-1, -0.007);
 const tracked = torusChart.coordinates(torusModel);
 assert.ok(distance(tracked, [.28,.33]) > 1e-5);
 assert.ok(distance(torusChart.target(...tracked).curvatures, torusModel.curvatures) < 8e-8);
@@ -139,25 +140,25 @@ assert.ok(distance(presetChart.target(...expected).curvatures, preset.curvatures
 require('./stationary.js');
 const S = global.KaleidocycleStationary;
 const inner = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
-for (const [n, m, j, mirror] of [[9,3,1,false], [11,5,2,false], [11,5,2,true], [20,8,2,true], [24,12,3,false]]) {
-  const circle = F.criticalCircle(n, m, j, {mirror});
-  const tangent = orbits.circleTangent(circle, .137), h = 1e-5;
-  const ahead = orbits.circleCurvatures(circle, .137 + h), behind = orbits.circleCurvatures(circle, .137 - h);
+for (const [n, m, j] of [[9,3,1], [11,5,2], [11,6,2], [20,12,2], [24,12,3]]) {
+  const circle = F.criticalCircle(n, m, j);
+  const tangent = circle.tangent(.137), h = 1e-5;
+  const ahead = circle.curvatures(.137 + h), behind = circle.curvatures(.137 - h);
   assert.ok(distance(tangent, ahead.map((v, i) => (v - behind[i]) / (2 * h))) < 1e-6 * norm(tangent));
   const rates = [.05, .31, .62, .9].map(phase => {
-    const kappa = orbits.circleCurvatures(circle, phase), t = orbits.circleTangent(circle, phase);
-    const field = K.hierarchyField(kappa, 1, circle.sign), rate = inner(field, t) / inner(t, t);
+    const kappa = circle.curvatures(phase), t = circle.tangent(phase);
+    const field = K.flowField(kappa, circle.torsionAngle, 1, circle.sign), rate = inner(field, t) / inner(t, t);
     assert.ok(distance(field, t.map(v => rate * v)) < 1e-12 * norm(field));
     return rate;
   });
   assert.ok(Math.max(...rates) - Math.min(...rates) < 1e-12 * Math.abs(rates[0]));
-  const kappa = orbits.circleCurvatures(circle, .137);
+  const kappa = circle.curvatures(.137);
   const lambda = K.recurrenceDiagnostics(kappa, circle.torsionAngle, circle.sign).multiplier;
   const beta = S.flowProportionality(lambda, S.stationaryInvariant(kappa, lambda, circle.sign), 5);
-  const fields = beta.map((b, i) => [b, K.hierarchyField(kappa, i + 1, circle.sign)]);
+  const field = (flow) => K.flowField(kappa, circle.torsionAngle, flow, circle.sign);
+  const fields = beta.map((b, i) => [b, field(i + 1)]);
   if (circle.sign === -1) {
-    fields.push([S.sineGordonProportionality(kappa, lambda, circle.torsionAngle),
-      K.sineGordonField(kappa, circle.torsionAngle, -1)]);
+    fields.push([S.sineGordonProportionality(kappa, lambda, circle.torsionAngle), field(-1)]);
   }
   for (const [constant, field] of fields) {
     const rate = inner(field, tangent) / inner(tangent, tangent);

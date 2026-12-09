@@ -6,18 +6,15 @@ import numpy as np
 import pytest
 from scipy.special import ellipk
 
+from kaleidocycle.constraints import Constraints
 from kaleidocycle.elliptic import (
     CriticalCircle,
+    EllipticFamily,
     closing_moduli,
     critical_circle,
     critical_circles,
     elliptic_family,
-    fixed_torsion_jacobian,
-    jacobi_operator,
     principal_family,
-    project_to_design_space,
-    quadratic_inertia,
-    restricted_jacobi_inertia,
     right_angle_family,
     torsion_hessian,
     torsion_limit_modulus,
@@ -26,14 +23,31 @@ from kaleidocycle.integrable import (
     curvature_weights,
     first_hamiltonian,
     framed_polygon_from_binormals,
-    mkdv_hierarchy_field,
-    variational_recurrence_residual,
+    hierarchy_field,
 )
 from kaleidocycle.line_complex import hinge_line_complex
+from kaleidocycle.stationary import quadratic_inertia
 
 
 def _indices(circles: tuple[CriticalCircle, ...]) -> list[tuple[int, int]]:
     return [(circle.winding, circle.level) for circle in circles]
+
+
+def _monodromy_angle(family: EllipticFamily, phase: float) -> float:
+    """Angle in ``(-pi, pi]`` of ``F[N] H_sigma^-1`` (``F[0] = I``) about ``-V``.
+
+    ``-V / (2N)`` is the multiplier vector, which the rotation fixes.
+    """
+
+    chain = family.configuration(phase)
+    rotation = chain.frames[-1] @ np.diag([1.0, family.sign, family.sign])
+    axis = -family.stationary(phase).axis(chain).vector
+    unit = axis / np.linalg.norm(axis)
+    np.testing.assert_allclose(rotation @ unit, unit, atol=1e-9)
+    first = np.cross(unit, np.eye(3)[np.argmin(np.abs(unit))])
+    first /= np.linalg.norm(first)
+    image = rotation @ first
+    return float(np.arctan2(unit @ np.cross(first, image), first @ image))
 
 
 def test_census_lists_the_pairs_of_the_theorem() -> None:
@@ -77,16 +91,15 @@ def test_every_circle_is_closed_and_critical_with_the_predicted_index(
     n_hinges: int,
 ) -> None:
     for circle in critical_circles(n_hinges):
-        m, lam = circle.winding, circle.family.multiplier
+        m = circle.winding
         assert circle.sign == (-1) ** m
         for phase in (0.0, 0.37):
             ring = circle.configuration(phase)
             assert np.linalg.norm(ring.closure_residual) < 1e-11
             assert np.linalg.norm(ring.monodromy_residual) < 1e-11
-            residual = variational_recurrence_residual(
-                ring.curvatures, lam, sign=circle.sign
-            )
-            assert np.max(np.abs(residual)) < 1e-11
+            stationary = circle.stationary(phase)
+            np.testing.assert_array_equal(stationary.curvatures, ring.curvatures)
+            assert np.max(np.abs(stationary.residual)) < 1e-11
         hessian = torsion_hessian(ring.binormals, sign=circle.sign)
         assert hessian.stationarity_residual < 1e-10
         assert hessian.inertia == circle.inertia == (n_hinges - m - 3, m - 3, 1)
@@ -107,7 +120,7 @@ def test_mirror_duality_exchanges_the_circles(n_hinges: int) -> None:
         dual = critical_circle(n_hinges, *circle.mirror)
         assert dual.mirror == (circle.winding, circle.level)
         assert dual.torsion_angle == pytest.approx(np.pi - circle.torsion_angle)
-        assert dual.modulus == pytest.approx(circle.modulus)
+        assert dual.family.modulus == pytest.approx(circle.family.modulus)
         assert dual.family.multiplier == pytest.approx(-circle.family.multiplier)
         assert dual.inertia[:2] == circle.inertia[1::-1]
         # B[n] -> (-1)^n B[n] carries the ring at phase omega to the ring of
@@ -116,17 +129,24 @@ def test_mirror_duality_exchanges_the_circles(n_hinges: int) -> None:
         mirrored = binormals * ((-1.0) ** np.arange(n_hinges + 1))[:, None]
         image = framed_polygon_from_binormals(mirrored, sign=dual.sign)
         assert image.torsion_angle == pytest.approx(dual.torsion_angle)
-        np.testing.assert_allclose(image.curvatures, dual.curvatures(-phase), atol=1e-9)
+        np.testing.assert_allclose(
+            image.curvatures, dual.family.curvatures(-phase), atol=1e-9
+        )
 
 
 def test_the_level_is_the_number_of_turns_about_the_axis() -> None:
     for n_hinges in range(6, 21):
         for circle in critical_circles(n_hinges):
             for phase in (0.0, 0.9):
-                angles = circle.family.axial_angles(phase)
+                stationary = circle.stationary(phase)
+                angles = stationary.axial_angles(circle.torsion_angle)
                 assert np.all(angles > 0.0) and np.all(angles < np.pi)
-                turns = -circle.family.closing_angle_lift(phase) / (2.0 * np.pi)
+                turns = -circle.family.closing_angle(phase) / (2.0 * np.pi)
                 assert turns == pytest.approx(circle.level, abs=1e-9)
+                # The same count from the axis of the reconstructed ring.
+                axis = stationary.axis(circle.configuration(phase))
+                np.testing.assert_allclose(axis.angles, angles, atol=1e-9)
+                assert axis.turns == pytest.approx(circle.level, abs=1e-9)
 
 
 @pytest.mark.parametrize("n_hinges", range(7, 16))
@@ -152,18 +172,20 @@ def test_regular_extrema_form_one_circle_each(n_hinges: int) -> None:
 
 @pytest.mark.parametrize(("n_hinges", "winding"), [(7, 3), (9, 4), (11, 5), (13, 6)])
 def test_closing_angle_has_a_closed_form(n_hinges: int, winding: int) -> None:
-    upper = torsion_limit_modulus(n_hinges, winding, cosine=1.0 - 1e-8)
+    upper = torsion_limit_modulus(
+        n_hinges, winding, torsion_angle=np.arccos(1.0 - 1e-8)
+    )
     moduli = np.linspace(1e-4, upper, 60)
     lifts = []
     for modulus in moduli:
         family = elliptic_family(n_hinges, winding, modulus)
-        lift = family.closing_angle_lift(0.2)
+        lift = family.closing_angle(0.2)
         # It lifts the rotation angle of the frame monodromy defect ...
         assert np.exp(1j * lift) == pytest.approx(
-            np.exp(1j * family.closing_angle(0.2)), abs=1e-8
+            np.exp(1j * _monodromy_angle(family, 0.2)), abs=1e-8
         )
         # ... and does not depend on the phase.
-        assert family.closing_angle_lift(1.1) == pytest.approx(lift, abs=1e-9)
+        assert family.closing_angle(1.1) == pytest.approx(lift, abs=1e-9)
         lifts.append(lift)
     assert np.all(np.diff(lifts) < 0.0)
     assert abs(lifts[0]) < 1e-2
@@ -172,10 +194,8 @@ def test_closing_angle_has_a_closed_form(n_hinges: int, winding: int) -> None:
     assert len(roots) == (winding - 1) // 2
     for level, modulus in enumerate(roots, start=1):
         family = elliptic_family(n_hinges, winding, modulus)
-        assert family.closing_angle_lift() == pytest.approx(
-            -2.0 * np.pi * level, abs=1e-12
-        )
-        assert abs(family.closing_angle()) < 1e-10
+        assert family.closing_angle() == pytest.approx(-2.0 * np.pi * level, abs=1e-12)
+        assert abs(_monodromy_angle(family, 0.0)) < 1e-10
 
 
 @pytest.mark.parametrize(
@@ -185,18 +205,18 @@ def test_closing_angle_has_a_closed_form(n_hinges: int, winding: int) -> None:
 def test_restricted_jacobi_inertia(n_hinges: int, winding: int, modulus: float) -> None:
     family = elliptic_family(n_hinges, winding, modulus)
     fraction = 0.137
-    kappa = family.curvatures(fraction * 2.0 * family.quarter_period)
-    lam, sign = family.multiplier, family.sign
-    assert restricted_jacobi_inertia(kappa, lam, sign=sign) == (
+    stationary = family.stationary(fraction * 2.0 * family.quarter_period)
+    kappa, sign = stationary.curvatures, family.sign
+    assert stationary.restricted_inertia() == (
         winding - 1,
         n_hinges - winding - 1,
         1,
     )
-    jacobi = jacobi_operator(kappa, lam, sign=sign)
+    jacobi = stationary.jacobi_operator()
     assert quadratic_inertia(jacobi) == (winding, n_hinges - winding - 1, 1)
     # The radical is spanned by the first mKdV field.
     gradient = kappa / (2.0 * curvature_weights(kappa))
-    first_field = mkdv_hierarchy_field(kappa, 1, sign=sign)
+    first_field = hierarchy_field(kappa, 1, sign=sign)
     assert np.linalg.norm(jacobi @ first_field) < 1e-11 * np.linalg.norm(first_field)
     assert abs(gradient @ first_field) < 1e-12
     # Along the family at a fixed phase fraction, Jac kappa' = lambda' grad E1
@@ -221,13 +241,8 @@ def test_restricted_jacobi_inertia(n_hinges: int, winding: int, modulus: float) 
 @pytest.mark.parametrize(("n_hinges", "level"), [(6, 1), (8, 1), (10, 2), (12, 1)])
 def test_restricted_jacobi_inertia_at_right_angle(n_hinges: int, level: int) -> None:
     family = right_angle_family(n_hinges, level)
-    kappa = family.curvatures(0.4)
     half = n_hinges // 2
-    assert restricted_jacobi_inertia(kappa, family.multiplier, sign=family.sign) == (
-        half - 1,
-        half - 1,
-        1,
-    )
+    assert family.stationary(0.4).restricted_inertia() == (half - 1, half - 1, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -239,18 +254,16 @@ def _random_rings(sign: int, trials: int, seed: int, cosine: float | None = None
     """Closed six-hinge rings reached by projection from random hinges."""
 
     rng = np.random.default_rng(seed)
+    angle = None if cosine is None else float(np.arccos(cosine))
+    constraints = Constraints(sign, torsion_angle=angle)
     rings, failures = [], 0
     for _ in range(trials):
         start = rng.standard_normal((6, 3))
         start /= np.linalg.norm(start, axis=1)[:, None]
         try:
             rings.append(
-                project_to_design_space(
-                    np.vstack((start, sign * start[:1])),
-                    sign=sign,
-                    torsion_cosine=cosine,
-                    tol=1e-12,
-                    max_iter=200,
+                constraints.project(
+                    constraints.complete(start), tol=1e-12, max_iter=200
                 )
             )
         except RuntimeError:
@@ -289,7 +302,7 @@ def test_six_hinge_circle_is_the_classical_kaleidocycle() -> None:
         assert np.linalg.norm(ring.closure_residual) < 1e-11
         assert np.linalg.norm(ring.monodromy_residual) < 1e-11
         # The first mKdV field never vanishes and is tangent to the circle.
-        field = mkdv_hierarchy_field(kappa, 1, sign=-1)
+        field = hierarchy_field(kappa, 1, sign=-1)
         assert np.linalg.norm(field) > 1.0
         np.testing.assert_allclose(field[2:], -field[:-2], atol=1e-12)
         assert (
@@ -316,8 +329,9 @@ def test_every_closed_anti_oriented_six_ring_is_on_the_circle() -> None:
         assert weights[0] * weights[1] == pytest.approx(4.0, abs=1e-8)
         # The ring is critical: the constraints lose one rank, leaving the
         # three rotations and one motion, and the hinges lie in a complex.
+        fixed = Constraints(-1, torsion_angle=ring.torsion_angle)
         singular = np.linalg.svd(
-            fixed_torsion_jacobian(binormals, sign=-1), compute_uv=False
+            fixed.jacobian(fixed.pack(binormals)), compute_uv=False
         )
         assert int(np.sum(singular > 1e-8 * singular[0])) == 2 * 6 + 2
         assert hinge_line_complex(ring).rank == 5

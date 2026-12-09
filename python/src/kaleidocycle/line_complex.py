@@ -13,11 +13,12 @@ self-stress).  Its force is ``s V`` and its moment is ``W - c V``, where
 
     W = 2 s T[n] + kappa[n] B[n+1] + s gamma[n] x V
 
-does not depend on ``n``.  On the stationary recurrence with multiplier
-``lambda`` the same vector is the angular velocity of the stationary
-combination of the first two mKdV flows:
-
-    F[n] (w2[n] - lambda w1[n]) = -s^2 V.
+does not depend on ``n``.  None of this needs the multiplier ``lambda`` of
+the recurrence; :meth:`Stationary.axis <kaleidocycle.stationary.Stationary.axis>`
+obtains ``V`` from the stationary Lax vector instead, for chains that need
+not close, and :meth:`Stationary.angular_velocity
+<kaleidocycle.stationary.Stationary.angular_velocity>` shows ``-s^2 V`` as
+the angular velocity of ``X^(2) - lambda X^(1)``.
 
 All functions take a :class:`~kaleidocycle.integrable.FramedPolygon` with
 unit edges, as returned by ``EllipticFamily.configuration`` or
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from .integrable import FramedPolygon, lift_coefficients
+from .integrable import FramedPolygon
 
 FloatArray = NDArray[np.float64]
 
@@ -43,7 +44,6 @@ __all__ = [
     "hinge_plucker_matrix",
     "kinematic_residuals",
     "kirchhoff_constant",
-    "stationary_angular_velocity",
 ]
 
 
@@ -180,26 +180,3 @@ def critical_wrench(configuration: FramedPolygon) -> tuple[FloatArray, FloatArra
     vector, _ = height_vector(configuration)
     constant = kirchhoff_constant(configuration, vector).mean(axis=0)
     return constant - c * vector, s * vector
-
-
-def stationary_angular_velocity(
-    configuration: FramedPolygon, multiplier: float
-) -> FloatArray:
-    """World-frame angular velocities ``F[n] (w2[n] - multiplier * w1[n])``.
-
-    ``w1`` and ``w2`` are the angular lifts of the first two mKdV flows.  On
-    the stationary recurrence with this multiplier the ``N`` rows agree and
-    equal ``-s^2 V``.
-    """
-
-    lifts = [
-        lift_coefficients(
-            configuration.curvatures,
-            configuration.torsion_angle,
-            flow=flow,
-            sign=configuration.sign,
-        ).angular
-        for flow in ("mkdv1", "mkdv2")
-    ]
-    local = lifts[1] - float(multiplier) * lifts[0]
-    return np.einsum("nij,nj->ni", configuration.frames[:-1], local)

@@ -7,11 +7,8 @@ import pytest
 from scipy.integrate import solve_ivp
 from scipy.optimize import least_squares
 
-from kaleidocycle.elliptic import (
-    closed_elliptic_family,
-    principal_family,
-    project_to_design_space,
-)
+from kaleidocycle.constraints import Constraints
+from kaleidocycle.elliptic import closed_elliptic_family, principal_family
 from kaleidocycle.holonomy import (
     closing_defect,
     closing_defect_derivatives,
@@ -29,12 +26,12 @@ from kaleidocycle.integrable import (
     curvature_angles,
     curvature_weights,
     framed_polygon_from_binormals,
+    hierarchy_field,
     hierarchy_hamiltonian_gradients,
     hierarchy_scalar_data,
     integrate_curvature_flow,
     lift_coefficients,
     lifted_velocities,
-    mkdv_hierarchy_field,
     poisson_bracket,
     poisson_operator,
     reconstruct_framed_polygon,
@@ -42,13 +39,12 @@ from kaleidocycle.integrable import (
     rotation_1,
     rotation_3,
     scalar_lax_vector,
-    sine_gordon_field,
     sine_gordon_potential,
     twisted_shift,
 )
 
 CRITICAL = [(7, 3, 1), (9, 3, 1), (11, 5, 2), (12, 4, 1)]
-FLOWS = ["mkdv1", "mkdv2", "mkdv3", "sine-gordon", "negative2"]
+FLOWS = [1, 2, 3, -1, -2]
 
 
 def _critical(n_hinges: int, winding: int, level: int, phase: float = 0.37):
@@ -62,11 +58,10 @@ def _noncritical(n_hinges: int, seed: int = 0):
     rng = np.random.default_rng(seed)
     configuration = principal_family(n_hinges).configuration(0.4)
     binormals = configuration.binormals[:-1]
-    cosine = 0.97 * np.cos(configuration.torsion_angle)
+    torsion_angle = np.arccos(0.97 * np.cos(configuration.torsion_angle))
     start = binormals + 0.05 * rng.standard_normal(binormals.shape)
-    closed = project_to_design_space(
-        np.vstack((start, -start[:1])), sign=-1, torsion_cosine=cosine
-    )
+    constraints = Constraints(-1, torsion_angle=torsion_angle)
+    closed = constraints.project(np.vstack((start, -start[:1])))
     return framed_polygon_from_binormals(closed, sign=-1)
 
 
@@ -108,6 +103,16 @@ def test_defect_is_the_discriminant(sign: int, n_hinges: int) -> None:
         assert value == pytest.approx(3.0 - np.trace(rotation), abs=1e-12)
         assert value == pytest.approx(0.5 * np.sum((frame - twist) ** 2), abs=1e-12)
         assert -1e-12 <= value <= 4.0 + 1e-12
+
+
+def test_holonomy_is_defined_at_every_real_angle() -> None:
+    kappa = np.array([0.7, -1.1, 0.4, 1.3, -0.6, 0.9, -0.2])
+    for sign in (1, -1):
+        for angle in (0.0, -0.3, 3.5, 2.0 * np.pi + 0.4):
+            rotation = twisted_holonomy(kappa, angle, sign=sign)
+            assert np.allclose(rotation @ rotation.T, np.eye(3), atol=1e-13)
+            defect = closing_defect(kappa, angle, sign=sign)
+            assert abs(3.0 - np.trace(rotation) - defect) < 1e-12
 
 
 @pytest.mark.parametrize("n_hinges,winding,level", CRITICAL)
@@ -155,7 +160,7 @@ def test_frame_monodromy_alone_is_a_double_zero() -> None:
     assert closing_order(kappa, mu, sign=sign) == 2
 
 
-@pytest.mark.parametrize("flow", ["mkdv1", "mkdv2", "sine-gordon"])
+@pytest.mark.parametrize("flow", [1, 2, -1])
 def test_flows_conserve_the_defect_and_the_area(flow: str) -> None:
     configuration = _noncritical(9)
     kappa, mu, sign = (
@@ -218,7 +223,7 @@ def test_scalar_lax_vector_has_the_recursion_operator_as_defect(
     f = rng.standard_normal(n_sites)
     f -= density * (density @ f) / (density @ density)
     h = 0.7 + np.r_[0.0, np.cumsum(density * f)[:-1]]
-    np.testing.assert_allclose(twisted_shift(h, 1) - h, density * f, atol=1e-13)
+    np.testing.assert_allclose(twisted_shift(h, 1, sign=1) - h, density * f, atol=1e-13)
     nu = 1.3
     vectors = scalar_lax_vector(kappa, nu, f, h, sign=sign)
     evolution = recursion_operator(kappa, f, h, sign=sign) - 2.0 * np.cos(nu) * f
@@ -239,10 +244,10 @@ def test_hierarchy_lift_is_the_lax_vector_of_its_scalar_data(
     mu = 0.9
     f, h = hierarchy_scalar_data(kappa, order, mu, sign=sign)
     density = kappa / curvature_weights(kappa)
-    np.testing.assert_allclose(twisted_shift(h, 1) - h, density * f, atol=1e-12)
+    np.testing.assert_allclose(twisted_shift(h, 1, sign=1) - h, density * f, atol=1e-12)
     np.testing.assert_allclose(
         recursion_operator(kappa, f, h, sign=sign),
-        2.0 * np.cos(mu) * f + mkdv_hierarchy_field(kappa, order, sign=sign),
+        2.0 * np.cos(mu) * f + hierarchy_field(kappa, order, sign=sign),
         atol=1e-11,
     )
     lift = lift_coefficients(kappa, mu, flow=order, sign=sign)
@@ -293,7 +298,7 @@ def test_holonomy_axis_is_transported_and_gives_the_gradient(
         atol=1e-13,
     )
     # The axis is an eigenvector of the recursion operator.
-    primitive = twisted_shift(axis[:, 0], -1)
+    primitive = twisted_shift(axis[:, 0], -1, sign=1)
     np.testing.assert_allclose(
         recursion_operator(kappa, field, primitive, sign=sign),
         2.0 * np.cos(eta) * field,
@@ -330,7 +335,9 @@ def test_generating_lax_vector_solves_the_zero_curvature_equation(sign: int) -> 
     vectors = generating_lax_vector(axis, nu, eta)
     np.testing.assert_allclose(
         vectors,
-        scalar_lax_vector(kappa, nu, field, twisted_shift(axis[:, 0], -1), sign=sign)
+        scalar_lax_vector(
+            kappa, nu, field, twisted_shift(axis[:, 0], -1, sign=1), sign=sign
+        )
         / (2.0 * (np.cos(eta) - np.cos(nu))),
         atol=1e-13,
     )
@@ -411,15 +418,17 @@ def test_sine_gordon_is_the_generating_flow_at_angle_zero() -> None:
     kappa = rng.standard_normal(7)
     mu = 0.9
     alpha = 1.0 - np.cos(mu)
-    u = sine_gordon_potential(kappa)
+    u = sine_gordon_potential(kappa, sign=-1)
     axis = np.column_stack((np.cos(u), np.sin(u), np.zeros_like(u)))
     np.testing.assert_allclose(_transport_defect(kappa, 0.0, axis, -1), 0.0, atol=1e-13)
     field = axis[:, 1] + 0.5 * kappa * axis[:, 0]
     np.testing.assert_allclose(
-        sine_gordon_field(kappa, mu), -2.0 * alpha * field, atol=1e-13
+        hierarchy_field(kappa, -1, sign=-1, torsion_angle=mu),
+        -2.0 * alpha * field,
+        atol=1e-13,
     )
     np.testing.assert_allclose(
-        lift_coefficients(kappa, mu, flow="sine-gordon", sign=-1).angular,
+        lift_coefficients(kappa, mu, flow=-1, sign=-1).angular,
         -2.0 * alpha * generating_lax_vector(axis, mu, 0.0),
         atol=1e-13,
     )

@@ -49,12 +49,11 @@ from numpy.typing import ArrayLike, NDArray
 from .integrable import (
     FramedPolygon,
     LiftCoefficients,
-    curvature_angles,
+    _curvatures,
+    _frames,
+    _sign,
+    _twist,
     curvature_weights,
-    reconstruct_framed_polygon,
-    rotation_1,
-    rotation_3,
-    twisted_shift,
     twisted_trace_polynomial,
 )
 
@@ -75,29 +74,24 @@ __all__ = [
 ]
 
 
-def _twist(sign: int) -> FloatArray:
-    if sign not in (1, -1):
-        raise ValueError("sign must be 1 or -1")
-    return np.diag([1.0, float(sign), float(sign)])
-
-
 def twisted_holonomy(
-    curvatures: ArrayLike, spectral_angle: float, *, sign: int = 1
+    curvatures: ArrayLike, spectral_angle: float, *, sign: int
 ) -> FloatArray:
     """The rotation ``F[N](nu) H_sigma`` for the spectral angle ``nu``.
 
     It is the identity exactly when the chain with these curvatures and
-    torsion angle ``nu`` has frame monodromy ``H_sigma``.
+    torsion angle ``nu`` has frame monodromy ``H_sigma``.  The angle may be
+    any real number, as in :func:`closing_defect`.
     """
 
-    chain = reconstruct_framed_polygon(curvatures, spectral_angle, sign=sign)
-    return chain.frames[-1] @ _twist(sign)
+    return _frames(_curvatures(curvatures), spectral_angle, _sign(sign))[-1] @ _twist(
+        sign
+    )
 
 
 def _defect_laurent(curvatures: ArrayLike, sign: int) -> tuple[FloatArray, FloatArray]:
     """Exponents ``k`` and coefficients of ``D(nu) = sum c[k] exp(i k nu)``."""
 
-    _twist(sign)
     trace = twisted_trace_polynomial(curvatures, sign=sign)
     n_sites = trace.size - 1
     # 4 - sigma Delta^2 = lambda^-N (4 lambda^N - sigma P(lambda)^2).
@@ -108,7 +102,7 @@ def _defect_laurent(curvatures: ArrayLike, sign: int) -> tuple[FloatArray, Float
 
 
 def closing_defect(
-    curvatures: ArrayLike, spectral_angle: ArrayLike, *, sign: int = 1
+    curvatures: ArrayLike, spectral_angle: ArrayLike, *, sign: int
 ) -> FloatArray:
     """The closing defect ``D(nu) = 3 - tr Hol(nu)`` at one or several angles.
 
@@ -127,7 +121,7 @@ def closing_defect_derivatives(
     curvatures: ArrayLike,
     torsion_angle: float,
     *,
-    sign: int = 1,
+    sign: int,
     order: int = 4,
 ) -> FloatArray:
     """Derivatives ``D, D', ..., D^(order)`` of the closing defect at an angle.
@@ -149,7 +143,7 @@ def closing_order(
     curvatures: ArrayLike,
     torsion_angle: float,
     *,
-    sign: int = 1,
+    sign: int,
     tolerance: float = 1e-8,
     max_order: int = 6,
 ) -> int:
@@ -165,7 +159,7 @@ def closing_order(
     derivatives = closing_defect_derivatives(
         curvatures, torsion_angle, sign=sign, order=max_order - 1
     )
-    n_sites = float(np.asarray(curvatures).size)
+    n_sites = float(_curvatures(curvatures).size)
     scale = float(tolerance) * n_sites ** np.arange(max_order)
     nonzero = np.flatnonzero(np.abs(derivatives) > scale)
     return int(nonzero[0]) if nonzero.size else int(max_order)
@@ -203,7 +197,7 @@ def vector_area_velocity(
 
 
 def holonomy_axis(
-    curvatures: ArrayLike, source_angle: float, *, sign: int = 1
+    curvatures: ArrayLike, source_angle: float, *, sign: int
 ) -> FloatArray:
     """Axial vector of the twisted holonomy in the moving frames.
 
@@ -215,22 +209,15 @@ def holonomy_axis(
     angle of the holonomy.
     """
 
-    kappa = np.asarray(curvatures, dtype=float)
-    twist = _twist(sign)
-    angles = curvature_angles(twisted_shift(kappa, 1, sign=sign))
-    torsion_rotation = rotation_1(float(source_angle))
-    frames = np.empty((kappa.size + 1, 3, 3), dtype=float)
-    frames[0] = np.eye(3)
-    for index, angle in enumerate(angles):
-        frames[index + 1] = frames[index] @ torsion_rotation @ rotation_3(angle)
-    skew = frames[-1] @ twist
+    frames = _frames(_curvatures(curvatures), source_angle, _sign(sign))
+    skew = frames[-1] @ _twist(sign)
     skew = 0.5 * (skew - skew.T)
     axis = np.array([skew[2, 1], skew[0, 2], skew[1, 0]])
     return np.einsum("nji,j->ni", frames[:-1], axis)
 
 
 def closing_defect_gradient(
-    curvatures: ArrayLike, source_angle: float, *, sign: int = 1
+    curvatures: ArrayLike, source_angle: float, *, sign: int
 ) -> FloatArray:
     """Gradient of the closing defect ``D(eta)`` in the curvatures.
 
@@ -243,7 +230,7 @@ def closing_defect_gradient(
 
 
 def closing_defect_field(
-    curvatures: ArrayLike, source_angle: float, *, sign: int = 1
+    curvatures: ArrayLike, source_angle: float, *, sign: int
 ) -> FloatArray:
     """The generating flow ``a[n,2] + kappa[n] a[n,1] / 2`` of the holonomy axis.
 
@@ -253,7 +240,7 @@ def closing_defect_field(
     with all flows of the hierarchy.
     """
 
-    kappa = np.asarray(curvatures, dtype=float)
+    kappa = _curvatures(curvatures)
     axis = holonomy_axis(kappa, source_angle, sign=sign)
     return axis[:, 1] + 0.5 * kappa * axis[:, 0]
 
@@ -296,7 +283,7 @@ def generating_lift(
     torsion_angle: float,
     source_angle: float,
     *,
-    sign: int = 1,
+    sign: int,
 ) -> LiftCoefficients:
     """Moving-frame lift of the flow of the closing defect ``D(eta)``.
 

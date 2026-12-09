@@ -5,18 +5,18 @@ without a specified minor, SciPy's pivoted QR can select one. All assertions
 that certify existence and topology use fractions.Fraction.
 """
 
-from fractions import Fraction as Q
-from pathlib import Path
 import argparse
 import json
+from fractions import Fraction as Q
+from pathlib import Path
 
 
 def dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
+    return sum(x * y for x, y in zip(a, b, strict=True))
 
 
 def sub(a, b):
-    return [x - y for x, y in zip(a, b)]
+    return [x - y for x, y in zip(a, b, strict=True)]
 
 
 def cross(a, b):
@@ -38,7 +38,9 @@ def inverse(a):
         for i in range(n):
             if i != col and rows[i][col]:
                 factor = rows[i][col]
-                rows[i] = [x - factor * y for x, y in zip(rows[i], rows[col])]
+                rows[i] = [
+                    x - factor * y for x, y in zip(rows[i], rows[col], strict=True)
+                ]
     assert all(rows[i][j] == (i == j) for i in range(n) for j in range(n))
     return [row[n:] for row in rows]
 
@@ -95,7 +97,9 @@ def projected_crossing(p, q, r, s, direction):
     u = dot(cross(d, da), direction) / det
     assert t not in (0, 1) and u not in (0, 1)
     if 0 < t < 1 and 0 < u < 1:
-        height = dot([t * x - u * y - z for x, y, z in zip(da, db, d)], direction)
+        height = dot(
+            [t * x - u * y - z for x, y, z in zip(da, db, d, strict=True)], direction
+        )
         assert height
         return t, u, 1 if det * height > 0 else -1
     return None
@@ -104,8 +108,8 @@ def projected_crossing(p, q, r, s, direction):
 def projected_link(a, b):
     """Exact crossing count for projection along the positive z-axis."""
     total = 0
-    for p, q in zip(a[:-1], a[1:]):
-        for r, s in zip(b[:-1], b[1:]):
+    for p, q in zip(a[:-1], a[1:], strict=True):
+        for r, s in zip(b[:-1], b[1:], strict=True):
             hit = projected_crossing(p, q, r, s, (0, 0, 1))
             if hit:
                 total += hit[2]
@@ -114,7 +118,7 @@ def projected_link(a, b):
 
 def check_unknot(vertices, direction):
     """Reduce a generic diagram of the rational centre by Reidemeister I."""
-    edges = list(zip(vertices[:-1], vertices[1:]))
+    edges = list(zip(vertices[:-1], vertices[1:], strict=True))
     n = len(edges)
     visits = {}
     for i, (p, q) in enumerate(edges):
@@ -141,8 +145,8 @@ def check_unknot(vertices, direction):
 
 
 def check_adjacent_vertices(p, movement, lower_bound=0):
-    edges = [sub(b, a) for a, b in zip(p[:-1], p[1:])]
-    for a, b in zip(edges, edges[1:] + edges[:1]):
+    edges = [sub(b, a) for a, b in zip(p[:-1], p[1:], strict=True)]
+    for a, b in zip(edges, edges[1:] + edges[:1], strict=True):
         size = max(map(abs, a + b))
         assert (
             max(map(abs, cross(a, b)))
@@ -172,7 +176,7 @@ def main():
     # Fix the torsion cosine throughout the Newton box.
     c = data.get("cosine")
     if c is None:
-        c = sum(dot(a, d) for a, d in zip(b, data["hinges"][1:])) / n
+        c = sum(dot(a, d) for a, d in zip(b, data["hinges"][1:], strict=True)) / n
     f, jac = constraints(b, c, orientation)
     m = len(f)
     if "fixed_coordinates" in data:
@@ -208,14 +212,16 @@ def main():
 
     vertices = [[Q(0), Q(0), Q(0)]]
     for i in range(n - 1):
-        vertices.append([x + y for x, y in zip(vertices[-1], cross(b[i], b[i + 1]))])
+        vertices.append(
+            [x + y for x, y in zip(vertices[-1], cross(b[i], b[i + 1]), strict=True)]
+        )
     vertices.append(vertices[0])
     epsilon = Q(1, 100000)
     sides = [1] if orientation == 1 else [1, -1]
     boundary = [
         [p[k] + sign * epsilon * h[k] for k in range(3)]
         for sign in sides
-        for p, h in zip(vertices[:-1], b)
+        for p, h in zip(vertices[:-1], b, strict=True)
     ]
     boundary.append(boundary[0])
 
@@ -227,8 +233,8 @@ def main():
     gap_boundary = self_separation(boundary)
     gap_between = min(
         separation(a, d)
-        for a in zip(vertices[:-1], vertices[1:])
-        for d in zip(boundary[:-1], boundary[1:])
+        for a in zip(vertices[:-1], vertices[1:], strict=True)
+        for d in zip(boundary[:-1], boundary[1:], strict=True)
     )
     assert min(gap_centre, gap_boundary, gap_between) > 2 * movement
     # At the exact root, non-neighbours stay disjoint for all widths <= epsilon.

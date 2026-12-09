@@ -9,11 +9,14 @@ papers: numerical search, explicit theta-function and elliptic solutions,
 integrable deformations, rigidity analysis, 3D-printable CAD models and the
 browser-based [Kaleidocycle Studio](web/README.md).
 
-An N-kaleidocycle is represented by `N + 1` unit hinge vectors, also called
-binormals, in `R^3`. Adjacent hinges meet at a constant torsion angle `mu`, so
-their inner products are all equal. An *oriented* cycle ends with the hinge it
-started with; an *anti-oriented* cycle (`oriented=False`) ends with its
-negative and has the topology of a Möbius band.
+A kaleidocycle with `N` hinges is stored as its binormals `B[0], ..., B[N]`,
+the unit hinge directions in `R^3`, an array of shape `(N + 1, 3)`. Adjacent
+binormals meet at a constant torsion angle `mu`, and the last one is
+`B[N] = sign * B[0]`: `sign = 1` for an *oriented* ring and `sign = -1` for an
+*anti-oriented* one, which has the topology of a Möbius band. The package uses
+the notation of the papers throughout: Cayley curvatures `kappa = 2 tan(phi/2)`
+of the bending angles `phi`, flows `X^(j)` indexed by a non-zero integer `j`,
+and critical circles `Gamma_{m,j}`.
 
 ## Contents
 
@@ -23,16 +26,16 @@ negative and has the topology of a Möbius band.
 - [Kaleidocycle Studio](#kaleidocycle-studio)
 - [Shared samples](#shared-samples)
 - [Package layout](#package-layout)
-- [Core properties](#core-properties)
+- [The `Kaleidocycle` class](#the-kaleidocycle-class)
 - [Exact constructions](#exact-constructions)
   - [Theta functions](#theta-functions)
   - [Elliptic critical families](#elliptic-critical-families)
   - [Right-angle circles and torus knots](#right-angle-circles-and-torus-knots)
 - [Integrable deformations](#integrable-deformations)
 - [Analysis](#analysis)
-  - [Reports and stationarity](#reports-and-stationarity)
-  - [Local degrees of freedom](#local-degrees-of-freedom)
-  - [Animation diagnostics](#animation-diagnostics)
+  - [Reports and critical points](#reports-and-critical-points)
+  - [Mobility](#mobility)
+  - [Motions](#motions)
 - [3D-printable CAD models](#3d-printable-cad-models)
   - [Hinge types](#hinge-types)
   - [Contact checks](#contact-checks)
@@ -59,8 +62,7 @@ Quote the extras so that zsh does not treat the brackets as a glob.
 
 | Extra | Adds |
 | --- | --- |
-| `dev` | pytest, Ruff, Hypothesis, JupyterLab with ipywidgets and ipympl, and JAX |
-| `jax` | JAX only: a smaller runtime install with automatic differentiation |
+| `dev` | pytest, Ruff, and JupyterLab with ipywidgets and ipympl |
 | `cad` | build123d, for the [3D-printable CAD models](#3d-printable-cad-models) |
 
 Run the test suite with `pytest`; see [Development](#development).
@@ -68,20 +70,22 @@ Run the test suite with `pytest`; see [Development](#development).
 ## Quick start
 
 ```python
-from kaleidocycle import Kaleidocycle, export_json, load_sample, principal_family
+import numpy as np
 
-# Search for a closed anti-oriented K7 from a random seed.
-kc = Kaleidocycle(7, oriented=False, seed=42)
-print(kc.is_closed, kc.constant_torsion)  # True 1.2709...
-print(kc.report())                        # geometry, topology and residuals
+from kaleidocycle import Kaleidocycle, critical_circle
+
+# The anti-oriented ring of minimum torsion with seven hinges.
+kc = Kaleidocycle.minimise(7, sign=-1, seed=42)
+print(kc.torsion_angle, kc.self_linking)  # 1.2709... (mu_7) and 1.5
+print(kc.report())                        # invariants, Hamiltonians, residuals
 kc.plot()
 
-# The exact minimum of the torsion angle, from the elliptic principal family.
-exact = Kaleidocycle(hinges=principal_family(7).binormals(), oriented=False)
+# The same ring exactly: a point of the principal critical circle Gamma_{3,1}.
+exact = Kaleidocycle(critical_circle(7, 3, 1).configuration(0.3).binormals, -1)
 
-# A built-in sample shared with Kaleidocycle Studio, written back out as JSON.
-cycle = load_sample("classic_k6_right_angle")
-export_json(cycle, "classic_k6.json")
+# Its motion along the first mKdV flow X^(1), and a built-in sample saved as JSON.
+motion = exact.flow(1, np.linspace(0.0, 5.0, 101))
+Kaleidocycle.sample("classic_k6_right_angle").save("classic_k6.json")
 ```
 
 In a notebook, `%matplotlib widget` makes the 3D plots rotatable.
@@ -94,18 +98,15 @@ the project environment.
 
 | Notebook | Contents |
 | --- | --- |
-| [`FindKaleidocycles`](notebooks/FindKaleidocycles.ipynb) | Optimisation-based construction. |
-| [`ExplicitConstructionWithTheta`](notebooks/ExplicitConstructionWithTheta.ipynb) | Analytic theta-function solutions, compared with the elliptic families. |
+| [`FindKaleidocycles`](notebooks/FindKaleidocycles.ipynb) | Minimisation, multi-seed search and critical points under the constraints. |
+| [`ExplicitConstructionWithTheta`](notebooks/ExplicitConstructionWithTheta.ipynb) | The historical theta-function construction, compared with the critical circles. |
 | [`AlternatingTwistedK6`](notebooks/AlternatingTwistedK6.ipynb) | K6 rings built from twisted paper links whose consecutive edge cosines alternate between `−cos α` and `cos α`, constructed explicitly and solved numerically, with a check of their threefold symmetry. |
 | [`IntegrableDeformations`](notebooks/IntegrableDeformations.ipynb) | The positive mKdV hierarchy, its spectral Hamiltonians and lifts, the anti-periodic sine–Gordon flow, and numerical conservation. |
 | [`IntegrableTheorems`](notebooks/IntegrableTheorems.ipynb) | Interactive tour of Theorems A–D of *Integrable deformations of Kaleidocycles*: dimension counts and rank loss, commuting flows, the QRT curve and the constants of the proportional flows, the torsion index and the complete list of critical circles, the global minimum, nearby fibres and the six-hinge circle, and the continuum limit. |
 | [`SelfCrossing`](notebooks/SelfCrossing.ipynb) | Certifies a K12 self-crossing under the first mKdV flow, with static diagnostics and an interactive 3D time slider. |
-| [`KaleidocycleProperties`](notebooks/KaleidocycleProperties.ipynb) | Structural properties and residuals. |
-| [`LocalDoF`](notebooks/LocalDoF.ipynb) | Infinitesimal and finite degrees of freedom of the constraint-preserving motion at a given configuration. |
-| [`Animation`](notebooks/Animation.ipynb) | Animation utilities. |
-| [`AnimationScalarProperties`](notebooks/AnimationScalarProperties.ipynb) | Computes and plots animation diagnostics. |
-| [`BackendComparison`](notebooks/BackendComparison.ipynb) | Compares the NumPy and optional JAX solver backends. |
-| [`CADModelGeneration`](notebooks/CADModelGeneration.ipynb) | Parametric 3D-printable twisted-plate CAD export (`.stl`, `.step`, `.3mf`) with optional `build123d`. A parameter cell chooses the ring (`N`, orientation, optimisation or an exact elliptic family, objective, solver, torsion) and the print geometry. |
+| [`LocalDoF`](notebooks/LocalDoF.ipynb) | Mobility, self-stresses and their stress forms, and finite motions traced by continuation. |
+| [`Animation`](notebooks/Animation.ipynb) | Motions along the flows: frames, invariants, aligned vertex paths, animations and the space–time picture of the curvatures. |
+| [`CADModelGeneration`](notebooks/CADModelGeneration.ipynb) | Parametric 3D-printable twisted-plate CAD export (`.stl`, `.step`, `.3mf`) with optional `build123d`. A parameter cell chooses the ring (`N`, sign, a minimiser, a critical circle or a sample) and the print geometry. |
 
 ## Kaleidocycle Studio
 
@@ -120,9 +121,12 @@ counts the independent directions of X(1) and X(2) at that pose. Open the
 two-component K7 or the near-minimum K8 torus from **Browse examples**.
 [Guide to the diagrams](web/README.md#configuration-spaces-and-elliptic-branches)
 
-Open `generic_k8_nonoriented` and choose **Negative sine–Gordon hierarchy**
-under **Flow family**. On this ring, **Hierarchy order** runs from 1 through 8.
-Order 1 (`X(−1)`) is the semi-discrete sine–Gordon flow.
+**Flow X(j)** chooses the flow by its index, as in the Python package: the
+mKdV hierarchy `X(1), …, X(N)` and, on anti-oriented rings such as
+`generic_k8_nonoriented`, the negative hierarchy `X(−1), …, X(−N)`, where
+`X(−1)` is the semi-discrete sine–Gordon flow. Critical circles are named
+`Γ(N, m, j)` with `3 ≤ m ≤ N − 3`, as in `critical_circle(N, m, j)`, and their
+phase is measured in turns.
 
 **[Open Kaleidocycle Studio](https://shizuo-kaji.github.io/Kaleidocycle/)**
 
@@ -168,31 +172,33 @@ Rebuild the shared sample and offline fallback with
 ## Shared samples
 
 Named configurations live in `data/kaleidocycles/`, the single catalogue read
-by both the notebooks and the studio. `load_sample(name)` reads one,
-`sample_catalogue()` returns the catalogue, and `export_sample()` promotes a
-notebook result into it:
+by both the notebooks and the studio. `Kaleidocycle.sample(name)` (or `load_sample(name)`)
+reads one, `sample_catalogue()` returns the catalogue, and `export_sample()`
+promotes a notebook result into it:
 
 ```python
-from kaleidocycle import export_sample, load_sample
-
-cycle = load_sample("generic_k15_noncritical")
+from kaleidocycle import Kaleidocycle, export_sample
 
 # Promote a notebook result to the canonical built-in catalogue.
-export_sample(
-    cycle,
-    "my_named_sample",
+ring = Kaleidocycle.random(
+    15,
+    sign=-1,
+    seed=3,
+    name="my_named_sample",
     comment=r"The anti-periodic hinges obey $B_{n+15}=-B_n$.",
     metadata={"kind": "generic", "non_critical": True},
 )
+export_sample(ring)
 ```
 
-Use `cycle.comment` to read or edit a sample's notes. The top-level JSON
-`comment` field round-trips through `import_json()` and `export_json()`.
-Studio renders equations between `$…$` or `$$…$$` even offline. Choose
-**Edit example comment** to change the notes and **Export JSON** to save them.
+Use `ring.comment` to read a sample's notes. The top-level JSON `comment`
+field round-trips through `Kaleidocycle.load()` and `save()` (`import_json()`
+and `export_json()`). Studio renders equations between `$…$` or `$$…$$` even
+offline. Choose **Edit example comment** to change the notes and
+**Export JSON** to save them.
 
-`export_json()` also writes a top-level `name`: an explicit `name=...` wins,
-then `Kaleidocycle.name`, and finally the output filename is used. After adding
+`save()` writes `Kaleidocycle.name` as the top-level `name`, or the file name
+when the ring has none. After adding
 or changing canonical samples, run `python scripts/build_web_samples.py` to
 refresh `catalog.json` and the generated fallback used only in direct-file
 mode. The featured exact samples are regenerated by
@@ -201,106 +207,107 @@ mode. The featured exact samples are regenerated by
 
 ## Package layout
 
-All modules live in `src/kaleidocycle/`. The integrable-deformation functions
-are tabulated in the [API reference](api.md).
+All modules live in `src/kaleidocycle/`; every public name is also available
+from the package root. The integrable-deformation functions are tabulated in
+the [API reference](api.md).
 
-- [`geometry.py`](src/kaleidocycle/geometry.py): hinge frames, curves,
-  curvature, torsion, writhe, twist, linking number, transformations between
-  curves, tangents and binormals, plus the `Kaleidocycle` class.
-- [`animation.py`](src/kaleidocycle/animation.py): sine–Gordon flow,
-  step/random animation generation, frame cleaning, alignment, sorting, curve
-  conversion and `KaleidocycleAnimation`.
-- [`integrable.py`](src/kaleidocycle/integrable.py): twisted curvature
-  coordinates, discrete Frenet reconstruction, the positive mKdV hierarchy and
-  compatible lifts, twisted-Floquet Hamiltonians, the anti-periodic
-  sine–Gordon field, Poisson operator, variational recurrence, QRT invariant
-  and time integration.
+- [`constraints.py`](src/kaleidocycle/constraints.py): the `2N + 3` quadratic
+  equations of a closed ring (unit binormals, constant torsion, closure), their
+  exact Jacobian and constant Hessian, Gauss–Newton projection and random
+  closed rings. Every other module uses this one constraint map.
+- [`geometry.py`](src/kaleidocycle/geometry.py): the `Kaleidocycle` class, and
+  conversions between binormals, tangents and vertices, twist, writhe and
+  self-linking.
+- [`integrable.py`](src/kaleidocycle/integrable.py): curvature coordinates,
+  discrete Frenet reconstruction, the hierarchy fields `X^(j)` (positive mKdV
+  and, for `sign = -1`, negative with `X^(-1)` sine–Gordon), compatible lifts,
+  twisted-Floquet Hamiltonians, the Poisson operator and time integration.
+- [`stationary.py`](src/kaleidocycle/stationary.py): `Stationary`, the
+  stationary recurrence `D[n] (kappa[n-1] + kappa[n+1]) = lambda kappa[n]` in
+  one object: its residual and invariants, Lax vector, the constants `beta[j]`
+  of the proportional flows, the axis and axial angles of a chain, and the
+  Jacobi operator.
 - [`elliptic.py`](src/kaleidocycle/elliptic.py): Jacobi elliptic
-  torsion-critical families `kappa_n = A cn(omega + n delta; k)`, the torsion
-  branch and closing angle, closing moduli, the principal family and minimum
-  torsion `mu_N`, right-angle circles, torus-knot rings, the Jacobi operator,
-  the torsion Hessian (index theorem), the complete list of critical circles
-  and continuum constants.
+  torsion-critical families `kappa_n = A cn(omega + n delta; k)`, closing
+  moduli, the principal family and minimum torsion `mu_N`, right-angle
+  circles, the complete list of critical circles `Gamma_{m,j}`, the torsion
+  Hessian (index theorem) and continuum constants.
 - [`holonomy.py`](src/kaleidocycle/holonomy.py): closure as a spectral
   condition: the twisted holonomy, the closing defect and its order of
   vanishing, the vector area, and the generating flows of the holonomy axis.
 - [`line_complex.py`](src/kaleidocycle/line_complex.py): the height vector of
   a critical ring, the linear line complex of its hinge lines and the
   self-stress.
-- [`stationary.py`](src/kaleidocycle/stationary.py): the stationary
-  recurrence: its Lax vector, the constants by which all flows are multiples
-  of the first mKdV flow, and the axis, moment and axial projection of a
-  chain whose curvature solves the recurrence.
-- [`theta.py`](src/kaleidocycle/theta.py): Jacobi theta functions, closure
-  equations, analytic curves, theta binormals and theta animations.
-- [`transform.py`](src/kaleidocycle/transform.py): mirror, involution,
-  negative twist, subdivision and reversal of a cycle.
-- [`constraints.py`](src/kaleidocycle/constraints.py): unit norm, closure,
-  alignment, constant torsion, anchor and curvature-recursion residuals.
-- [`energies.py`](src/kaleidocycle/energies.py): bending, torsion and dipole
-  energies.
-- [`solvers.py`](src/kaleidocycle/solvers.py): optimisation dispatch, Newton
-  iteration, pseudoinverse utilities, multi-seed search and curvature/torsion
-  solvers.
-- [`optimality.py`](src/kaleidocycle/optimality.py): gradients, constraint
-  Jacobians, tangent projection and stationarity checks.
-- [`backends/`](src/kaleidocycle/backends/): NumPy (finite differences) and
-  JAX (automatic differentiation) backends for gradients and Jacobians.
-- [`rigidity.py`](src/kaleidocycle/rigidity.py): rigidity-matrix diagnostics,
-  mechanism and self-stress bases, Calladine/Pellegrino counts, Connelly
-  second-order stress tests and finite-motion tracing wrappers.
+- [`examples.py`](src/kaleidocycle/examples.py): explicit rings: torus-knot
+  rings and the reflection-symmetric nine- and eleven-hinge examples.
+- [`solvers.py`](src/kaleidocycle/solvers.py): `minimise`, multi-seed
+  `search`, stationarity and `critical_point` (Newton's method on the Lagrange
+  system, which also reaches saddles).
+- [`rigidity.py`](src/kaleidocycle/rigidity.py): `mobility` (motions,
+  self-stresses and their stress forms) and `follow`, a predictor–corrector
+  continuation of finite motions.
+- [`animation.py`](src/kaleidocycle/animation.py): `Motion`, a sequence of
+  rings with its times, invariants, alignment and animation.
+- [`visualization.py`](src/kaleidocycle/visualization.py): one `plot` for
+  rings and motions (band, tetrahedra, centre line, binormals), `animate` and
+  the unfolded `paper_model`.
+- [`theta.py`](src/kaleidocycle/theta.py): the historical theta-function
+  construction (a submodule only; the critical circles are exact).
+- [`transform.py`](src/kaleidocycle/transform.py): the mirror duality and
+  reversal.
 - [`collisions.py`](src/kaleidocycle/collisions.py),
   [`collision_certificate.py`](src/kaleidocycle/collision_certificate.py) and
   [`collision_visualization.py`](src/kaleidocycle/collision_visualization.py):
   the K12 self-crossing under the first mKdV flow, its interval certificate
   and figures.
-- [`visualization.py`](src/kaleidocycle/visualization.py): centre line, hinge,
-  band, tetrahedron, paper-model, energy and vertex-value plotting.
 - [`cad.py`](src/kaleidocycle/cad.py): optional `build123d`-based parametric 3D
   CAD generator for print-in-place twisted-plate links and assemblies;
   [`cad_check.py`](src/kaleidocycle/cad_check.py) checks the parts for
   contacts.
-- [`io.py`](src/kaleidocycle/io.py): JSON and CSV import/export.
-- [`samples.py`](src/kaleidocycle/samples.py): shared named-sample catalogue,
-  promotion and presentable generic-sample selection.
-- [`report.py`](src/kaleidocycle/report.py): formatted diagnostic reports.
+- [`io.py`](src/kaleidocycle/io.py), [`samples.py`](src/kaleidocycle/samples.py)
+  and [`report.py`](src/kaleidocycle/report.py): JSON and CSV files, the shared
+  sample catalogue, and the text report.
 
-## Core properties
+## The `Kaleidocycle` class
 
-`Kaleidocycle` and `KaleidocycleAnimation` expose the same high-level checks:
+A `Kaleidocycle` is an immutable closed ring: construction checks closure,
+constant torsion and regularity (no parallel binormals and no cusps), and
+`Constraints(sign).project` moves nearby data onto the closed rings.
+
+| Constructor | Ring |
+| --- | --- |
+| `Kaleidocycle(binormals, sign)` | From an `(N + 1, 3)` array; `from_binormals` infers the sign. |
+| `from_vertices(vertices)`, `from_curvatures(kappa, mu, sign=)` | From the centre line, or from curvatures and torsion angle. |
+| `random(n, sign=, torsion_angle=None, half_twists=None, seed=None)` | A generic ring, projected from a perturbed twisted circle. |
+| `minimise(n, sign=, objective=None, maximise=False, seed=None, ...)` | A minimiser of the torsion angle (default) or of `E1`. |
+| `sample(name)`, `load(path)` | A built-in sample, or a JSON file. |
 
 | Property | Meaning |
 | --- | --- |
-| `n` | Number of tetrahedra, equal to `len(hinges) - 1`. |
-| `oriented` | Whether the first and last hinge directions agree. |
-| `is_closed` | Whether the tangent closure residual is below tolerance. |
-| `is_aligned` | Whether endpoint hinges satisfy the alignment rule. |
-| `is_unit_norm` | Whether all hinge vectors have unit norm. |
-| `constant_torsion` | Common torsion angle in radians, or `None` if not constant. |
+| `n`, `sign`, `binormals` | Number of hinges, monodromy sign, binormals `(N + 1, 3)`. |
+| `tangents`, `normals`, `vertices` | The frame and the centre line (`vertices[0] = 0`, unit edges). |
+| `curvatures`, `angles`, `torsion_angle` | `kappa`, the bending angles `phi` and `mu`. |
+| `twist`, `writhe`, `self_linking` | `Tw = N mu / (2 pi)`, the Gauss writhe `Wr`, and `SL = Tw + Wr`. |
+| `stationary` | The curvatures as a `Stationary` sequence with its least-squares multiplier. |
+| `constraints`, `framed_polygon` | The constraint map and the reconstructed frames. |
 
-The corresponding lower-level residuals are available from
-`kaleidocycle.constraints`: `closure_residual`, `alignment_residuals`,
-`unit_norm_residuals`, `constant_torsion_residuals`, `constraint_residuals` and
-`constraint_penalty`.
+`SL = 3/2` on the principal family, and `2 SL` counts the half-twists of the
+strip. The methods are `flow(j, times)` (a `Motion`), `mobility()`, `report()`,
+`plot()`, `save(path)` and `with_binormals()`.
 
 ## Exact constructions
 
 ### Theta functions
 
-`generate_theta_curve()` and `generate_theta_binormals()` implement the explicit
-theta-function construction from `Kaleidocycle.m`. The binormal path follows the
-Mathematica `Bx`, `By` and `Bz` formulas. For parameters where the reference
-formula has a removable near-singularity around `G = 0`, the implementation
-automatically re-evaluates the same formula with higher precision instead of
-falling back to curve-derived signs.
+`kaleidocycle.theta` keeps the theta-function construction of the first paper
+in its historical parametrisation, evaluated in `mpmath` with exact theta
+derivatives. Its rings are the critical circles of the next section:
 
 ```python
-from kaleidocycle import generate_theta_binormals
+from kaleidocycle.theta import solve_closure_conditions, theta_binormals
 
-v = 0.07227972073349694
-r = 0.30353311936556515
-y = 0.9155431292909612
-binormals = generate_theta_binormals(v, 0.0, r, y, N=38, t=0.0)
+v, r, y = solve_closure_conditions(7, 3)
+binormals = theta_binormals(v, 0.0, r, y, 7)  # a ring of Gamma_{3,1}
 ```
 
 ### Elliptic critical families
@@ -312,21 +319,21 @@ anti-oriented rings:
 
 ```python
 from kaleidocycle import (
-    closing_moduli,
     continuum_constants,
-    elliptic_family,
+    critical_circle,
     principal_family,
     torsion_hessian,
 )
 
 family = principal_family(9)          # m = 3, closing modulus k_9
 print(family.torsion_angle)           # mu_9 = 0.945665469...
-hinges = family.binormals(phase=0.3)  # closed anti-oriented ring, shape (10, 3)
+ring = family.configuration(0.3)      # closed anti-oriented ring, 10 binormals
 
 # Index theorem: Hess(mu) modulo rotations has inertia (N-m-3, m-3, 1).
-for k in closing_moduli(13, 5):
-    saddle = elliptic_family(13, 5, k)
-    print(torsion_hessian(saddle.binormals(), sign=saddle.sign).inertia)
+for level in (1, 2):
+    saddle = critical_circle(13, 5, level)
+    binormals = saddle.configuration().binormals
+    print(torsion_hessian(binormals, sign=saddle.sign).inertia)
 
 print(continuum_constants())          # (k_inf, C_inf) = (0.63092..., 8.09349...)
 ```
@@ -339,7 +346,7 @@ and its mirror image `Gamma_{N-3,1}` the only regular local maximum.
 `critical_circles(N)` returns the list:
 
 ```python
-from kaleidocycle import critical_circles, flow_proportionality, stationary_invariant
+from kaleidocycle import critical_circle, critical_circles
 
 for circle in critical_circles(11, sign=-1):
     # m, j, acute/right/obtuse, torsion angle, Hessian inertia (N-m-3, m-3, 1)
@@ -349,9 +356,7 @@ for circle in critical_circles(11, sign=-1):
 # On a critical ring every flow is a multiple of the first mKdV flow:
 # X^(j) = beta[j] X^(1), with generating function
 # (1 - 2 lambda t + (lambda^2 + 4 (J - 1)) t^2)^(-1/2).
-circle = critical_circles(11, sign=-1)[0]
-kappa, lam = circle.curvatures(0.3), circle.family.multiplier
-print(flow_proportionality(lam, stationary_invariant(kappa, lam, sign=-1), 4))
+print(critical_circle(11, 4, 1).stationary(0.3).beta(4))
 ```
 
 With six hinges the list is the classical Kaleidocycle `Gamma_{3,1}` alone,
@@ -362,20 +367,22 @@ repeats the random search that illustrates the six-hinge statement.
 
 ### Right-angle circles and torus knots
 
-Two further exact constructions from the paper are available.
-`right_angle_family(N, j)` is the right-angle critical circle (`c = 0`,
-`kappa[n+2] = -kappa[n]`, `m = N/2`, `k = sin(2 pi j / N)`); `N = 6, j = 1` is
-the classical hexagonal Kaleidocycle. `torus_knot_binormals(cells, turns)` is the
-explicit oriented ring with `N = 3 * cells` hinges whose centre line is the
-`(turns, cells)` torus knot and whose self-linking `cells * turns` grows
-quadratically in `N`; `mirror=True` applies the mirror duality.
+The right-angle critical circle is `Gamma_{N/2,j}` (`c = 0`,
+`kappa[n+2] = -kappa[n]`, `k = sin(2 pi j / N)`); `critical_circle(6, 3, 1)` is
+the classical hexagonal Kaleidocycle. `examples.torus_knot_binormals(cells, turns)`
+is the explicit oriented ring with `N = 3 * cells` hinges whose centre line is
+the `(turns, cells)` torus knot and whose self-linking `cells * turns` grows
+quadratically in `N`. The mirror duality `transform.mirror`,
+`B[n] -> (-1)^n B[n]`, replaces `mu` by `pi - mu`, the sign by `(-1)^N sign` and
+`SL` by `N/2 - SL`, and exchanges `Gamma_{m,j}` and `Gamma_{N-m,j}`.
 
 ```python
-from kaleidocycle import Kaleidocycle, right_angle_family, torus_knot_binormals
+from kaleidocycle import Kaleidocycle, critical_circle, mirror, torus_knot_binormals
 
-k6 = right_angle_family(6, 1)         # the classical hexagonal Kaleidocycle
+k6 = critical_circle(6, 3, 1)         # the classical hexagonal Kaleidocycle
 print(k6.torsion_angle)               # pi / 2
-knot = Kaleidocycle(hinges=torus_knot_binormals(5, 2), oriented=True)  # SL = 10
+knot = Kaleidocycle(torus_knot_binormals(5, 2), 1)  # SL = 10
+print(mirror(knot).self_linking)      # 15/2 - 10 = -5/2
 ```
 
 `python scripts/build_featured_samples.py` regenerates the featured built-in
@@ -389,34 +396,22 @@ exporting them.
 ```python
 import numpy as np
 
-from kaleidocycle import (
-    framed_polygon_from_binormals,
-    import_json,
-    integrate_curvature_flow,
-)
+from kaleidocycle import Kaleidocycle
 
-kc = import_json("notebooks/output/kaleidocycle_k10_nonoriented_bending.json")
-initial = framed_polygon_from_binormals(kc.hinges)
-evolution = integrate_curvature_flow(
-    initial.curvatures,
-    initial.torsion_angle,
-    np.linspace(0.0, 1.0, 101),
-    flow="sine-gordon",
-    sign=initial.sign,
-    initial_frame=initial.frames[0],
-)
+kc = Kaleidocycle.sample("generic_k8_nonoriented")
+motion = kc.flow(-1, np.linspace(0.0, 1.0, 101))  # sine-Gordon, sign = -1 only
 
-configurations = evolution.configurations()
-print(np.ptp(evolution.first_hamiltonian))
-print(np.linalg.norm(configurations[-1].closure_residual))
+print(motion.residuals.max())                     # closure along the motion
+print(np.ptp(motion.hamiltonians(3), axis=0))     # E1, E2, E3 are conserved
+motion.aligned().plot()                           # vertex paths modulo rotations
 ```
 
-The integrable API uses the Cayley curvature `kappa = 2*tan(phi/2)`. `sign=1`
-means periodic/oriented binormals and `sign=-1` means
-anti-periodic/anti-oriented binormals. Every positive mKdV flow is available
-through `flow="mkdvN"` (or `flow=N`) for both signs. For `sign=-1`,
-`flow="negative1"` starts the negative hierarchy with sine–Gordon and
-`flow="negative2"` selects its second flow. The complete interface is described in the
+The flows are indexed by a non-zero integer `j`: `j >= 1` is the `j`-th flow
+`X^(j)` of the positive mKdV hierarchy, for both signs, and `j <= -1` the
+negative hierarchy of an anti-oriented ring, with `X^(-1)` the semi-discrete
+sine–Gordon flow. `integrate_curvature_flow` integrates the curvatures alone
+and `hierarchy_field(kappa, j, sign=)` is the velocity field. The complete
+interface is described in the
 [integrable deformation API](api.md#integrable-deformation-api).
 
 ## Analysis
@@ -426,161 +421,63 @@ vertices in cylindrical coordinates, including the terminal vertex. Each row
 contains the radius, unwrapped azimuth and height. Pass `torsion_angle=` to
 evaluate a different screw motion of the same curvature profile.
 
-### Reports and stationarity
+### Reports and critical points
 
-Use `kc.report()` for a compact summary of geometric, topological, energetic
-and constraint diagnostics. Use `kc.is_stationary(energy, config=...)` to
-project an energy gradient onto the constraint tangent space and estimate
-whether a configuration is a constrained critical point.
+`kc.report()` summarises the ring: its invariants, the Hamiltonians `E1` and
+`E2`, the twist, writhe and self-linking, the stationary recurrence and the
+closure residual. A ring is torsion-critical exactly when `kc.stationary`
+solves the recurrence, with `kc.stationary.torsion_angle` its torsion angle.
+`solvers.stationarity` measures the constrained gradient of an objective, and
+`critical_point` finds the nearby critical point by Newton's method on the
+Lagrange system, so that it also reaches saddles:
 
 ```python
-from kaleidocycle import Kaleidocycle
-from kaleidocycle.constraints import ConstraintConfig
+from kaleidocycle import Kaleidocycle, critical_point, search
 
-kc = Kaleidocycle(8, oriented=True, seed=42)
-config = ConstraintConfig(oriented=True, constant_torsion=True)
-
+kc = Kaleidocycle.sample("principal_k9_minimum")
 print(kc.report())
-print(kc.is_stationary("bending", tolerance=1e-4, config=config))
+
+# Distinct minima of the torsion angle from several starts, best first.
+for result in search(7, sign=-1, seeds=range(6)):
+    print(result.value, result.kaleidocycle.metadata["seeds"])
+
+saddle = critical_point(Kaleidocycle.random(9, sign=-1, seed=0).binormals, sign=-1)
 ```
 
-### Local degrees of freedom
+### Mobility
 
-Several complementary routines analyse how many independent motions preserve
-the constraints at a given configuration.
-
-For the highest Jacobian accuracy, use the optional JAX backend in this
-workflow whenever it is available:
+`kc.mobility()` counts the motions that preserve the constraints, modulo
+rotations: `N - 5` for a regular ring with free torsion, and
+`kc.mobility(fixed_torsion=True)` gives `N - 6`, or `N - 5` at a
+torsion-critical ring. There a self-stress appears; `stress_forms()` restricts
+the constant Hessian of the stressed constraints to the motions, a positive
+multiple of `Hess(mu)` with inertia `(N - m - 3, m - 3, 1)` on `Gamma_{m,j}`.
+`follow` traces a finite motion by predictor–corrector continuation:
 
 ```python
-BACKEND = "jax"
+from kaleidocycle import Kaleidocycle, follow, quadratic_inertia
+
+kc = Kaleidocycle.sample("principal_k9_minimum")
+fixed = kc.mobility(fixed_torsion=True)
+print(fixed.degrees_of_freedom, fixed.self_stresses)        # 4 1
+print([quadratic_inertia(form) for form in fixed.stress_forms()])  # [(3, 0, 1)]
+
+path = follow(kc.binormals, fixed.motions[:, 0], sign=-1,
+              torsion_angle=kc.torsion_angle, steps=20)
 ```
 
-`kc.local_dof()` performs a *linear* (infinitesimal) analysis: it returns the
-dimension of `ker(J)`, where `J` is the constraint Jacobian. Global rigid
-rotations `δh_i = ω × h_i` always lie in this nullspace, so they are
-quotiented out by default (`subtract_rigid=True`). The returned dictionary
-contains `dof`, `raw_dof`, `rigid_dof`, `rank`, singular values, and
-optionally an orthonormal `basis` of shape `(n+1, 3, dof)`.
+See [`notebooks/LocalDoF.ipynb`](notebooks/LocalDoF.ipynb) for a worked
+example.
 
-`Kaleidocycle.local_dof()` and the other tangent-space methods use
-`Kaleidocycle.analysis_config`, which constrains the terminal hinge by the full
-3-vector alignment. At a regular closed configuration the default count is the
-design-space dimension `N - 5`; with `reference_torsion` set it is `N - 6`, or
-`N - 5` at torsion-critical configurations.
+### Motions
 
-`rigidity_svd(hinges, config)` exposes the same Jacobian as a rigidity matrix
-and returns explicit bases for infinitesimal mechanisms (`ker J`) and
-self-stresses (`ker J.T`). `calladine_summary()` reports the
-Pellegrino/Calladine identity
-`mechanisms - self_stresses = variables - constraints`, with optional rigid
-rotation subtraction. `connelly_second_order_test()` evaluates the
-stress-weighted Hessian `d²(w·F)` on infinitesimal mechanisms for a
-second-order obstruction check.
-
-`kc.finite_motion_dof()` performs a *nonlinear* (finite-motion) analysis via
-predictor-corrector continuation. It samples tangent directions from the
-infinitesimal nullspace, takes finite predictor steps, projects back onto the
-constraint manifold with Newton iteration, and reports the numerical rank of
-the resulting displacement matrix. At a singular point of the constraint
-variety, `finite_dof < infinitesimal_dof` because some tangents fail to
-integrate to finite paths.
-
-`kc.find_nearby_stationary(energy="mean_cos", config=...)` finds the nearest
-critical point of an energy under the constraints by solving
-`Π_{ker J} ∇E = 0` directly with `scipy.optimize.root`. Unlike gradient
-descent it converges at saddle points — essential for analytically
-constructed (e.g. theta-function) kaleidocycles that are saddles rather than
-local minima.
-
-`kc.follow_motion(config=..., direction_index=0)` runs a single bidirectional
-predictor-corrector continuation along a chosen tangent direction and
-returns the array of hinge frames.
-
-`plot_vertex_trajectories(frames)` and `trajectory_dimensionality(curves)`
-(in `kaleidocycle.visualization`) visualise and quantify the motion. The
-helper `align_first_three(curve)` rigidly fixes the first three vertices to
-kill the rigid-motion ambiguity.
-
-For Kutzbach–Grübler-style DoF counting (`dof = N − 6` generically) use
-`ConstraintConfig(full_alignment=True, reference_torsion=h_0·h_1)` — the
-default scalar alignment has rank-0 contribution at the manifold.
-
-```python
-from kaleidocycle import (
-    Kaleidocycle,
-    ConstraintConfig,
-    calladine_summary,
-    connelly_second_order_test,
-    rigidity_svd,
-    trace_finite_motion,
-)
-
-kc = Kaleidocycle(8, oriented=True, seed=42)
-BACKEND = "jax"
-
-# Kutzbach-Grübler "physical" constraint set
-cfg = ConstraintConfig(
-    oriented=True, constant_torsion=True, full_alignment=True,
-    reference_torsion=float(kc.hinges[0] @ kc.hinges[1]),
-)
-
-rig = rigidity_svd(kc.hinges, cfg, tol=1e-8, backend=BACKEND)
-summary = calladine_summary(kc.hinges, cfg, tol=1e-8, backend=BACKEND)
-
-lin = kc.local_dof(config=cfg, tol=1e-6, backend=BACKEND)
-print(f"infinitesimal DoF: {lin['dof']}")
-print(f"self stresses:     {summary.self_stresses}")
-
-if rig.self_stress_count:
-    second = connelly_second_order_test(
-        kc.hinges, cfg, stress_index=0, backend=BACKEND
-    )
-    print(second.eigenvalues)
-
-fin = kc.finite_motion_dof(
-    config=cfg, seed=0, step_size=1e-4, n_steps=10, backend=BACKEND
-)
-print(f"finite DoF:        {fin['finite_dof']}")
-
-frames = trace_finite_motion(
-    kc.hinges, cfg, direction_index=0, step_size=5e-4,
-    n_steps=80, backend=BACKEND,
-)
-```
-
-See [`notebooks/LocalDoF.ipynb`](notebooks/LocalDoF.ipynb) for a complete
-worked example covering the K-G count, rigidity matrix rank,
-Calladine/Pellegrino self-stress diagnostics, Connelly second-order checks,
-Möbius / theta-construction stationary detection, and the 1-DoF
-vertex-trajectory visualisation. The notebook uses the JAX backend for
-Jacobian-based calculations wherever the current APIs support it.
-
-### Animation diagnostics
-
-`KaleidocycleAnimation.compute_scalar_property()` supports built-in scalar
-properties:
-
-| Name | Description |
-| --- | --- |
-| `bending_energy` or `bending` | Bobenko–Suris bending energy of the tangent vectors. |
-| `mean_torsion` | Mean torsion angle across hinges. |
-| `mean_curvature` | Mean discrete curvature across hinges. |
-| `penalty` | Sum of squared constraint residuals. |
-| `linking_number` | Topological linking number. |
-
-Custom scalar properties can be added with a function:
-
-```python
-def max_curvature(hinges):
-    from kaleidocycle.geometry import binormals_to_tangents, pairwise_curvature
-
-    tangents = binormals_to_tangents(hinges, normalize=True)
-    curvature = pairwise_curvature(hinges, tangents)
-    return float(abs(curvature).max())
-
-anim.compute_scalar_property("max_curvature", func=max_curvature)
-```
+`Motion` holds the binormals of its frames, `(frames, N + 1, 3)`, with the
+times and the flow that produced it. Indexing gives the frames as
+`Kaleidocycle` objects; `vertices`, `curvatures`, `torsion_angles`,
+`residuals` and `hamiltonians(count)` evaluate every frame, `aligned()`
+removes the rotations by a Kabsch fit of the centre lines, and `plot`,
+`animate` and `save(path)` draw it. `Motion.from_rings` collects any rings,
+for example the phases of a critical circle.
 
 ## 3D-printable CAD models
 
@@ -605,7 +502,7 @@ uses the Python package. [Studio print guide](web/README.md#3d-printable-links)
 from kaleidocycle import (
     Kaleidocycle,
     check_kaleidocycle_clearance,
-    export_print_plate,
+    export_kaleidocycle,
     export_twisted_plate,
 )
 
@@ -619,13 +516,11 @@ export_twisted_plate(
     with_ring=False,  # set True to include the captive print-in-place ring
 )
 
-# Or derive the torsion angle directly from a Kaleidocycle instance
-kc = Kaleidocycle(7, oriented=False, seed=42)
-# Exporting .3mf from a Kaleidocycle arranges all N units on one print plate
-kc.export_twisted_plate("k7_plate.3mf", ribbon_width=43.0, edge_length=29.0, with_ring=True)
-kc.export_twisted_plate("k7_plate_cone.3mf", hinge_type="cone")  # snap-in hinges
-export_print_plate("k7_plate_no_ring.3mf", kc, ribbon_width=43.0, edge_length=29.0)
-kc.export_twisted_plate("k7_assembly.step", assembly=True)
+# The links of a kaleidocycle: a .3mf file arranges all N units on one plate
+kc = Kaleidocycle.sample("principal_k7_minimum")
+export_kaleidocycle(kc, "k7_plate.3mf", ribbon_width=43.0, edge_length=29.0, with_ring=True)
+export_kaleidocycle(kc, "k7_plate_cone.3mf", hinge_type="cone")  # snap-in hinges
+export_kaleidocycle(kc, "k7_assembly.step", assembly=True)
 
 # Contact check through a full rotation (also run by every export above)
 print(check_kaleidocycle_clearance(kc, ribbon_width=43.0, edge_length=29.0).summary())
@@ -673,7 +568,7 @@ Two hinge types (`hinge_type`) reproduce NovemberKou's printed designs:
 
 The plates are 2.4 mm thick by default (`body_thickness`, six lines of a
 0.4 mm nozzle), which prints more reliably than thinner plates. The default
-ribbon is 43 mm wide: for the `Kaleidocycle(7, oriented=False)` above with
+ribbon is 43 mm wide: for the principal K7 above with
 29 mm edges, links two apart touch each other near the centre of the ring at
 44-45 mm, while 43 mm keeps them at least 0.66 mm apart through the whole
 rotation. Thicker plates reduce this margin, which every export checks.
@@ -685,7 +580,7 @@ Every export checks the parts for contacts first (`kaleidocycle.cad_check`).
 pins, cones and sockets to stay apart; a pin may touch the knuckles that hold
 it, but not cut into them.
 For a kaleidocycle, `check_kaleidocycle_clearance` also traces one full
-rotation with the integrable mKdV / sine-Gordon flow and measures every pair
+rotation with the first mKdV flow `X^(1)` and measures every pair
 of links: links that do not share a hinge must stay `min_clearance` (0.4 mm)
 apart, and adjacent links must not touch away from their hinge. Contacts raise
 a `ClearanceWarning` (or `ClearanceError` with `check_clearance="error"`);
@@ -694,8 +589,8 @@ printed position.
 
 ## Development
 
-- `pytest` runs the suite. Tests that need build123d or JAX are marked `cad`
-  and `jax`; deselect them with `pytest -m "not cad and not jax"`.
+- `pytest` runs the suite. Tests that need build123d are marked `cad`;
+  deselect them with `pytest -m "not cad"`.
 - `ruff format` and `ruff check` keep the code to PEP 8 with 88-character
   lines. [`AGENTS.md`](AGENTS.md) records the remaining conventions.
 - `node web/test_sim.js` checks the studio's mathematics against the Python
@@ -716,8 +611,7 @@ printed position.
 
 - [Repository overview](../README.md): background, papers, patent and the
   physical models.
-- [API reference](api.md): the integrable-deformation API and an inventory
-  of the legacy Mathematica, Maple and MATLAB routines.
+- [API reference](api.md): the integrable-deformation API.
 - [Kaleidocycle Studio](web/README.md): the browser studio, its mathematics
   and controls.
 - [Self-crossing certificate](data/counterexamples/README.md): the data format

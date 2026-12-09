@@ -83,9 +83,9 @@ for (const angle of [-3 * Math.PI / 4, 3 * Math.PI / 4]) {
 for (const name of ["generic_k9_oriented.json", "generic_k8_nonoriented.json"]) {
   const ring = new K.Model(fixture(name));
   const points = ring.displayVertices();
-  const hinges = ring.hinges();
+  const binormals = ring.binormals;
   const plates = points.slice(0, -1).map((point, i) =>
-    K.ribbonPlateMesh(point, points[i + 1], hinges[i], hinges[i + 1], 0.7));
+    K.ribbonPlateMesh(point, points[i + 1], binormals[i], binormals[i + 1], 0.7));
   for (let i = 0; i < plates.length; i += 1) {
     const plate = plates[i], next = plates[(i + 1) % ring.n];
     const seam = plate.fractions.indexOf(1);
@@ -102,11 +102,15 @@ for (const name of ["generic_k9_oriented.json", "generic_k8_nonoriented.json"]) 
   assert.ok(Math.hypot(...incoming.map((x, i) => x - outgoing[i])) > 0.01);
 }
 
+// X(j) on an anti-oriented ring: the mKdV hierarchy for j ≥ 1 and the
+// negative hierarchy for j ≤ −1, where X(−1) is the sine–Gordon flow.
 const curvature = [0.3, -0.8, 1.2, 0.1, -0.4, 0.7];
-close(K.hierarchyField(curvature, 1, -1), [
+const X = (flow, kappa = curvature, torsionAngle = 0.9) =>
+  K.flowField(kappa, torsionAngle, flow, -1);
+close(X(1), [
   -0.051125, 0.522, 0.612, -0.802, 0.312, 0.056125,
 ]);
-close(K.hierarchyField(curvature, 3, -1), [
+close(X(3), [
   -0.13461755703125017,
   -0.0737350375,
   1.801762,
@@ -114,7 +118,7 @@ close(K.hierarchyField(curvature, 3, -1), [
   1.391550875,
   -1.50937488671875,
 ]);
-close(K.hierarchyField(curvature, 6, -1), [
+close(X(6), [
   4.7471517791455025,
   5.211505936536689,
   -7.149141846059457,
@@ -122,7 +126,7 @@ close(K.hierarchyField(curvature, 6, -1), [
   -9.288617134987161,
   6.641183653821565,
 ]);
-close(K.sineGordonField(curvature, 0.9, -1), [
+close(X(-1), [
   -0.26179078142996653,
   -0.4472046829537062,
   -0.36055696628005324,
@@ -132,33 +136,41 @@ close(K.sineGordonField(curvature, 0.9, -1), [
 ]);
 
 // Reference fields from Python's negative_hierarchy_field on even and odd rings.
-close(K.negativeHierarchyField(curvature, 1, 0.9), K.sineGordonField(curvature, 0.9, -1));
-close(K.negativeHierarchyField(curvature, 2, 0.9), [
+close(X(-2), [
   -0.8764073399583182, -0.8949381626115309, -0.7403738681816987,
   -0.2627938127994727, 0.21267503506546753, 0.6433863593716656,
 ]);
-close(K.negativeHierarchyField([...curvature, 0.25], 4, 0.9), [
+close(X(-4, [...curvature, 0.25]), [
   -9.724300670831056, -4.511009857111133, -5.655281256432529,
   -11.127832892957205, 0.8667531492118786, 7.932890635944651, 4.990248980448191,
 ]);
-close(K.sineGordonField(curvature, 1e-9, -1), [
+close(X(-1, curvature, 1e-9), [
   -3.459271644043029e-19, -5.909308457596924e-19, -4.764356035387866e-19,
   1.6892376512051982e-19, 2.252221767802123e-20, 1.7022312383271335e-19,
 ], 1e-32);
-for (const order of [0, -1, 1.5]) {
-  assert.throws(() => K.negativeHierarchyField(curvature, order, 0.9), /positive integer/);
-}
 const oriented = new K.Model(fixture("generic_k9_oriented.json"));
-assert.throws(() => oriented.advanceFlow("negative", 2, 0.001), /anti-oriented/);
+assert.throws(() => oriented.vectorField(-1), /anti-oriented/);
+assert.throws(() => oriented.advanceFlow(-2, 0.001), /anti-oriented/);
 
+// A flow is a non-zero integer j: anything else is refused instead of
+// running some other flow, even for an empty step.
 const anti = new K.Model(fixture("generic_k8_nonoriented.json"));
 const antiStart = anti.diagnostics();
-close(anti.vectorField("negative", 1), anti.vectorField("sine-gordon"));
+for (const flow of [1, 2, 3, -1, -2]) {
+  assert.deepEqual(anti.vectorField(flow), X(flow, anti.curvatures, anti.torsionAngle));
+}
+for (const flow of [0, -0, 1.5, NaN, Infinity, "1", "mkdv", undefined]) {
+  assert.throws(() => K.flowField(curvature, 0.9, flow, -1), /non-zero integer/);
+  assert.throws(() => anti.vectorField(flow), /non-zero integer/);
+  assert.throws(() => anti.advanceFlow(flow, 0.001), /non-zero integer/);
+  assert.throws(() => anti.advanceFlow(flow, 0), /non-zero integer/);
+}
+assert.equal(anti.advanceFlow(-1, 0), 0);
+assert.deepEqual(anti.flowTimes, {});
 for (const order of [2, 4]) {
   anti.restore();
   const start = anti.curvatures.slice();
-  close(anti.vectorField("negative", order), K.negativeHierarchyField(start, order, anti.torsionAngle));
-  for (let step = 0; step < 40; step += 1) anti.advanceFlow("negative", order, 0.001);
+  for (let step = 0; step < 40; step += 1) anti.advanceFlow(-order, 0.001);
   const end = anti.diagnostics();
   assert.ok(anti.curvatures.some((value, site) => Math.abs(value - start[site]) > 1e-4));
   assert.ok(end.closure < 1e-10 && end.monodromy < 1e-10);
@@ -175,7 +187,7 @@ for (const file of [
   for (const direction of [-1, 1]) {
     ring.restore();
     const requested = 0.0012 * direction;
-    const accepted = ring.advanceFlow("negative", ring.n, requested);
+    const accepted = ring.advanceFlow(-ring.n, requested);
     assert.ok(accepted / requested > 0 && accepted / requested < 1, file);
     assert.equal(ring.flowTime, accepted);
     const after = ring.diagnostics();
@@ -185,12 +197,12 @@ for (const file of [
 }
 
 const continuum = new K.Model(fixture("principal_k48_continuum.json"));
-continuum.advanceFlow("negative", 2, 0.0012);
-const localStep = continuum.advanceFlow("negative", 48, 0.0012);
+continuum.advanceFlow(-2, 0.0012);
+const localStep = continuum.advanceFlow(-48, 0.0012);
 assert.ok(localStep > 0 && localStep < Number.EPSILON * continuum.flowTime);
 const previousState = continuum.snapshot();
 const previousTime = continuum.flowTime;
-assert.throws(() => continuum.advanceFlow("negative", 2, Number.MIN_VALUE), /precision/);
+assert.throws(() => continuum.advanceFlow(-2, Number.MIN_VALUE), /precision/);
 assert.deepEqual(continuum.snapshot(), previousState);
 assert.equal(continuum.flowTime, previousTime);
 
@@ -203,7 +215,7 @@ for (const order of [6, 8, 10]) {
     crossedRing.restore();
     let time = 0;
     for (let i = 0; i < 12; i += 1) {
-      const step = crossedRing.advanceFlow("hierarchy", order, requested);
+      const step = crossedRing.advanceFlow(order, requested);
       assert.ok(step / requested > 0 && step / requested < 1);
       time += step;
     }
@@ -216,7 +228,7 @@ for (const order of [6, 8, 10]) {
 }
 const crossedState = crossedRing.snapshot();
 const crossedTime = crossedRing.flowTime;
-assert.throws(() => crossedRing.advanceFlow("hierarchy", 10, Infinity), /finite/);
+assert.throws(() => crossedRing.advanceFlow(10, Infinity), /finite/);
 assert.deepEqual(crossedRing.snapshot(), crossedState);
 assert.equal(crossedRing.flowTime, crossedTime);
 
@@ -226,12 +238,12 @@ assert.equal(crossedRing.flowTime, crossedTime);
 const folded = new K.Model(fixture("oscillation_k11_acute.json"));
 const foldedInitial = folded.diagnostics();
 assert.ok(Math.max(...folded.curvatures.map(Math.abs)) > 80);
-for (const [kind, order] of [["hierarchy", 1], ["hierarchy", 2], ["negative", 1]]) {
+for (const flow of [1, 2, -1]) {
   folded.restore();
-  const rate = Math.max(...folded.vectorField(kind, order).map(Math.abs));
+  const rate = Math.max(...folded.vectorField(flow).map(Math.abs));
   let calls = 0;
-  for (; folded.flowTime < 30 / rate; calls += 1) folded.advanceFlow(kind, order, 0.008);
-  assert.ok(calls < 400, `${kind} ${order}: ${calls} steps`);
+  for (; folded.flowTime < 30 / rate; calls += 1) folded.advanceFlow(flow, 0.008);
+  assert.ok(calls < 400, `X(${flow}): ${calls} steps`);
   const result = folded.diagnostics();
   assert.ok(result.closure < 1e-9 && result.monodromy < 1e-9);
   for (const name of ["hamiltonian1", "hamiltonian2"]) {
@@ -250,7 +262,7 @@ assert.ok(initial.closure < 1e-12);
 assert.ok(initial.monodromy < 1e-12);
 
 for (let index = 0; index < 80; index += 1) {
-  model.advanceFlow("hierarchy", 3, 0.001);
+  model.advanceFlow(3, 0.001);
   if (index % 12 === 0) model.project(2);
 }
 const evolved = model.diagnostics();
@@ -271,12 +283,64 @@ const edited = model.diagnostics();
 assert.ok(edited.closure < 1e-6);
 assert.ok(edited.monodromy < 1e-6);
 
+// The analytic Jacobians agree with central differences, on closed rings
+// and away from closure.
+const centralDifferences = (f, x, h = 1e-6) => {
+  const columns = x.map((_, i) => {
+    const plus = x.slice(), minus = x.slice();
+    plus[i] += h;
+    minus[i] -= h;
+    const [a, b] = [f(plus), f(minus)];
+    return a.map((value, row) => (value - b[row]) / (2 * h));
+  });
+  return columns[0].map((_, row) => columns.map((column) => column[row]));
+};
+const agree = (analytic, numeric, tolerance) => {
+  assert.equal(analytic.length, numeric.length);
+  analytic.forEach((row, i) => close(Array.from(row), numeric[i], tolerance));
+};
+const dotted = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+// The constraints |B[n]|² − 1, <B[n], B[n+1]> − c and Σ B[n] × B[n+1].
+function constraints(x, n, sign, cosine) {
+  const b = Array.from({ length: n }, (_, i) => x.slice(3 * i, 3 * i + 3));
+  const c = x.length > 3 * n ? x[3 * n] : cosine;
+  const next = (i) => (i + 1 < n ? b[i + 1] : b[0].map((value) => sign * value));
+  const sum = [0, 0, 0];
+  b.forEach((bi, i) => {
+    const nb = next(i);
+    [bi[1] * nb[2] - bi[2] * nb[1], bi[2] * nb[0] - bi[0] * nb[2], bi[0] * nb[1] - bi[1] * nb[0]]
+      .forEach((value, axis) => { sum[axis] += value; });
+  });
+  return [...b.map((bi) => dotted(bi, bi) - 1), ...b.map((bi, i) => dotted(bi, next(i)) - c), ...sum];
+}
+for (const file of ["generic_k9_oriented.json", "generic_k8_nonoriented.json", "generic_k15_noncritical.json"]) {
+  const ring = new K.Model(fixture(file));
+  const shaken = ring.curvatures.map((value, i) => value + 0.05 * Math.sin(3 * i + 1));
+  for (const kappa of [ring.curvatures, shaken]) {
+    agree(ring.closureJacobian(kappa), centralDifferences((q) => ring.residual(q), kappa), 1e-8);
+    for (const index of [0, 4, ring.n - 1]) {
+      agree(ring.vertexJacobian(index, kappa),
+        centralDifferences((q) => ring.displayVertices(q)[index], kappa), 1e-8);
+    }
+  }
+  const b = ring.binormals.slice(0, ring.n), c = Math.cos(ring.torsionAngle);
+  const x = b.flat().map((value, i) => value + 0.03 * Math.cos(5 * i));
+  for (const free of [false, true]) {
+    const packed = free ? [...x, c + 0.02] : x;
+    const unpacked = Array.from({ length: ring.n }, (_, i) => packed.slice(3 * i, 3 * i + 3));
+    const jacobian = K.constraintJacobian(unpacked, ring.sign, free);
+    assert.equal(jacobian.length, 2 * ring.n + 3);
+    assert.equal(jacobian[0].length, 3 * ring.n + (free ? 1 : 0));
+    agree(jacobian, centralDifferences((y) => constraints(y, ring.n, ring.sign, c), packed), 1e-8);
+  }
+}
+
 // Check standard normalisation and the K12 jump against the certified example.
 const crossing = new K.Model(fixture("counterexample_k12_self_crossing.json"));
 const twist = 12 * 1.2 / (2 * Math.PI);
 close([crossing.diagnostics().writhe, crossing.diagnostics().linking], [4.5 - twist, 4.5]);
 for (let index = 0; index < 40; index += 1) {
-  crossing.advanceFlow("hierarchy", 1, 0.0001);
+  crossing.advanceFlow(1, 0.0001);
 }
 close([crossing.diagnostics().writhe, crossing.diagnostics().linking], [2.5 - twist, 2.5]);
 crossing.restore();
@@ -339,8 +403,8 @@ for (const [n, m, level, selfLinking] of [
   [17, 7, 3, 17.5],
 ]) {
   const circle = F.criticalCircle(n, m, level);
-  for (const phase of [0.1, 1.3]) {
-    const ring = exact(circle.hingesAt(phase));
+  for (const phase of [0.02, 0.17]) {
+    const ring = exact(circle.binormals(phase));
     const d = ring.diagnostics();
     assert.ok(d.closure < 1e-12 && d.monodromy < 1e-12, `closure ${n},${m},${level}`);
     assert.ok(d.criticality < 1e-11, `criticality ${n},${m},${level}`);
@@ -350,21 +414,50 @@ for (const [n, m, level, selfLinking] of [
   assert.deepEqual(circle.inertia, [n - m - 3, m - 3, 1]);
 
   // Mirror duality: mu* = pi - mu, sigma* = (-1)^N sigma, SL* = N/2 - SL.
-  const mirror = F.criticalCircle(n, m, level, { mirror: true });
-  const dual = exact(mirror.hingesAt(0.1));
+  const mirror = F.criticalCircle(n, n - m, level);
+  const dual = exact(mirror.binormals(0.02));
   close(
     [dual.torsionAngle, dual.diagnostics().linking],
     [Math.PI - circle.torsionAngle, n / 2 - selfLinking],
     1e-10,
   );
-  assert.equal(dual.sign, (n % 2 === 0 ? 1 : -1) * circle.family.sign);
+  assert.equal(dual.sign, (n % 2 === 0 ? 1 : -1) * circle.sign);
   assert.deepEqual(mirror.inertia, [m - 3, n - m - 3, 1]);
+}
+
+// Γ_{m,j} is parametrised by (N, m, j) with 3 ≤ m ≤ N − 3. The mirror
+// circle Γ_{N−m,j} at phase t is the mirror image of Γ_{m,j} at phase −t,
+// and every circle recovers the phase, in turns, of its rings.
+const turnsApart = (a, b) => Math.abs(a - b - Math.round(a - b));
+for (const [n, m, level] of [[9, 3, 1], [11, 5, 2], [12, 6, 1], [16, 5, 2], [13, 4, 1]]) {
+  const circle = F.criticalCircle(n, m, level);
+  const mirror = F.criticalCircle(n, n - m, level);
+  assert.deepEqual([mirror.n, mirror.winding, mirror.level, mirror.sign],
+    [n, n - m, level, (n - m) % 2 === 0 ? 1 : -1]);
+  close([mirror.torsionAngle], [Math.PI - circle.torsionAngle], 1e-12);
+  assert.equal(mirror.rightAngle, 2 * m === n);
+  const listed = F.criticalCircles(n).find((entry) =>
+    entry.winding === n - m && entry.level === level);
+  close([listed.torsionAngle, listed.modulus], [mirror.torsionAngle, circle.modulus], 1e-12);
+  for (const t of [0, 0.13, 0.71]) {
+    const ring = exact(mirror.binormals(t));
+    const image = exact(F.mirrorBinormals(circle.binormals(-t)));
+    close(ring.curvatures, image.curvatures, 1e-10);
+    close([ring.torsionAngle, ring.sign], [image.torsionAngle, image.sign], 1e-12);
+    for (const [owner, pose] of [[circle, exact(circle.binormals(t))], [mirror, ring], [mirror, image]]) {
+      assert.ok(turnsApart(owner.phaseOf(pose), t) < 1e-8, `phase of Γ_{${owner.winding},${level}}`);
+    }
+  }
+  if (2 * m !== n) assert.equal(circle.phaseOf(exact(mirror.binormals(0.2))), null);
+}
+for (const [n, m, level] of [[9, 2, 1], [9, 7, 1], [9, 3, 0], [9, 3, 2], [11, 8, 2], [10, 4.5, 1]]) {
+  assert.throws(() => F.criticalCircle(n, m, level), RangeError, `Γ_{${m},${level}}, N=${n}`);
 }
 
 // Right-angle circles: the classical K6 and the energy minima of the paper.
 for (const [n, level, energy] of [[6, 1, 3 * Math.log(4)], [8, 1, 4 * Math.log(2)]]) {
   const circle = F.criticalCircle(n, n / 2, level);
-  const ring = exact(circle.hingesAt(0.4));
+  const ring = exact(circle.binormals(0.05));
   const d = ring.diagnostics();
   assert.ok(d.closure < 1e-12 && d.criticality < 1e-11);
   close([ring.torsionAngle, d.hamiltonian1], [Math.PI / 2, energy], 1e-12);
@@ -372,39 +465,42 @@ for (const [n, level, energy] of [[6, 1, 3 * Math.log(4)], [8, 1, 4 * Math.log(2
 }
 assert.equal(F.closingLevelCount(10, 5), 2);
 assert.equal(F.closingLevelCount(9, 3), 1);
+assert.equal(F.closingLevelCount(9, 6), 1);
+assert.equal(F.closingLevelCount(17, 10), 3);
 
 // Explicit torus-knot ring: SL = cells * turns, and its mirror.
-const knot = exact(F.torusKnotHinges(5, 2));
+const knot = exact(F.torusKnotBinormals(5, 2));
 assert.equal(knot.sign, 1);
 for (const [cells, turns] of [[5, 2], [15, 7]]) {
   for (const mirror of [false, true]) {
-    const generated = exact(F.torusKnotHinges(cells, turns, { mirror }));
+    const binormals = F.torusKnotBinormals(cells, turns);
+    const generated = exact(mirror ? F.mirrorBinormals(binormals) : binormals);
     const width = K.knotDisplayHalfWidth(generated.displayVertices(), generated.torsionAngle);
     assert.ok(width > 0 && width < 0.7);
   }
 }
 close([knot.diagnostics().linking], [10], 1e-10);
 assert.ok(knot.curvatures.every((value) => value > 0));
-const knotMirror = exact(F.torusKnotHinges(5, 2, { mirror: true }));
+const knotMirror = exact(F.mirrorBinormals(F.torusKnotBinormals(5, 2)));
 assert.equal(knotMirror.sign, -1);
 close([knotMirror.diagnostics().linking], [7.5 - 10], 1e-10);
-assert.throws(() => F.torusKnotHinges(6, 2));
+assert.throws(() => F.torusKnotBinormals(6, 2));
 
-// Phase changes keep N, sigma and the frame gauge, so setHinges applies.
+// Phase changes keep N, sigma and the frame gauge, so setBinormals applies.
 const principal = F.criticalCircle(9, 3, 1);
-const moving = exact(principal.hingesAt(0));
-moving.setHinges(principal.hingesAt(2.0));
-close(moving.curvatures, principal.family.curvatures(2.0), 1e-10);
+const moving = exact(principal.binormals(0));
+moving.setBinormals(principal.binormals(0.25));
+close(moving.curvatures, principal.curvatures(0.25), 1e-10);
 
 // The generic sample is far from the critical locus.
 assert.ok(model.diagnostics().criticality > 0.1);
 
-// Python references: quadratic bending from the tangent vectors, the two
-// Hamiltonians from the Cayley curvatures, and the common torsion angle.
-const objectiveNames = ["bending", "e1", "e2", "torsion"];
+// Python references: the two Hamiltonians from the Cayley curvatures, and
+// the common torsion angle.
+const objectiveNames = ["e1", "e2", "torsion"];
 for (const [file, sign, expected] of [
-  ["generic_k9_oriented.json", 1, [15.64996527113376, 4.460255464666299, -3.087348133081715, 1.5738397893045293]],
-  ["generic_k15_noncritical.json", -1, [22.462284739821943, 6.4928514643465665, -4.479670502119651, 1.2795247943569545]],
+  ["generic_k9_oriented.json", 1, [4.460255464666299, -3.087348133081715, 1.5738397893045293]],
+  ["generic_k15_noncritical.json", -1, [6.4928514643465665, -4.479670502119651, 1.2795247943569545]],
 ]) {
   const ring = new K.Model(fixture(file));
   close(objectiveNames.map((objective) => ring.optimizationValue(objective)), expected);
@@ -421,10 +517,10 @@ for (const [file, sign, expected] of [
         assert.ok(direction === "min" ? result.value < before : result.value > before, label);
         if (objective !== "torsion") assert.equal(ring.torsionAngle, initialTorsion, label);
         assert.equal(ring.sign, sign, label);
-        const hinges = ring.hinges();
-        close(hinges.at(-1), hinges[0].map((x) => sign * x), 1e-7);
+        const binormals = ring.binormals;
+        close(binormals.at(-1), binormals[0].map((x) => sign * x), 1e-7);
         for (let j = 0; j < ring.n; j += 1) {
-          const cosine = hinges[j].reduce((sum, x, k) => sum + x * hinges[j + 1][k], 0);
+          const cosine = dotted(binormals[j], binormals[j + 1]);
           close([cosine], [Math.cos(ring.torsionAngle)], 1e-11);
         }
         const diagnostics = ring.diagnostics();
@@ -439,7 +535,7 @@ for (const [file, sign, expected] of [
 const designSeed = fixture("generic_k8_nonoriented.json");
 const minAngle8 = F.criticalCircle(8, 3, 1).torsionAngle;
 for (const mirror of [false, true]) {
-  const ring = new K.Model({n: 8, hinges: mirror ? F.mirrorHinges(designSeed.hinges) : designSeed.hinges});
+  const ring = new K.Model({n: 8, hinges: mirror ? F.mirrorBinormals(designSeed.hinges) : designSeed.hinges});
   const before = ring.optimizationValue("e1");
   let result;
   for (let i = 0; i < 100; i++) {
@@ -461,8 +557,8 @@ close([designK7.torsionAngle], [minAngle7], 1e-8);
 // Compare both orders at exactly the same times without changing the visible pose.
 const flowProbe = new K.Model(designSeed);
 const originalProbe = flowProbe.snapshot();
-for (const kind of ["hierarchy", "sine-gordon"]) {
-  const d = flowProbe.compareFlowComposition(kind);
+for (const flow of [2, -1]) {
+  const d = flowProbe.compareFlowComposition(flow);
   close([d.initialIntegral], [-4.963667109313032]); // Python spectral_integrals, I₃
   assert.ok(d.endpointError < 1e-10 && d.integralDrift < 1e-10);
   assert.ok(d.relativeTransverse > 0.01 && d.speeds.every((v) => v > 0));
@@ -470,8 +566,19 @@ for (const kind of ["hierarchy", "sine-gordon"]) {
 }
 assert.deepEqual(flowProbe.snapshot(), originalProbe);
 assert.equal(flowProbe.flowTime, 0);
-const resonantRing = exact(F.criticalCircle(8, 4, 1).hingesAt(0.4));
-assert.equal(resonantRing.compareFlowComposition("hierarchy").relativeTransverse, null);
+{
+  // The record of the flows: one total per X(j), keyed by j, cleared with the pose.
+  const steps = [flowProbe.advanceFlow(1, 0.01), flowProbe.advanceFlow(2, -0.004),
+    flowProbe.advanceFlow(1, 0.01), flowProbe.advanceFlow(-1, 0.003)];
+  assert.deepEqual(flowProbe.flowTimes, { 1: steps[0] + steps[2], 2: steps[1], "-1": steps[3] });
+  assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(flowProbe.flowTimes))), ["1", "2", "-1"]);
+  close([flowProbe.flowTime], [steps[0] + steps[1] + steps[2] + steps[3]]);
+  flowProbe.restore();
+  assert.deepEqual(flowProbe.flowTimes, {});
+  assert.deepEqual(flowProbe.snapshot(), originalProbe);
+}
+const resonantRing = exact(F.criticalCircle(8, 4, 1).binormals(0.05));
+assert.equal(resonantRing.compareFlowComposition(2).relativeTransverse, null);
 
 // At a torsion-critical configuration the first-order step must leave the
 // entire ring in place, including the integration clock and reference state.
@@ -486,29 +593,15 @@ for (const direction of ["min", "max"]) {
   assert.equal(torsionMinimum.flowTime, 0);
 }
 
-// At the same singular fixed-torsion fibre, quadratic bending varies along
-// the principal circle even though both Hamiltonians are constant.
-const principalBending = torsionMinimum.optimizationValue("bending");
-const principalInvariants = torsionMinimum.diagnostics();
-for (const direction of ["min", "max"]) {
-  torsionMinimum.restore();
-  const result = torsionMinimum.optimizeStep("bending", direction);
-  assert.equal(result.status, "advanced");
-  assert.ok(direction === "min" ? result.value < principalBending : result.value > principalBending);
-  assert.equal(torsionMinimum.torsionAngle, stationaryState.torsionAngle);
-  assert.equal(torsionMinimum.flowTime, 0);
-  const next = torsionMinimum.diagnostics();
-  assert.ok(next.closure < 1e-10 && next.monodromy < 1e-10);
-  close([next.hamiltonian1, next.hamiltonian2],
-    [principalInvariants.hamiltonian1, principalInvariants.hamiltonian2]);
-}
+// Only the paper's functionals are offered.
+assert.throws(() => torsionMinimum.optimizationValue("bending"), /Unknown/);
 
-// A straight initial polygon has zero bending but does not close. There
+// A straight initial polygon has zero energy E1 but does not close. There
 // is no feasible decreasing step. Preserve the input when reporting this.
 const straight = new K.Model(fixture("generic_k9_oriented.json"));
 straight.restore({ ...straight.snapshot(), curvatures: new Array(straight.n).fill(0) });
 const infeasibleState = straight.snapshot();
-const rejected = straight.optimizeStep("bending", "min");
+const rejected = straight.optimizeStep("e1", "min");
 assert.equal(rejected.status, "stalled");
 assert.equal(rejected.value, 0);
 assert.deepEqual(straight.snapshot(), infeasibleState);

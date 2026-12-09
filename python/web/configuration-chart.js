@@ -3,10 +3,7 @@
   'use strict';
 
   const K = global.Kaleidocycle;
-  const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
-  const norm = (a) => Math.sqrt(dot(a, a));
-  const difference = (a, b) => a.map((v, i) => v - b[i]);
-  const unit = (a) => { const length = norm(a); return a.map(v => v / length); };
+  const { dot, norm, difference, unit } = global.KaleidocycleFormat;
   const curve = (angles) => angles.map(v => 2 * Math.tan(v / 2));
   const axes = (n) => Array.from({length: n}, (_, j) => Array.from({length: n}, (_, i) => +(i === j)));
   const closedTolerance = 3e-7;
@@ -128,7 +125,7 @@
     if (!d) return { kind: 'point', dimension: 0, linearisedDimension: 0, reason: '',
       coordinates: m => compatible(m) && norm(difference(K.curvatureAngles(m.curvatures), origin)) < 1e-4 ? [0, 0] : null,
       target: (x, y) => x === 0 && y === 0 ? { curvatures: curve(origin) } : null };
-    const velocity = model.vectorField('hierarchy', 1).map((v, i) => v / (1 + model.curvatures[i] ** 2 / 4));
+    const velocity = model.vectorField(1).map((v, i) => v / (1 + model.curvatures[i] ** 2 / 4));
     const tangent = tangentBasis(normals, [velocity, ...axes(model.n)], d);
     let radius = 0.55;
     function target(x, y = 0) {

@@ -24,17 +24,13 @@ import argparse
 
 import numpy as np
 
-from kaleidocycle import (
-    critical_circles,
+from kaleidocycle.constraints import Constraints
+from kaleidocycle.elliptic import critical_circles, torsion_hessian
+from kaleidocycle.holonomy import vector_area
+from kaleidocycle.integrable import (
     curvature_weights,
-    flow_proportionality,
     framed_polygon_from_binormals,
-    mkdv_hierarchy_field,
-    project_to_design_space,
-    stationary_axis,
-    stationary_invariant,
-    torsion_hessian,
-    vector_area,
+    hierarchy_field,
 )
 
 
@@ -44,21 +40,22 @@ def check_circles(n_hinges: int, phase: float = 0.37) -> bool:
     success = True
     for circle in critical_circles(n_hinges):
         ring = circle.configuration(phase)
-        lam, sign = circle.family.multiplier, circle.sign
+        stationary = circle.stationary(phase)
+        sign = circle.sign
         closure = max(
             np.linalg.norm(ring.closure_residual),
             np.linalg.norm(ring.monodromy_residual),
         )
         hessian = torsion_hessian(ring.binormals, sign=sign)
-        turns = -circle.family.closing_angle_lift(phase) / (2.0 * np.pi)
-        pairing = stationary_axis(ring, lam).axis @ vector_area(ring)
-        kappa = ring.curvatures
-        beta = flow_proportionality(lam, stationary_invariant(kappa, lam, sign=sign), 4)
-        first_field = mkdv_hierarchy_field(kappa, 1, sign=sign)
+        turns = -circle.family.closing_angle(phase) / (2.0 * np.pi)
+        pairing = stationary.axis(ring).vector @ vector_area(ring)
+        kappa = stationary.curvatures
+        beta = stationary.beta(4)
+        first_field = hierarchy_field(kappa, 1, sign=sign)
         flows = max(
             np.max(
                 np.abs(
-                    mkdv_hierarchy_field(kappa, order, sign=sign)
+                    hierarchy_field(kappa, order, sign=sign)
                     - beta[order - 1] * first_field
                 )
             )
@@ -76,7 +73,7 @@ def check_circles(n_hinges: int, phase: float = 0.37) -> bool:
         print(
             f"  Gamma_({circle.winding},{circle.level})  sigma={sign:+d}  "
             f"{circle.kind:6s}  mu/pi={circle.torsion_angle / np.pi:.6f}  "
-            f"k={circle.modulus:.6f}  inertia={hessian.inertia}  "
+            f"k={circle.family.modulus:.6f}  inertia={hessian.inertia}  "
             f"turns={turns:.6f}  <V,A>={pairing:.8f}  "
             f"{'ok' if passed else 'FAILED'}"
         )
@@ -88,18 +85,16 @@ def random_rings(
 ) -> list[np.ndarray]:
     """Closed six-hinge rings reached from random hinge directions."""
 
+    angle = None if cosine is None else float(np.arccos(cosine))
+    constraints = Constraints(sign, torsion_angle=angle)
     rings = []
     for _ in range(trials):
         start = rng.standard_normal((6, 3))
         start /= np.linalg.norm(start, axis=1)[:, None]
         try:
             rings.append(
-                project_to_design_space(
-                    np.vstack((start, sign * start[:1])),
-                    sign=sign,
-                    torsion_cosine=cosine,
-                    tol=1e-12,
-                    max_iter=200,
+                constraints.project(
+                    constraints.complete(start), tol=1e-12, max_iter=200
                 )
             )
         except RuntimeError:

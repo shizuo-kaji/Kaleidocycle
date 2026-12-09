@@ -495,12 +495,9 @@
     });
   }
 
-  function negativeHierarchyField(curvatures, order, torsionAngle, sign = -1) {
+  function negativeHierarchyField(curvatures, order, torsionAngle, sign) {
     if (sign !== -1) {
       throw new Error("The negative hierarchy requires an anti-oriented cycle.");
-    }
-    if (!Number.isSafeInteger(order) || order < 1) {
-      throw new RangeError("The negative flow order must be a positive integer.");
     }
     const potential = sineGordonPotential(curvatures);
     const sine = potential.map(Math.sin);
@@ -558,8 +555,18 @@
     );
   }
 
-  function sineGordonField(curvatures, torsionAngle, sign) {
-    return negativeHierarchyField(curvatures, 1, torsionAngle, sign);
+  /**
+   * The vector field of the flow X(j) on the curvatures: the mKdV hierarchy
+   * for j ≥ 1 and the negative hierarchy for j ≤ −1, where X(−1) is the
+   * sine–Gordon flow. The negative flows exist on anti-oriented rings only.
+   */
+  function flowField(curvatures, torsionAngle, flow, sign) {
+    if (!Number.isSafeInteger(flow) || flow === 0) {
+      throw new RangeError(`Unknown flow ${flow}: choose a non-zero integer j for X(j).`);
+    }
+    return flow > 0
+      ? hierarchyField(curvatures, flow, sign)
+      : negativeHierarchyField(curvatures, -flow, torsionAngle, sign);
   }
 
   // A step may move each hinge by this much in the variable s = 2 asinh(κ/2),
@@ -650,7 +657,6 @@
 
   function objectiveValue(objective, curvatures, torsion, sign) {
     switch (objective) {
-      case "bending": return curvatureAngles(curvatures).reduce((sum, phi) => sum + phi ** 2, 0);
       case "design-e1":
       case "e1": return firstHamiltonian(curvatures);
       case "e2": return secondHamiltonian(curvatures, sign);
@@ -663,7 +669,6 @@
   // mu on the variable-torsion design space. d(kappa_i)/d(phi_i) = D_i.
   function objectiveGradient(objective, curvatures, sign) {
     if (objective === "torsion") return [...curvatures.map(() => 0), 1];
-    if (objective === "bending") return curvatureAngles(curvatures).map((phi) => 2 * phi);
     if (objective === "e1" || objective === "design-e1") {
       const gradient = curvatures.map((kappa) => kappa / 2);
       if (objective === "design-e1") gradient.push(0);
@@ -842,6 +847,34 @@
     return transposeRectangular(columns);
   }
 
+  /**
+   * The Jacobian of the 2N + 3 constraints |B[n]|² = 1, <B[n], B[n+1]> = c
+   * and Σ B[n] × B[n+1] = 0, where B[N] = σ B[0], with respect to the free
+   * binormals B[0], …, B[N−1] (3N columns) and, if `free`, the torsion
+   * cosine c (one more column).
+   */
+  function constraintJacobian(binormals, sign, free = false) {
+    const n = binormals.length;
+    const rows = Array.from({ length: 2 * n + 3 }, () => new Float64Array(3 * n + (free ? 1 : 0)));
+    for (let i = 0; i < n; i += 1) {
+      const j = (i + 1) % n, seam = j === 0 ? sign : 1;
+      const b = binormals[i], next = scale(binormals[j], seam);
+      if (free) rows[n + i][3 * n] = -1;
+      for (let axis = 0; axis < 3; axis += 1) {
+        rows[i][3 * i + axis] = 2 * b[axis];
+        rows[n + i][3 * i + axis] = next[axis];
+        rows[n + i][3 * j + axis] = seam * b[axis];
+        // (u × v)[axis] = u[p] v[q] − u[q] v[p] for the cyclic (axis, p, q).
+        const p = (axis + 1) % 3, q = (axis + 2) % 3, row = rows[2 * n + axis];
+        row[3 * i + p] += next[q];
+        row[3 * i + q] -= next[p];
+        row[3 * j + q] += seam * b[p];
+        row[3 * j + p] -= seam * b[q];
+      }
+    }
+    return rows;
+  }
+
   function centredVertices(configuration) {
     const period = configuration.vertices.length - 1;
     const centre = configuration.vertices.slice(0, period).reduce(add, [0, 0, 0]);
@@ -946,7 +979,6 @@
       name: data.name,
       n,
       sign,
-      binormals,
       torsionAngle,
       curvatures,
       initialFrame: frameFromColumns(tangents[0], normals[0], binormals[0]),
@@ -975,6 +1007,7 @@
       );
       this.initialState = this.snapshot();
       this.flowTime = 0;
+      this.flowTimes = {};
     }
 
     snapshot() {
@@ -990,14 +1023,24 @@
       this.torsionAngle = state.torsionAngle;
       this.initialFrame = state.initialFrame.slice();
       this.flowTime = 0;
+      this.flowTimes = {};
       this.update();
     }
 
-    /** Replace the state by closed hinges with the same N and monodromy. */
-    setHinges(hinges) {
-      const parsed = inferCycle({ n: this.n, hinges });
+    /**
+     * Add to the record of the flows run from the initial configuration,
+     * keyed by j. The flows commute, so the total time of each X(j)
+     * describes the state that was reached.
+     */
+    recordFlow(flow, time) {
+      this.flowTimes[flow] = (this.flowTimes[flow] ?? 0) + time;
+    }
+
+    /** Replace the state by closed binormals with the same N and monodromy. */
+    setBinormals(binormals) {
+      const parsed = inferCycle({ n: this.n, hinges: binormals });
       if (parsed.sign !== this.sign) {
-        throw new Error("The new hinges have a different monodromy.");
+        throw new Error("The new binormals have a different monodromy.");
       }
       this.curvatures = parsed.curvatures;
       this.torsionAngle = parsed.torsionAngle;
@@ -1005,7 +1048,8 @@
       this.update();
     }
 
-    hinges() {
+    /** The binormals B[0], …, B[N], with B[N] = σ B[0]. */
+    get binormals() {
       return this.configuration.frames.map((frame) => matrixColumn(frame, 2));
     }
 
@@ -1034,22 +1078,33 @@
       return closureData(configuration, this.sign).residual;
     }
 
-    constraintJacobian(curvatures = this.curvatures, torsion = this.torsionAngle) {
-      const rows = Array.from({ length: 6 }, () =>
-        new Array(curvatures.length).fill(0),
-      );
-      for (let column = 0; column < curvatures.length; column += 1) {
-        const epsilon = 2e-5 * Math.max(1, Math.abs(curvatures[column]));
-        const plus = curvatures.slice();
-        const minus = curvatures.slice();
-        plus[column] += epsilon;
-        minus[column] -= epsilon;
-        const residualPlus = this.residual(plus, torsion);
-        const residualMinus = this.residual(minus, torsion);
-        for (let row = 0; row < 6; row += 1) {
-          rows[row][column] =
-            (residualPlus[row] - residualMinus[row]) / (2 * epsilon);
-        }
+    /** The 6 × N Jacobian of the closure residual with respect to the curvatures. */
+    closureJacobian(curvatures = this.curvatures, torsion = this.torsionAngle) {
+      const configuration = reconstruct(curvatures, torsion, this.sign, this.initialFrame);
+      const closure = closureData(configuration, this.sign);
+      // dφ/dκ = 1 / (1 + κ²/4).
+      const weights = curvatureWeights(curvatures);
+      return angleClosureJacobian(configuration, closure, this.sign, false)
+        .map((row) => row.map((value, i) => value / weights[i]));
+    }
+
+    /**
+     * The 3 × N Jacobian of the centred vertex `index` with respect to the
+     * curvatures. Bending at hinge i ≥ 1 turns vertices i + 1, …, N about
+     * B[i] through vertex i; φ[0] moves no vertex.
+     */
+    vertexJacobian(index, curvatures = this.curvatures) {
+      const { frames, vertices } = reconstruct(
+        curvatures, this.torsionAngle, this.sign, this.initialFrame);
+      const n = this.n, weights = curvatureWeights(curvatures);
+      const rows = [0, 1, 2].map(() => new Array(n).fill(0));
+      for (let i = 1; i < n; i += 1) {
+        const axis = matrixColumn(frames[i], 2);
+        const turned = (k) => (k > i ? cross(axis, subtract(vertices[k], vertices[i])) : [0, 0, 0]);
+        let mean = [0, 0, 0];
+        for (let k = i + 1; k < n; k += 1) mean = add(mean, turned(k));
+        const column = subtract(turned(index), scale(mean, 1 / n));
+        for (let row = 0; row < 3; row += 1) rows[row][i] = column[row] / weights[i];
       }
       return rows;
     }
@@ -1062,7 +1117,7 @@
           return true;
         }
         const correction = clampVector(
-          leastNormCorrection(this.constraintJacobian(), residual, 1e-10),
+          leastNormCorrection(this.closureJacobian(), residual, 1e-10),
           0.35,
         );
         this.curvatures = this.curvatures.map(
@@ -1098,7 +1153,7 @@
       const index = Math.max(0, Math.min(this.n - 1, vertexIndex));
       for (let iteration = 0; iteration < 7; iteration += 1) {
         const residual = this.residual();
-        const constraintJacobian = this.constraintJacobian();
+        const constraintJacobian = this.closureJacobian();
         const constraintTranspose = transposeRectangular(constraintJacobian);
         const constraintGram = addDiagonal(
           multiplyRectangular(constraintJacobian, constraintTranspose),
@@ -1129,22 +1184,7 @@
           residual,
           1e-9,
         );
-        const positionJacobian = Array.from({ length: 3 }, () =>
-          new Array(this.n).fill(0),
-        );
-        for (let column = 0; column < this.n; column += 1) {
-          const epsilon = 2e-5 * Math.max(1, Math.abs(this.curvatures[column]));
-          const plus = this.curvatures.slice();
-          const minus = this.curvatures.slice();
-          plus[column] += epsilon;
-          minus[column] -= epsilon;
-          const plusPosition = this.displayVertices(plus)[index];
-          const minusPosition = this.displayVertices(minus)[index];
-          for (let row = 0; row < 3; row += 1) {
-            positionJacobian[row][column] =
-              (plusPosition[row] - minusPosition[row]) / (2 * epsilon);
-          }
-        }
+        const positionJacobian = this.vertexJacobian(index);
         const position = this.displayVertices()[index];
         const wanted = subtract(target, position);
         const alreadyMoved = matrixVector(positionJacobian, constraintStep);
@@ -1269,31 +1309,6 @@
           candidate = candidate.map((v, i) => v + correction[i]);
         }
       }
-      // Even on singular fixed-torsion fibres the first mKdV orbit is
-      // feasible. E1 and E2 are constant on it, but quadratic bending can vary.
-      if (objective === "bending") {
-        const field = (kappa) => hierarchyField(kappa, 1, this.sign);
-        const initial = field(this.curvatures);
-        const weights = curvatureWeights(this.curvatures);
-        const rate = gradient.reduce((sum, v, i) => sum + v * initial[i] / weights[i], 0);
-        const speed = Math.max(...initial.map(Math.abs));
-        if (speed > 0 && Number.isFinite(speed) && Number.isFinite(rate) && rate !== 0) {
-          const step = sense * Math.sign(rate) * Math.min(0.05, 0.01 / speed);
-          const trial = rk4Trial(this.curvatures, field, step, initial);
-          if (trial.next) {
-            const configuration = reconstruct(
-              trial.next, this.torsionAngle, this.sign, this.initialFrame,
-            );
-            const restored = closureData(configuration, this.sign);
-            if (restored.nearTarget && vectorNorm(restored.residual) < tolerance) {
-              const result = accept(
-                trial.next, this.torsionAngle, configuration, 1e-4 * Math.abs(step * rate),
-              );
-              if (result) return result;
-            }
-          }
-        }
-      }
       // The acceptance threshold stops a run at a relative slope of about
       // 1e-6, well below that of a run blocked by a fold or a singular fibre.
       const settled = closure.nearTarget && vectorNorm(closure.residual) < tolerance &&
@@ -1303,20 +1318,15 @@
       return { status: settled ? "converged" : atLimit ? "limit" : "stalled", value };
     }
 
-    vectorField(kind, order = 1, values = this.curvatures) {
-      if (kind === "negative") {
-        return negativeHierarchyField(values, order, this.torsionAngle, this.sign);
-      }
-      return kind === "sine-gordon"
-        ? sineGordonField(values, this.torsionAngle, this.sign)
-        : hierarchyField(values, order, this.sign);
+    vectorField(flow, values = this.curvatures) {
+      return flowField(values, this.torsionAngle, flow, this.sign);
     }
 
-    advanceFlow(kind, order, requestedStep) {
-      if (requestedStep === 0) return 0;
+    advanceFlow(flow, requestedStep) {
       const start = this.curvatures;
-      const field = (values) => this.vectorField(kind, order, values);
+      const field = (values) => this.vectorField(flow, values);
       const first = field(start);
+      if (requestedStep === 0) return 0;
       const speed = reach(first, start);
       if (!Number.isFinite(speed) || !Number.isFinite(requestedStep)) {
         throw new RangeError("The flow requires a finite velocity and time step.");
@@ -1325,14 +1335,14 @@
         Math.abs(requestedStep), speed === 0 ? Infinity : displacementLimit / speed,
       );
       let accepted;
-      // The stage test of the plain step does not see the rounding noise of
-      // the higher fields, which grows like 2^order: those always go through
-      // the step-doubling check.
-      if (kind !== "negative" && kind !== "sine-gordon" && order <= 2) {
+      // The stage test of the plain step suits X(1) and X(2). It does not see
+      // the rounding noise of the other fields, which grows like 2^|j|: those
+      // always go through the step-doubling check.
+      if (flow === 1 || flow === 2) {
         const substeps = Math.abs(step) * speed > displacementLimit / 2 ? 2 : 1;
         let trial = { next: start };
-        for (let j = 0; j < substeps && trial.next; j += 1) {
-          const slope = j === 0 ? first : field(trial.next);
+        for (let part = 0; part < substeps && trial.next; part += 1) {
+          const slope = part === 0 ? first : field(trial.next);
           trial = rk4Trial(trial.next, field, step / substeps, slope, true);
         }
         if (trial.next) accepted = { next: trial.next, step };
@@ -1342,17 +1352,18 @@
       if (!Number.isFinite(nextTime)) throw new RangeError("The flow time overflowed.");
       this.curvatures = accepted.next;
       this.flowTime = nextTime;
+      this.recordFlow(flow, accepted.step);
       this.update();
       return accepted.step;
     }
 
-    /** Compare equal integration times in both orders, starting at this exact pose. */
-    compareFlowComposition(otherKind) {
-      if (otherKind !== "hierarchy" && otherKind !== "sine-gordon") {
-        throw new RangeError("Choose the second mKdV or the sine–Gordon flow.");
-      }
-      const flows = [["hierarchy", 1], [otherKind, otherKind === "hierarchy" ? 2 : 1]];
-      const fields = flows.map(([kind, order]) => this.vectorField(kind, order));
+    /**
+     * Run X(1) and X(j) for equal times in both orders, starting at this
+     * exact pose, and compare the end points.
+     */
+    compareFlowComposition(flow) {
+      const flows = [1, flow];
+      const fields = flows.map((j) => this.vectorField(j));
       const speeds = fields.map(vectorNorm);
       const times = speeds.map((speed) => Math.min(0.025, 0.04 / Math.max(speed, EPSILON)));
       const start = this.snapshot();
@@ -1362,7 +1373,7 @@
         for (const i of sequence) {
           let elapsed = 0;
           for (let step = 0; step < 100 && elapsed < times[i]; step++) {
-            elapsed += probe.advanceFlow(...flows[i], Math.min(times[i] / 8, times[i] - elapsed));
+            elapsed += probe.advanceFlow(flows[i], Math.min(times[i] / 8, times[i] - elapsed));
           }
           if (times[i] - elapsed > 1e-12 * times[i]) {
             throw new RangeError("These flows need smaller increments at this configuration.");
@@ -1419,7 +1430,6 @@
 
     toJSON() {
       const vertices = centredVertices(this.configuration);
-      const hinges = this.hinges();
       const tangents = this.configuration.frames
         .slice(0, this.n)
         .map((frame) => matrixColumn(frame, 0));
@@ -1435,7 +1445,7 @@
         },
         n: this.n,
         curve: vertices,
-        hinges,
+        hinges: this.binormals,
         tangents,
         cos_mean: Math.cos(this.torsionAngle),
         cos_std: 0,
@@ -1448,19 +1458,18 @@
     angleClosureJacobian,
     bestRotation,
     closureData,
+    constraintJacobian,
     curvatureAngles,
     firstHamiltonian,
+    flowField,
     gaussWrithe,
-    hierarchyField,
     inferCycle,
     knotDisplayHalfWidth,
-    negativeHierarchyField,
     reconstruct,
     recurrenceDiagnostics,
     ribbonHalfWidths,
     ribbonPlateMesh,
     secondHamiltonian,
-    sineGordonField,
     twistedShift,
   });
 })(typeof window === "undefined" ? globalThis : window);

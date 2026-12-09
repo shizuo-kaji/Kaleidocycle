@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 require('./sim.js');
 require('./families.js');
+require('./studio-format.js');
 require('./fibre-lab.js');
 const K = global.Kaleidocycle, F = global.KaleidocycleFamilies, lab = global.KaleidocycleFibreLab;
 const angle = (n) => F.criticalCircle(n, 3).torsionAngle;
@@ -50,14 +51,14 @@ lab.returns.forEach((vector, i) => {
 });
 assert.ok(lab.checkReturn(torus, [0.3, 0.2]) > 0.5);
 const rightAngle = F.criticalCircle(8, 4);
-const resonant = new K.Model({ n: 8, hinges: rightAngle.hingesAt(0.3) });
+const resonant = new K.Model({ n: 8, hinges: rightAngle.binormals(0.05) });
 assert.equal(lab.measure(resonant).sine, null);
 assert.deepEqual(lab.liveConstraints(resonant, resonant.curvatures), { rank: 18, linearisedDimension: 3 });
 const openPose = resonant.curvatures.slice();
 openPose[0] += 0.25;
 assert.equal(lab.liveConstraints(resonant, openPose), null);
 const largeCircle = F.criticalCircle(121, 3);
-const large = new K.Model({ n: 121, hinges: largeCircle.hingesAt(0.3) });
+const large = new K.Model({ n: 121, hinges: largeCircle.binormals(0.05) });
 assert.equal(lab.measure(large).rank, null);
 assert.deepEqual(lab.liveConstraints(large, large.curvatures), { rank: 244, linearisedDimension: 116 });
 console.log('Fibre lab checks passed.');

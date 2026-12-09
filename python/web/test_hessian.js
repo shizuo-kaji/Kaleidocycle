@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 require("./sim.js");
 require("./families.js");
+require("./studio-format.js");
 require("./hessian-lab.js");
 const { Model } = global.Kaleidocycle;
 const { criticalCircle } = global.KaleidocycleFamilies;
@@ -12,16 +13,19 @@ const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0]];
 
-// NumPy/SciPy torsion_hessian at phase .37, divided by sin(mu) to obtain
-// Hess(mu). The Python result includes three additional rotation zero modes.
+// NumPy/SciPy torsion_hessian at the Jacobi phase ω = .37 of Γ_{5,2}, divided
+// by sin(mu) to obtain Hess(mu). The Python result includes three additional
+// rotation zero modes. The mirror circle Γ_{6,2} at −ω is the mirror image of
+// that ring, where the torsion and so the spectrum change sign.
 const reference = [-0.06401101028544892, -0.06290370141475274, 0,
   0.05158328899676104, 0.0523035060351421, 0.23876758611353263];
 for (const [n, m, j] of [[7, 3, 1], [8, 4, 1], [11, 5, 2], [60, 3, 1]]) {
-  for (const mirror of [false, true]) {
-    const circle = criticalCircle(n, m, j, { mirror });
-    const phase = 0.37;
-    const model = new Model({ n, hinges: circle.hingesAt(phase) });
-    const measured = measure(model), b = model.hinges();
+  for (const winding of new Set([m, n - m])) {
+    const circle = criticalCircle(n, winding, j);
+    const mirror = winding !== m;
+    const phase = (mirror ? -0.37 : 0.37) / circle.family.phasePeriod;
+    const model = new Model({ n, hinges: circle.binormals(phase) });
+    const measured = measure(model), b = model.binormals;
     assert.deepEqual(measured.inertia, circle.inertia);
     near(measured.stationarityError, 0, 1e-9);
     if (n === 11) {
@@ -29,7 +33,7 @@ for (const [n, m, j] of [[7, 3, 1], [8, 4, 1], [11, 5, 2], [60, 3, 1]]) {
       measured.modes.forEach((mode, i) => near(mode.value, expected[i], 1e-10));
     }
 
-    const delta = 1e-5, plus = circle.hingesAt(phase + delta), minus = circle.hingesAt(phase - delta);
+    const delta = 2e-6, plus = circle.binormals(phase + delta), minus = circle.binormals(phase - delta);
     const phaseVector = plus.slice(0, n).flatMap((hinge, i) =>
       hinge.map((x, a) => (x - minus[i][a]) / (2 * delta)));
     for (const { value, vector, profile } of measured.modes) {

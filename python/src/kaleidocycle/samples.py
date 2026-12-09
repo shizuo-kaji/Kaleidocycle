@@ -6,14 +6,27 @@ import json
 import os
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from numpy.typing import ArrayLike
 
 from .geometry import Kaleidocycle
 from .io import export_json, import_json
+
+__all__ = [
+    "build_web_sample_fallback",
+    "bundled_data_directory",
+    "default_sample_directory",
+    "export_sample",
+    "load_sample",
+    "sample_catalogue",
+    "sample_path",
+    "sample_shape_score",
+    "select_presentable_generic",
+    "write_sample_catalogue",
+]
 
 _SAMPLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _CATALOG_FILENAME = "catalog.json"
@@ -42,10 +55,9 @@ def bundled_data_directory() -> Path:
     for candidate in candidates:
         for parent in (candidate, *candidate.parents):
             directory = parent / "data"
-            if (
-                (parent / "pyproject.toml").is_file()
-                and (directory / "kaleidocycles").is_dir()
-            ):
+            if (parent / "pyproject.toml").is_file() and (
+                directory / "kaleidocycles"
+            ).is_dir():
                 return directory
     raise FileNotFoundError("Could not locate the bundled Kaleidocycle data")
 
@@ -155,44 +167,31 @@ def load_sample(name: str, directory: str | Path | None = None) -> Kaleidocycle:
 
 
 def export_sample(
-    hinges: ArrayLike | Kaleidocycle,
-    name: str,
+    kaleidocycle: Kaleidocycle,
     *,
     directory: str | Path | None = None,
-    comment: str | None = None,
-    metadata: Mapping[str, Any] | None = None,
     default: bool = False,
-    include_derived: bool = True,
 ) -> Path:
-    """Export a named canonical sample and refresh the catalogue.
+    """Write ``kaleidocycle`` to the catalogue under its name and refresh it.
 
-    This is the promotion path for a notebook result that should become a web
-    built-in. Ordinary exploratory output should continue to use
-    :func:`kaleidocycle.export_json` in ``notebooks/output``.
+    This is the promotion path for a notebook result that should become a
+    built-in example of the Studio; ordinary output should use
+    :func:`kaleidocycle.io.export_json`.
     """
 
+    name = kaleidocycle.name
     if not _SAMPLE_NAME.fullmatch(name):
         raise ValueError(
             "sample name must contain only lower-case letters, digits, '_' or '-'"
         )
     sample_directory = _sample_directory(directory)
     sample_directory.mkdir(parents=True, exist_ok=True)
-    merged_metadata = {"name": name, **dict(metadata or {})}
     if default:
-        merged_metadata["web_default"] = True
+        metadata = {**kaleidocycle.metadata, "web_default": True}
+        kaleidocycle = replace(kaleidocycle, metadata=metadata)
     output = sample_directory / f"{name}.json"
-    export_json(
-        hinges,
-        output,
-        name=name,
-        comment=comment,
-        metadata=merged_metadata,
-        include_derived=include_derived,
-    )
-    write_sample_catalogue(
-        sample_directory,
-        default=name if default else None,
-    )
+    export_json(kaleidocycle, output)
+    write_sample_catalogue(sample_directory, default=name if default else None)
     return output
 
 
@@ -220,13 +219,10 @@ def build_web_sample_fallback(
     return target
 
 
-def sample_shape_score(hinges: ArrayLike) -> dict[str, float]:
+def sample_shape_score(kaleidocycle: Kaleidocycle) -> dict[str, float]:
     """Score how clearly a generic sample reads as a three-dimensional ring."""
 
-    from .integrable import framed_polygon_from_binormals
-
-    polygon = framed_polygon_from_binormals(hinges)
-    vertices = polygon.vertices[:-1]
+    vertices = kaleidocycle.vertices[:-1]
     centred = vertices - np.mean(vertices, axis=0)
     radius_of_gyration = float(
         np.sqrt(np.mean(np.einsum("ij,ij->i", centred, centred)))
@@ -243,7 +239,7 @@ def sample_shape_score(hinges: ArrayLike) -> dict[str, float]:
     )[::-1]
     second_axis_ratio = float(covariance_eigenvalues[1] / covariance_eigenvalues[0])
     third_axis_ratio = float(covariance_eigenvalues[2] / covariance_eigenvalues[0])
-    maximum_curvature = float(np.max(np.abs(polygon.curvatures)))
+    maximum_curvature = float(np.max(np.abs(kaleidocycle.curvatures)))
     score = (
         1.4 * radius_of_gyration
         + 1.5 * minimum_separation
@@ -262,44 +258,26 @@ def sample_shape_score(hinges: ArrayLike) -> dict[str, float]:
 
 
 def select_presentable_generic(
-    n: int,
-    *,
-    oriented: bool,
-    seeds: Iterable[int] = range(100),
-    solver_options: Mapping[str, Any] | None = None,
+    n: int, *, sign: int, seeds: Iterable[int] = range(100)
 ) -> Kaleidocycle:
-    """Return the highest-scoring generic feasible cycle among several seeds."""
+    """The generic closed ring that scores best among several random seeds."""
 
-    options = {
-        "mode": "random_feasible",
-        "backend": "numpy",
-        "max_iter": 400,
-        "max_attempts": 4,
-        **dict(solver_options or {}),
-    }
     best: tuple[float, Kaleidocycle, dict[str, float], int] | None = None
     for seed in seeds:
         try:
-            cycle = Kaleidocycle(
-                n,
-                oriented=oriented,
-                seed=int(seed),
-                solver_options=options,
-            )
+            ring = Kaleidocycle.random(n, sign=sign, seed=int(seed))
         except RuntimeError:
             continue
-        quality = sample_shape_score(cycle.hinges)
-        candidate = (quality["score"], cycle, quality, int(seed))
-        if best is None or candidate[0] > best[0]:
-            best = candidate
+        quality = sample_shape_score(ring)
+        if best is None or quality["score"] > best[0]:
+            best = (quality["score"], ring, quality, int(seed))
     if best is None:
-        raise RuntimeError("no generic sample converged for the requested seeds")
-    _, cycle, quality, seed = best
-    cycle.metadata.update(
-        {
-            "created_from": "presentable_generic_search",
-            "seed": seed,
-            "shape_quality": quality,
-        }
-    )
-    return cycle
+        raise RuntimeError("no generic ring converged for the requested seeds")
+    _, ring, quality, seed = best
+    metadata = {
+        **ring.metadata,
+        "created_from": "presentable_generic_search",
+        "seed": seed,
+        "shape_quality": quality,
+    }
+    return replace(ring, metadata=metadata)

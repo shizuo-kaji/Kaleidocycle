@@ -8,6 +8,9 @@
   const Families = global.KaleidocycleFamilies;
   const TAU = 2 * Math.PI;
   const OVERVIEW = [6, 24];
+  // The list has about N²/8 circles, each a root of the closing angle.
+  const LIMIT = 100;
+  const circlesOf = (n) => (n > LIMIT ? [] : Families.criticalCircles(n));
   const palette = ["#c9f28c", "#75bff2", "#f1bc6a", "#e58fb7", "#8be0cf", "#b7a3f5"];
   const muted = "#98a59b", ink = "#eff5ee", amber = "#f1bc6a";
   const line = "rgba(233, 245, 235, 0.22)", faint = "rgba(233, 245, 235, 0.08)";
@@ -25,7 +28,8 @@
   }
 
   function summary(n) {
-    const circles = Families.criticalCircles(n);
+    if (n > LIMIT) return `N = ${n} · the list is computed for N ≤ ${LIMIT}`;
+    const circles = circlesOf(n);
     const anti = circles.filter((entry) => entry.sign === -1).length;
     if (!circles.length) return `N = ${n} · no regular critical ring`;
     if (n === 6) return "N = 6 · one circle, the classical Kaleidocycle";
@@ -103,7 +107,7 @@
       : [n];
     const markers = [];
     for (const size of columns) {
-      for (const entry of Families.criticalCircles(size)) {
+      for (const entry of circlesOf(size)) {
         markers.push({
           entry,
           x: xOf(overview ? size : entry.winding),
@@ -117,7 +121,7 @@
         context.strokeStyle = line;
         context.beginPath();
         columns.forEach((size, index) => {
-          const entry = pick(Families.criticalCircles(size));
+          const entry = pick(circlesOf(size));
           const x = xOf(size), y = yOf(entry.torsionAngle);
           if (index === 0) context.moveTo(x, y);
           else context.lineTo(x, y);
@@ -205,15 +209,14 @@
     const currentEntry = () => {
       const circle = getCircle(), model = modelOf();
       if (!circle || !model || circle.n !== model.n) return null;
-      return Families.criticalCircles(circle.n).find((entry) =>
+      return circlesOf(circle.n).find((entry) =>
         entry.winding === circle.winding && entry.level === circle.level) || null;
     };
 
     function showDetails(entry) {
       ui.details.hidden = !entry;
       if (!entry) return;
-      const circle = Families.criticalCircle(entry.n, entry.base, entry.level, { mirror: entry.mirror });
-      const topology = global.KaleidocycleAxialLab?.classifyCircle(circle);
+      const topology = global.KaleidocycleAxialLab?.classifyCircle(entry);
       ui.name.textContent = `${circleName(entry)} · N = ${entry.n}`;
       ui.torsion.textContent = (entry.torsionAngle / Math.PI).toFixed(6);
       ui.sign.textContent = entry.sign === 1 ? "oriented · σ = +1" : "anti-oriented · σ = −1";
@@ -228,7 +231,7 @@
     }
 
     function fillPicker(n, current) {
-      const circles = Families.criticalCircles(n);
+      const circles = circlesOf(n);
       ui.pickerControl.hidden = !circles.length;
       ui.picker.replaceChildren(...circles.map((entry, index) => {
         const option = document.createElement("option");
@@ -259,7 +262,7 @@
         hovered = null;
       }
       // This runs with every frame of a flow: redraw only when something changed.
-      const circles = Families.criticalCircles(n);
+      const circles = circlesOf(n);
       const marked = hovered || selected;
       const key = [n, overview, circles.indexOf(current), marked ? `${marked.n}:${marked.winding}:${marked.level}` : "",
         ui.chart.clientWidth, ui.chart.clientHeight].join("|");
@@ -276,8 +279,8 @@
         fillPicker(n, current);
       }
       showDetails(marked || current);
-      ui.status.textContent = current ? ""
-        : Families.criticalCircles(n).length
+      ui.status.textContent = current || n > LIMIT ? ""
+        : circles.length
           ? "The current pose is not on one of these circles."
           : "Regular critical rings need at least six hinges.";
       if (overview && (n < OVERVIEW[0] || n > OVERVIEW[1])) {
@@ -323,7 +326,7 @@
       // Arrow keys step through the circles of the current hinge count; Enter loads.
       const model = modelOf();
       if (!model) return;
-      const circles = Families.criticalCircles(model.n);
+      const circles = circlesOf(model.n);
       if (!circles.length) return;
       const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
       if (step) {
@@ -340,7 +343,7 @@
     ui.picker.addEventListener("change", () => {
       const model = modelOf();
       if (!model || ui.picker.value === "") return;
-      load(Families.criticalCircles(model.n)[Number(ui.picker.value)]);
+      load(circlesOf(model.n)[Number(ui.picker.value)]);
     });
     ui.mode.addEventListener("change", render);
     render();

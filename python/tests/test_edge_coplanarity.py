@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy.special import ellipj
 
-from kaleidocycle import closed_elliptic_family, elliptic_family
+from kaleidocycle.elliptic import closed_elliptic_family, elliptic_family
 
 
 def triple_product(family, phase, d):

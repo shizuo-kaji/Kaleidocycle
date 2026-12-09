@@ -925,7 +925,7 @@
   }
 
   /**
-   * One cycle of the ring's motion under an integrable flow, as in
+   * One cycle of the ring's motion under the integrable flow X(flow), as in
    * cad_check.trace_kaleidocycle_motion: steps until the curvature angles
    * return to their starting values.  ``model`` is a studio Model (it is
    * moved; pass a copy). Each pose retains the geometry, solver state and flow time.
@@ -934,16 +934,17 @@
    * expensive flow is traced: ``run(deadline)`` steps until the cycle is
    * complete or ``performance.now()`` passes the deadline, and returns whether
    * the trace is complete. ``advance(model)`` replaces the default step
-   * ``model.advanceFlow(kind, order, 1)``.
+   * ``model.advanceFlow(flow, 1)``.
    */
-  function cycleTracer(model, kind, order, { maxSteps = 6000, advance } = {}) {
+  function cycleTracer(model, flow, { maxSteps = 6000, advance } = {}) {
     const angles = () => model.curvatures.map((k) => 2 * Math.atan(k / 2));
     const start = angles();
     const snapshot = () => ({
       points: model.displayVertices(),
-      binormals: model.hinges(),
+      binormals: model.binormals,
       state: typeof model.snapshot === "function" ? model.snapshot() : null,
       flowTime: model.flowTime,
+      flowTimes: { ...model.flowTimes },
     });
     const tracer = { states: [snapshot()], periodic: false, done: false, run };
     let leftStart = false;
@@ -958,7 +959,7 @@
         step += 1;
         if (advance) advance(model);
         else {
-          model.advanceFlow(kind, order, 1);
+          model.advanceFlow(flow, 1);
           if (step % 12 === 0) model.project(2);
         }
         const now = angles();
@@ -981,8 +982,8 @@
     return tracer;
   }
 
-  function traceCycle(model, kind, order, options) {
-    const tracer = cycleTracer(model, kind, order, options);
+  function traceCycle(model, flow, options) {
+    const tracer = cycleTracer(model, flow, options);
     tracer.run();
     return { states: tracer.states, periodic: tracer.periodic };
   }

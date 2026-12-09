@@ -4,9 +4,7 @@
 
   const K = global.Kaleidocycle;
   const F = global.KaleidocycleFamilies;
-  const norm = (v) => Math.hypot(...v);
-  const dot = (u, v) => u.reduce((sum, x, i) => sum + x * v[i], 0);
-  const difference = (u, v) => u.map((x, i) => x - v[i]);
+  const { dot, norm, difference } = global.KaleidocycleFormat;
   const k8Offset = 0.01;
   // Two independent returns of the X¹,X² action at μ₈ + 0.01, obtained by
   // shooting on the full eight curvatures. Recheck both at the generated seed.
@@ -35,32 +33,13 @@
     return rank;
   }
 
-  // Differentiate |Bᵢ|², Bᵢ·Bᵢ₊₁ and Σ Bᵢ×Bᵢ₊₁ directly at fixed c.
-  function fixedTorsionRank(model) {
-    const n = model.n;
-    const hinges = model.hinges();
-    const rows = Array.from({ length: 2 * n + 3 }, () => new Float64Array(3 * n));
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      const seam = j === 0 ? model.sign : 1;
-      for (let axis = 0; axis < 3; axis++) {
-        rows[i][3 * i + axis] = 2 * hinges[i][axis];
-        rows[n + i][3 * i + axis] += hinges[i + 1][axis];
-        rows[n + i][3 * j + axis] += seam * hinges[i][axis];
-        const a = (axis + 1) % 3, b = (axis + 2) % 3;
-        const row = rows[2 * n + axis];
-        row[3 * i + a] += hinges[i + 1][b];
-        row[3 * i + b] -= hinges[i + 1][a];
-        row[3 * j + a] -= seam * hinges[i][b];
-        row[3 * j + b] += seam * hinges[i][a];
-      }
-    }
-    return numericalRank(rows);
-  }
+  // The rank of the binormal constraints at fixed c.
+  const fixedTorsionRank = (model) =>
+    numericalRank(K.constraintJacobian(model.binormals.slice(0, model.n), model.sign));
 
   function flowDirections(model, curvatures = model.curvatures) {
-    const first = model.vectorField('hierarchy', 1, curvatures);
-    const second = model.vectorField('hierarchy', 2, curvatures);
+    const first = model.vectorField(1, curvatures);
+    const second = model.vectorField(2, curvatures);
     const secondSpeed = norm(second), firstSpeed = norm(first);
     const tolerance = 1e-8 * Math.max(1, firstSpeed, secondSpeed);
     const coefficient = firstSpeed > tolerance ? dot(first, second) / dot(first, first) : 0;
@@ -99,7 +78,7 @@
 
   function makeSeed(n, torsion, side = 1) {
     const circle = F.criticalCircle(n, 3, 1);
-    const model = new K.Model({ n, hinges: circle.hingesAt(0.3) });
+    const model = new K.Model({ n, hinges: circle.binormals(0.05) });
     const gap = torsion - circle.torsionAngle;
     if (gap < -1e-10) throw new RangeError('The requested torsion is below the minimum.');
     if (gap < 1e-12) return model;
@@ -118,11 +97,11 @@
     return model;
   }
 
-  function advance(model, order, duration) {
+  function advance(model, flow, duration) {
     let remaining = duration;
     for (let i = 0; i < 60000 && Math.abs(remaining) > 1e-12; i++) {
       const dt = Math.sign(remaining) * Math.min(0.008, Math.abs(remaining));
-      remaining -= model.advanceFlow('mkdv', order, dt);
+      remaining -= model.advanceFlow(flow, dt);
     }
     if (Math.abs(remaining) > 1e-10) throw new Error('The flow did not reach the requested time.');
   }
@@ -131,14 +110,14 @@
   // accept it only when every labelled curvature has returned.
   function measurePeriod(model) {
     const seed = model.snapshot();
-    const velocity = model.vectorField('mkdv', 1);
+    const velocity = model.vectorField(1);
     const axis = velocity.map(Math.abs).indexOf(Math.max(...velocity.map(Math.abs)));
     const orientation = Math.sign(velocity[axis]);
     const displacement = () => model.curvatures[axis] - seed.curvatures[axis];
     let previous = 0, time = 0;
     try {
       for (let i = 0; i < 24000; i++) {
-        const step = model.advanceFlow('mkdv', 1, 0.01);
+        const step = model.advanceFlow(1, 0.01);
         time += step;
         const next = orientation * displacement();
         if (previous < 0 && next >= 0) {
@@ -146,7 +125,7 @@
           let correction = step * next / (next - previous);
           advance(model, 1, -correction);
           for (let pass = 0; pass < 2; pass++) {
-            const dt = displacement() / model.vectorField('mkdv', 1)[axis];
+            const dt = displacement() / model.vectorField(1)[axis];
             advance(model, 1, -dt);
             correction += dt;
           }

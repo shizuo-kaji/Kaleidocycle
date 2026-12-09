@@ -3,7 +3,7 @@
   "use strict";
 
   const iterationLimit = 500;
-  const format = (value, digits = 8) => Number(value.toPrecision(digits)).toString();
+  const { significant } = global.KaleidocycleFormat;
 
   function drawHistory(canvas, values) {
     const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -17,9 +17,9 @@
     ctx.clearRect(0, 0, width, height);
     ctx.font = "10px ui-monospace, monospace";
     const low = Math.min(...values), high = Math.max(...values);
-    const precision = low !== high && format(low, 5) === format(high, 5) ? 10 : 5;
-    const left = Math.max(ctx.measureText(format(low, precision)).width,
-      ctx.measureText(format(high, precision)).width) + 12;
+    const precision = low !== high && significant(low, 5) === significant(high, 5) ? 10 : 5;
+    const left = Math.max(ctx.measureText(significant(low, precision)).width,
+      ctx.measureText(significant(high, precision)).width) + 12;
     const right = width - 12, top = 14, bottom = height - 24;
     const count = values.length - 1;
     const x = (i) => left + (right - left) * i / Math.max(1, count);
@@ -32,7 +32,7 @@
     ctx.textAlign = "right";
     for (const value of high === low ? [low] : [high, low]) {
       const level = y(value);
-      ctx.fillText(format(value, precision), left - 5, level + 3);
+      ctx.fillText(significant(value, precision), left - 5, level + 3);
       ctx.beginPath();
       ctx.moveTo(left, level);
       ctx.lineTo(right, level);
@@ -66,10 +66,10 @@
         ? 2 * Math.log(1024 / 5) + 14 * Math.log(Math.sin(mu / 2))
         : 2 * (Math.log(16) + 7 * Math.log(s) - Math.log(Math.abs(c) * (3 + 2 * c * c)));
       const minima = n === 7 ? "the principal circle" : "the principal circle and its mirror";
-      return `Global minimum on ${minima}. The exact E₁(μ) for this anti-oriented K${n} is ${format(predicted)}. Measured E₁ − E₁(μ) = ${(model.optimizationValue("e1") - predicted).toExponential(1)}.`;
+      return `Global minimum on ${minima}. The exact E₁(μ) for this anti-oriented K${n} is ${significant(predicted)}. Measured E₁ − E₁(μ) = ${(model.optimizationValue("e1") - predicted).toExponential(1)}.`;
     }
     if (n === 8 && model.sign === 1) {
-      return `The right-angle circle attains the global minimum 4 log 2 = ${format(4 * Math.log(2))}. Its fixed-torsion fibre has dimension two.`;
+      return `The right-angle circle attains the global minimum 4 log 2 = ${significant(4 * Math.log(2))}. Its fixed-torsion fibre has dimension two.`;
     }
     if (n >= 8 && n % 2 === 0 && model.sign === (-1) ** (n / 2)) {
       return `For K${n}, the right-angle circle with j = 1 is a local energy minimum. Its fixed-torsion fibre has dimension ${n - 6}.`;
@@ -98,10 +98,10 @@
       objective.disabled = direction.disabled = active;
       restore.disabled = !start || start.model !== model;
       const current = history.length ? history.at(-1) : model?.optimizationValue(objective.value);
-      value.textContent = Number.isFinite(current) ? format(current) : "—";
+      value.textContent = Number.isFinite(current) ? significant(current) : "—";
       constraint.textContent = !model ? "" : ["torsion", "design-e1"].includes(objective.value)
         ? "Variable torsion μ"
-        : `Fixed μ = ${format(model.torsionAngle, 6)} rad`;
+        : `Fixed μ = ${significant(model.torsionAngle, 6)} rad`;
       selection.hidden = !model || objective.value !== "design-e1";
       if (!selection.hidden) selection.textContent = designEnergyResult(model);
       lastCurvatures = model?.curvatures;
@@ -111,8 +111,8 @@
       canvas.hidden = !history.length;
       if (history.length) {
         canvas.setAttribute("aria-label",
-          objective.selectedOptions[0].text + " from " + format(history[0]) +
-          " at step 0 to " + format(current) + " at step " + count);
+          objective.selectedOptions[0].text + " from " + significant(history[0]) +
+          " at step 0 to " + significant(current) + " at step " + count);
         drawHistory(canvas, history);
       }
     }
@@ -139,7 +139,10 @@
       const resume = state === "Paused" && start?.model === model;
       onStart(resume);
       if (!resume) {
-        start = { model, pose: model.snapshot(), flowTime: model.flowTime };
+        start = {
+          model, pose: model.snapshot(),
+          flowTime: model.flowTime, flowTimes: { ...model.flowTimes },
+        };
         history = [model.optimizationValue(objective.value)];
       }
       state = "Running";
@@ -193,6 +196,7 @@
       if (!start || getModel() !== start.model) return reset();
       start.model.restore(start.pose);
       start.model.flowTime = start.flowTime;
+      start.model.flowTimes = { ...start.flowTimes };
       onRestore();
       reset();
     });

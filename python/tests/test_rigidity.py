@@ -1,168 +1,150 @@
-"""Tests for rigidity and finite-motion diagnostics."""
+"""Infinitesimal motions, self-stresses and finite motions of closed rings."""
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from kaleidocycle.constraints import ConstraintConfig
-from kaleidocycle.rigidity import (
-    calladine_summary,
-    connelly_second_order_test,
-    constraint_residual_vector,
-    pellegrino_calladine_analysis,
-    rigidity_svd,
-    stress_hessian,
-    trace_finite_motion,
+from kaleidocycle.constraints import Constraints
+from kaleidocycle.elliptic import critical_circle
+from kaleidocycle.geometry import Kaleidocycle
+from kaleidocycle.rigidity import Mobility, follow, mobility
+from kaleidocycle.samples import load_sample
+from kaleidocycle.solvers import stationarity
+
+
+def _inertia(form: np.ndarray, tol: float = 1e-8) -> tuple[int, int, int]:
+    eigenvalues = np.linalg.eigvalsh(form)
+    return (
+        int(np.sum(eigenvalues > tol)),
+        int(np.sum(eigenvalues < -tol)),
+        int(np.sum(np.abs(eigenvalues) <= tol)),
+    )
+
+
+def _check_bases(result: Mobility, binormals: np.ndarray) -> None:
+    """Motions and stresses are orthonormal kernels; Maxwell--Calladine holds."""
+
+    constraints = result.constraints
+    x = constraints.pack(binormals)
+    jacobian = constraints.jacobian(x)
+    d, s = result.degrees_of_freedom, result.self_stresses
+    assert np.linalg.norm(jacobian @ result.motions) < 1e-8
+    assert np.linalg.norm(jacobian.T @ result.stresses) < 1e-8
+    np.testing.assert_allclose(result.motions.T @ result.motions, np.eye(d), atol=1e-12)
+    np.testing.assert_allclose(
+        result.stresses.T @ result.stresses, np.eye(s), atol=1e-12
+    )
+    rotations = constraints.rotations(x)
+    assert np.linalg.norm(result.motions.T @ rotations) < 1e-10
+    assert d + 3 - s == jacobian.shape[1] - jacobian.shape[0]
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("n", [7, 9, 10])
+def test_generic_rings(sign: int, n: int) -> None:
+    """``N - 5`` motions with free torsion and ``N - 6`` at fixed torsion."""
+
+    ring = Kaleidocycle.random(n, sign=sign, seed=1)
+    free = ring.mobility()
+    fixed = ring.mobility(fixed_torsion=True)
+    assert (free.degrees_of_freedom, free.self_stresses) == (n - 5, 0)
+    assert (fixed.degrees_of_freedom, fixed.self_stresses) == (n - 6, 0)
+    assert fixed.constraints == Constraints(sign, ring.torsion_angle)
+    assert fixed.stress_forms().shape == (0, n - 6, n - 6)
+    for result in (free, fixed):
+        _check_bases(result, ring.binormals)
+
+
+@pytest.mark.parametrize("name", ["generic_k9_oriented", "generic_k8_nonoriented"])
+def test_generic_samples(name: str) -> None:
+    ring = load_sample(name)
+    result = mobility(ring.binormals, sign=ring.sign, torsion_angle=ring.torsion_angle)
+    assert (result.degrees_of_freedom, result.self_stresses) == (ring.n - 6, 0)
+
+
+@pytest.mark.parametrize(
+    ("n", "winding", "level"),
+    [(9, 3, 1), (10, 3, 1), (11, 4, 1), (11, 5, 1), (12, 5, 1), (13, 5, 2)],
 )
+def test_torsion_critical_rings(n: int, winding: int, level: int) -> None:
+    """One self-stress at fixed torsion, whose form is the Hessian of ``mu``."""
 
-
-def _unit_only_config() -> ConstraintConfig:
-    return ConstraintConfig(
-        closure=False,
-        alignment=False,
-        constant_torsion=False,
+    circle = critical_circle(n, winding, level)
+    binormals = circle.configuration(0.3).binormals
+    free = mobility(binormals, sign=circle.sign)
+    assert (free.degrees_of_freedom, free.self_stresses) == (n - 5, 0)
+    fixed = mobility(binormals, sign=circle.sign, torsion_angle=circle.torsion_angle)
+    assert (fixed.degrees_of_freedom, fixed.self_stresses) == (n - 5, 1)
+    _check_bases(fixed, binormals)
+    # The stress is the Lagrange multiplier of c = cos(mu), and dc/dmu < 0.
+    multiplier = stationarity(
+        binormals, sign=circle.sign, objective="torsion"
+    ).multiplier
+    np.testing.assert_allclose(
+        fixed.stresses[:, 0], -multiplier / np.linalg.norm(multiplier), atol=1e-9
     )
+    (form,) = fixed.stress_forms()
+    np.testing.assert_allclose(form, form.T, atol=1e-12)
+    assert _inertia(form) == circle.inertia == (n - winding - 3, winding - 3, 1)
 
 
-def test_rigidity_svd_finds_mechanisms_for_unit_constraints() -> None:
-    hinges = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ]
+def test_samples_at_extremal_torsion() -> None:
+    """Minima are positive, maxima negative semidefinite with the circle as kernel."""
+
+    for name, n, inertia in (
+        ("principal_k9_minimum", 9, (3, 0, 1)),
+        ("principal_k7_minimum", 7, (1, 0, 1)),
+        ("mobius_k9_oriented", 9, (0, 3, 1)),
+    ):
+        ring = load_sample(name)
+        result = ring.mobility(fixed_torsion=True)
+        assert (result.degrees_of_freedom, result.self_stresses) == (n - 5, 1)
+        assert _inertia(result.stress_forms()[0], tol=1e-6) == inertia
+
+
+def test_fixed_torsion_fibre_of_the_principal_ring_is_a_circle() -> None:
+    """``N - 5`` motions, but only the stress-form kernel moves the ring."""
+
+    ring = load_sample("principal_k9_minimum")
+    result = ring.mobility(fixed_torsion=True)
+    eigenvalues, vectors = np.linalg.eigh(result.stress_forms()[0])
+    order = np.argsort(np.abs(eigenvalues))
+    options = {"sign": ring.sign, "torsion_angle": ring.torsion_angle, "step": 0.05}
+
+    along = follow(
+        ring.binormals, result.motions @ vectors[:, order[0]], **options, steps=30
     )
-    analysis = rigidity_svd(hinges, _unit_only_config())
+    assert along.shape == (31, ring.n + 1, 3)
+    np.testing.assert_array_equal(along[0], ring.binormals)
+    assert np.linalg.norm(along[-1] - along[0]) > 1.0
+    for binormals in along[::5]:
+        assert result.constraints.residual(binormals) < 1e-12
+        assert stationarity(binormals, sign=ring.sign).residual < 1e-6
 
-    assert analysis.n_constraints == 2
-    assert analysis.n_variables == 9
-    assert analysis.rank == 2
-    assert analysis.nullity == 7
-    assert analysis.self_stress_count == 0
-    assert np.linalg.norm(analysis.jacobian @ analysis.mechanism_basis) < 1e-10
-
-
-def test_scalar_alignment_rank_zero_row_creates_self_stress() -> None:
-    hinges = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0],
-        ]
+    across = follow(
+        ring.binormals, result.motions @ vectors[:, order[-1]], **options, steps=30
     )
-    config = ConstraintConfig(
-        closure=False,
-        alignment=True,
-        full_alignment=False,
-        oriented=True,
-        constant_torsion=False,
-    )
-
-    analysis = rigidity_svd(hinges, config)
-
-    assert analysis.n_constraints == 3
-    assert analysis.rank == 2
-    assert analysis.self_stress_count == 1
-    assert (
-        np.linalg.norm(analysis.jacobian.T @ analysis.self_stress_basis)
-        < analysis.tolerance
-    )
+    assert np.max(np.linalg.norm(across - ring.binormals, axis=(1, 2))) < 1e-2
 
 
-def test_calladine_summary_matches_raw_count() -> None:
-    hinges = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ]
-    )
-    summary = calladine_summary(
-        hinges,
-        _unit_only_config(),
-        subtract_rigid=False,
-    )
-    alias = pellegrino_calladine_analysis(
-        hinges,
-        _unit_only_config(),
-        subtract_rigid=False,
-    )
-
-    assert summary.calladine_index == summary.expected_index
-    assert summary.mechanisms - summary.self_stresses == (
-        summary.n_variables - summary.n_constraints
-    )
-    assert alias.calladine_index == summary.calladine_index
+@pytest.mark.parametrize("sign", [1, -1])
+def test_follow_keeps_generic_rings_closed(sign: int) -> None:
+    ring = Kaleidocycle.random(10, sign=sign, seed=2)
+    result = ring.mobility()
+    frames = follow(ring.binormals, result.motions[:, 0], sign=sign, steps=20)
+    assert frames.shape == (21, 11, 3)
+    constraints = Constraints(sign)
+    assert max(constraints.residual(binormals) for binormals in frames) < 1e-12
+    steps = np.linalg.norm(np.diff(frames, axis=0), axis=(1, 2))
+    np.testing.assert_allclose(steps, 1e-2, rtol=0.1)
 
 
-def test_stress_hessian_for_unit_norm_constraint() -> None:
-    hinges = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ]
-    )
-    hessian = stress_hessian(
-        hinges,
-        _unit_only_config(),
-        stress=np.array([1.0, 0.0]),
-        eps=1e-5,
-    )
-
-    expected_diag = np.array([2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    np.testing.assert_allclose(np.diag(hessian), expected_diag, atol=1e-4)
-    off_diag = hessian - np.diag(np.diag(hessian))
-    assert np.linalg.norm(off_diag) < 1e-6
-
-
-def test_connelly_second_order_test_accepts_explicit_stress_and_direction() -> None:
-    hinges = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ]
-    )
-    tangent = np.zeros(hinges.size)
-    tangent[1] = 1.0
-
-    result = connelly_second_order_test(
-        hinges,
-        _unit_only_config(),
-        stress=np.array([1.0, 0.0]),
-        tangent_basis=tangent,
-        eps=1e-5,
-    )
-
-    assert result.quadratic_form.shape == (1, 1)
-    assert result.eigenvalues[0] > 1.0
-    assert result.positive_definite
-
-
-def test_trace_finite_motion_stays_on_constraint_manifold() -> None:
-    hinges = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ]
-    )
-    config = _unit_only_config()
-
-    frames = trace_finite_motion(
-        hinges,
-        config,
-        direction_index=0,
-        step_size=1e-3,
-        n_steps=4,
-        bidirectional=False,
-        subtract_rigid=False,
-        correction_tol=1e-10,
-    )
-
-    assert frames.ndim == 3
-    assert frames.shape[1:] == hinges.shape
-    assert frames.shape[0] >= 2
-    for frame in frames:
-        assert np.linalg.norm(constraint_residual_vector(frame, config)) < 1e-8
+def test_tolerance_decides_the_rank() -> None:
+    ring = load_sample("mobius_k9_oriented")
+    angle = ring.torsion_angle
+    assert mobility(ring.binormals, sign=1, torsion_angle=angle).self_stresses == 1
+    strict = mobility(ring.binormals, sign=1, torsion_angle=angle, tol=1e-12)
+    assert strict.self_stresses == 0
+    assert strict.tolerance == 1e-12
+    assert strict.singular_values[-1] > 1e-12

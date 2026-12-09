@@ -43,20 +43,20 @@ The state variable is the Cayley curvature
 kappa[n] = 2 tan(phi[n] / 2),
 ```
 
-with the twisted boundary condition `x[n + N] = sign x[n]`. Under **Flow
-family**, **Positive mKdV hierarchy** uses the same semi-discrete flows as
-`src/kaleidocycle/integrable.py`:
+with the twisted boundary condition `x[n + N] = sign x[n]`. A flow is named
+by one integer `j ≠ 0`, as `flow=j` in `src/kaleidocycle/integrable.py`, and
+**Flow X(j)** selects it. The mKdV hierarchy `X(1), …, X(N)` uses the same
+semi-discrete flows as the Python package:
 
-- `X(1)` and `X(2)` use the explicit local formulae;
+- `X(1)` and `X(2)` use the explicit local formulae; and
 - every higher `X(j)` is generated from the exact gradient of the logarithmic
-  twisted-Floquet Hamiltonian and the common Poisson operator; and
-- the order control runs from 1 through the finite Cayley–Hamilton bound `N`.
+  twisted-Floquet Hamiltonian and the common Poisson operator, up to the
+  finite Cayley–Hamilton bound `N`.
 
-For an anti-oriented ring, choose **Negative sine–Gordon hierarchy** under
-**Flow family** and select an order from 1 to `N`. Order 1, displayed as
-`X(−1)`, is the semi-discrete sine–Gordon flow. Order 2, displayed as `X(−2)`, matches
-`flow="negative2"` in Python. **Single step**, **Run flow** and **Reverse**
-use the selected field.
+The negative hierarchy `X(−1), …, X(−N)` exists on anti-oriented rings only,
+and its entries are disabled on an oriented one. `X(−1)` is the semi-discrete
+sine–Gordon flow. **Single step**, **Run flow** and **Reverse** use the
+selected field, and `[` and `]` step through the available `j`.
 
 **Animation rate** ranges from 1/128× to 32×. At 1×, playback requests 0.55
 units of flow time per second. Faster settings take several integration
@@ -135,41 +135,51 @@ seen on the circles with `j = 1`. These are numerical observations.
 The Model lab builds exact configurations in the browser (`families.js`), with
 no optimisation:
 
-- **Critical circle.** The Jacobi elliptic family
-  `kappa[n] = A cn(omega + n delta; k)` with `delta = 2 K(k) m / N`. For
-  `3 ≤ m < N/2` the studio evaluates the closing angle `Theta(k)` of the frame
-  monodromy in closed form, as a sum of `N` arctangents in
-  `kappa[n] kappa[n+1]` with no frame transport or unwrapping. It decreases
-  from 0 to `−m pi`, and the studio solves `Theta(k) = −2 pi j`
-  for each closing index `j = 1, …, ⌊(m − 1)/2⌋`. For `m = N/2` it uses the
-  right-angle circles `k = sin(2 pi j / N)`, `1 ≤ j < N/4`. The information line
-  shows `k`, `mu`, `sigma = (−1)^m` and the torsion Hessian inertia
-  `(N − m − 3, m − 3, 1)`: `m = 3` is the minimum (**Principal family**),
-  `m = N − 3` the maximum, and everything in between is a saddle. **Mirror dual**
-  gives `mu* = pi − mu` and winding `N − m`. With six hinges the right-angle
-  circle is the whole anti-oriented configuration space: such a ring closes
-  only at `mu = pi/2`, and the torsion slider says so.
+- **Critical circle.** The circle `Γ(m, j)` of the Jacobi elliptic family
+  `kappa[n] = A cn(omega + n delta; k)` with `delta = 2 K(k) m / N`, for a
+  winding `3 ≤ m ≤ N − 3` and a closing index `j`. For `m < N/2` the studio
+  evaluates the closing angle `Theta(k)` of the frame monodromy in closed
+  form, as a sum of `N` arctangents in `kappa[n] kappa[n+1]` with no frame
+  transport or unwrapping. It decreases from 0 to `−m pi`, and the studio
+  solves `Theta(k) = −2 pi j` for each `j = 1, …, ⌊(m − 1)/2⌋`. For `m = N/2`
+  it uses the right-angle circles `k = sin(2 pi j / N)`, `1 ≤ j < N/4`. A
+  winding `m > N/2` gives the mirror image of `Γ(N − m, j)`, with the same
+  modulus and torsion `pi − mu`. The information line shows `k`, `mu`,
+  `sigma = (−1)^m` and the torsion Hessian inertia `(N − m − 3, m − 3, 1)`:
+  `m = 3` is the minimum (**Principal family**), `m = N − 3` the maximum, and
+  everything in between is a saddle. With six hinges the right-angle circle
+  is the whole anti-oriented configuration space: such a ring closes only at
+  `mu = pi/2`, and the torsion slider says so.
 - **Torus knot.** The explicit oriented ring with `N = 3M` hinges and
   `M`-fold symmetry. Its centre line is the `(turns, M)` torus knot and its
   self-linking `M · turns` grows quadratically with `N`.
   **Motion → Appearance → Ribbon half-width** also shows a conservative
   half-width that leaves clearance between strands of the generated knot.
 
-The **Phase on the critical circle** slider moves `omega` over one period `4K`.
-This traverses the critical circle exactly. The first mKdV flow `X(1)` moves
+The phase on a critical circle is measured in turns `t ∈ [0, 1)`, the
+fraction of the period `4K`, so that `omega = 4K t`; the readout shows
+`ω = t · 4K`. The **Phase on the critical circle** slider moves `t` over one
+turn and so traverses the circle exactly. The mirror image of `Γ(m, j)` at
+phase `t` is `Γ(N − m, j)` at phase `−t`. The first mKdV flow `X(1)` moves
 along the same circle, up to time reparametrisation. The JavaScript elliptic
 functions use the AGM and the descending Landen transformation. Its closing
 moduli agree with `src/kaleidocycle/elliptic.py` to about `1e-15`: up to
 `N = 60` both are within `2e-15` of roots computed with 50 digits.
 
-The selected example, the closing index and the mirror setting are recorded in the
-URL hash (`#sample=…`, `#critical=N,m,j&phase=…`, `#knot=M,turns`, optionally
-`&mirror=1`), so **Copy link** (⧉) reproduces the current model. An example
-that has moved along its critical circle adds `&phase=…` as well. An edited
-pose has no link of its own: the link then opens the starting model, and a
-dropped file has none, so use **Export JSON** for those. A link that names a
-model outside the Model lab is refused with a message, and the model on screen
-stays.
+The current model is recorded in the URL hash, so **Copy link** (⧉)
+reproduces it:
+
+| Model | Hash |
+| --- | --- |
+| Critical circle | `#circle=N,m,j&phase=t` |
+| Torus knot | `#knot=M,turns`, with `&mirror=1` for its mirror |
+| Example | `#sample=key`, with `&mirror=1` for its mirror and `&phase=t` once it has moved along its critical circle |
+
+The phase `t` is in turns, to four decimals. A mirrored circle is the circle
+with winding `N − m`, so it needs no flag. An edited pose has no link of its
+own: the link then opens the starting model, and a dropped file has none, so
+use **Export JSON** for those. A link that names a model outside the Model lab
+is refused with a message, and the model on screen stays.
 
 ## Shape optimisation
 
@@ -183,8 +193,8 @@ to stay in the current motion fibre, or **Bending with variable μ** to search
 the closed design space. In the latter mode the exact energy law E₁(μ) is
 displayed for anti-oriented K7 and K8. Starting from **Generic K8** moves the
 ring towards the principal circle; starting from its mirror selects the other
-minimising circle. The quadratic bending energy Σφ² and second Hamiltonian E₂
-use fixed torsion. **Torsion μ** varies the common angle in radians. Each step preserves ring
+minimising circle. The second Hamiltonian E₂ uses fixed torsion. **Torsion μ**
+varies the common angle in radians. Each step preserves ring
 closure and the frame boundary condition for the selected orientation.
 The search is local. A stationary starting shape can finish at step zero.
 A run ends as **Stationary** when the constrained gradient vanishes within
@@ -257,8 +267,8 @@ Choose a tool from **Analysis view** to work with the current model. All views r
   it starts with one extra hinge. Inspect the total torsion, curvature profile
   or centre-line error. **Choose another branch** lets you enter a winding,
   closing index and initial hinge count for any model.
-- **Commuting flows.** Compose X(1) with X(2), or with sine–Gordon
-  on an anti-oriented ring, in both orders from one pose. The readout gives the
+- **Commuting flows.** Compose X(1) with X(2), or with the sine–Gordon flow
+  X(−1) on an anti-oriented ring, in both orders from one pose. The readout gives the
   curvature endpoint discrepancy, field speeds, the component transverse to
   X(1), the drift of the third spectral integral and the bending-energy bound
   on the angular margin to a fold. **Flow constants** lists, for the current
@@ -310,7 +320,7 @@ spin. This only affects the display; exported JSON is unchanged.
 The view tools reset the camera (`V`), toggle turntable rotation (`A`), save a
 PNG, record a WebM/MP4 clip of the canvas, copy a link, and list the keyboard
 shortcuts (`?`). `Space` runs or pauses the flow, `.` takes a single step, `B`
-reverses it, `[`/`]` change the hierarchy order, `R` resets the shape, and
+reverses it, `[`/`]` select the previous or next flow `X(j)`, `R` resets the shape, and
 `P` switches between the printable links and the last geometric view.
 
 ## 3D-printable links
@@ -396,7 +406,18 @@ radian on either side of the ring's torsion, stays at least 0.08 rad from 0 and
 
 After editing, **Use as initial** makes the current shape the reset state.
 **Export JSON** writes the constrained configuration in the package's usual
-`hinges`, `tangents` and `curve` format.
+`hinges`, `tangents` and `curve` format. A pose reached by a flow away from a
+critical circle is saved as `<name>_flow` with `flowed_from` and `flow_times`
+in its metadata: the total time of each flow `X(j)` used, keyed by `j` in
+decimal, for example `{"1": 0.62, "3": -0.05, "-2": 0.1}`. The flows commute,
+so these totals determine the pose: integrating each of them for its time
+with `integrate_curvature_flow(…, flow=int(j))` in Python, in any order,
+gives the same curvatures. On a critical circle a flow only moves the phase,
+which is recorded instead in `family_parameters`:
+`{"family": "cn", "N", "m", "j", "k", "phase", "phase_period"}`, with the
+winding `m` of the circle displayed (`m > N/2` for a mirror circle) and the
+Jacobi phase `phase = 4K t` in `[0, phase_period)`. An edited or optimised
+pose is saved as `<name>_edited`.
 
 ## Built-in data
 
@@ -452,23 +473,31 @@ anti-oriented K15 from `ExplicitConstructionWithTheta.ipynb` (`N = 15`,
 the `m = 5` cn family, an all-phase `(2,5)` torus knot. Its canonical sample is
 `explicit_k15_knotted.json`; the generating theta parameters are recorded in
 `metadata.theta_parameters`. Reconstruct it with
-`generate_theta_binormals(v, z, r, y, N, t=t, gamma=gamma)` and
-`Kaleidocycle(hinges=binormals, oriented=False)`; using the binormals directly
-preserves the frame at the zero-curvature vertices of this initial state.
+`kaleidocycle.theta.theta_binormals(v, z, r, y, N, t)` and
+`Kaleidocycle(binormals, -1)`; using the binormals directly preserves the
+frame at the zero-curvature vertices of this initial state.
 
 With a server running from the repository root, the browser loads
 `data/kaleidocycles/catalog.json` and its JSON entries directly. Direct-file
 mode cannot fetch neighbouring JSON under browser security rules, so it uses
 `sample-fallback.js`, a generated mirror of exactly the same files.
 
-Notebook code can load or promote a shared sample with:
+Notebook code reads a shared sample with `Kaleidocycle.sample(name)`, for
+example `Kaleidocycle.sample("generic_k15_noncritical")`, and promotes a
+result to the catalogue with `export_sample`:
 
 ```python
-from kaleidocycle import export_sample, load_sample
+from kaleidocycle import Kaleidocycle, export_sample
 
-cycle = load_sample("generic_k15_noncritical")
-export_sample(cycle, "my_named_sample", metadata={"kind": "generic"},
-              comment=r"The boundary condition is $B_{n+15}=-B_n$.")
+ring = Kaleidocycle.random(
+    15,
+    sign=-1,
+    seed=3,
+    name="my_named_sample",
+    comment=r"The anti-periodic hinges obey $B_{n+15}=-B_n$.",
+    metadata={"kind": "generic"},
+)
+export_sample(ring)
 ```
 
 **Edit example comment** edits the notes for the loaded example. **Export JSON**
@@ -486,9 +515,25 @@ python scripts/build_web_samples.py
 
 ## Files
 
-- `index.html` — British-English interface and responsive styling.
-- `viewer.js` — three.js rendering, camera gestures, picking and UI wiring.
-  The scene is drawn when something changes, not in every frame.
+- `index.html` — the British-English interface; `studio.css` — its responsive
+  styling.
+- `studio-*.js` — the Studio itself, plain scripts that share the namespace
+  `window.KaleidocycleStudio` and load in this order:
+  - `studio-session.js` — the namespace, the controls, the state of the
+    session and the loading of a model;
+  - `studio-scene.js` — three.js rendering, the camera and pointer gestures,
+    picking and the rigid display alignment; the scene is drawn when
+    something changes, not in every frame;
+  - `studio-print.js` — the printable-link preview and its contact check;
+  - `studio-analysis.js` — the plots, diagnostics and **Analysis view** tools;
+  - `studio-flow.js` — the flow `X(j)`, playback and the phase on a critical
+    circle;
+  - `studio-sources.js` — examples, the Model lab and mirror duality;
+  - `studio-permalink.js` — the URL hash;
+  - `studio-io.js` — files, export, capture and recording;
+  - `studio-main.js` — keyboard shortcuts, tabs and the animation loop.
+- `studio-format.js` — vector helpers and number formats shared by the Studio
+  and the labs (`window.KaleidocycleFormat`).
 - `optimizer-ui.js` — optimisation controls and objective history.
 - `example-library.js` — topic and family navigation, catalogue search and centre-line previews.
 - `sim.js` — server-independent curvature model, constraints, flows,
@@ -501,6 +546,8 @@ python scripts/build_web_samples.py
   constants of a critical ring, the closing defect and the vector area.
 - `hessian-lab.js`, `axial-lab.js`, `census-lab.js`, `continuum-lab.js`,
   `fibre-lab.js` — the tools of **Analysis view**.
+- `configuration-chart.js`, `configuration-orbits.js`,
+  `configuration-overlay.js` — the **Configuration space** diagram.
 - `printmodel.js` — printable twisted-plate links, pins and captive rings (the
   geometry of `cad.py` on manifold-3d), link placement along the ring,
   contact check, and STL and 3MF writers.

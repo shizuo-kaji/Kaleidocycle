@@ -1,9 +1,10 @@
-"""A transverse self-crossing under the first semi-discrete mKdV flow.
+"""A transverse self-crossing under the first semi-discrete mKdV flow ``X^(1)``.
 
 The stored K12 example is anti-oriented, with torsion angle 6/5 radians.
 Time zero denotes the certified contact. Numerical trajectories are separate
 from the interval existence proof in :mod:`kaleidocycle.collision_certificate`.
-Writhe here uses the standard Gauss normalisation (a crossing jumps by two).
+The writhe is the Gauss writhe (it jumps by two at a crossing) and the
+self-linking is ``SL = Tw + Wr``.
 """
 
 from __future__ import annotations
@@ -17,12 +18,13 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.integrate import solve_ivp
 
+from .geometry import writhe
 from .integrable import (
     FramedPolygon,
     cayley_curvatures,
     first_hamiltonian,
+    hierarchy_field,
     lifted_velocities,
-    mkdv1_field,
     reconstruct_framed_polygon,
 )
 from .samples import bundled_data_directory
@@ -45,16 +47,16 @@ def doubled_planar_binormals(directions: ArrayLike) -> FloatArray:
         raise ValueError("the planar sides must form a closed polygon")
     normal = np.array([0.0, 0.0, 1.0])
     signs = (-1.0) ** np.arange(len(planar))
-    hinges = np.empty((2 * len(planar) + 1, 3))
-    hinges[:-1:2] = signs[:, None] * normal
+    binormals = np.empty((2 * len(planar) + 1, 3))
+    binormals[:-1:2] = signs[:, None] * normal
     directions_3d = np.column_stack((planar, np.zeros(len(planar))))
-    hinges[1::2] = signs[:, None] * np.cross(directions_3d, normal)
-    hinges[-1] = -signs[-1] * normal
-    return hinges
+    binormals[1::2] = signs[:, None] * np.cross(directions_3d, normal)
+    binormals[-1] = -signs[-1] * normal
+    return binormals
 
 
 def planar_crossing_binormals() -> FloatArray:
-    """Hinges of the analytic K10 transverse first-flow contact at time zero.
+    """Binormals of the analytic K10 transverse contact of ``X^(1)`` at time zero.
 
     Each of the five directed sides of a planar polygon is split in two.
     The binormals alternate between its plane and its normal. The resulting
@@ -70,9 +72,7 @@ def load_crossing_data(path: str | Path | None = None) -> dict[str, Any]:
     """Read the exact decimal centre, parameters and certificate matrix."""
     if path is None:
         path = (
-            bundled_data_directory()
-            / "counterexamples"
-            / "mkdv_self_crossing_k12.json"
+            bundled_data_directory() / "counterexamples" / "mkdv_self_crossing_k12.json"
         )
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -132,29 +132,14 @@ def segment_separations(vertices: ArrayLike) -> list[tuple[float, int, int]]:
 
 
 def gauss_writhe(vertices: ArrayLike, *, contact_tolerance: float = 1e-10) -> float:
-    """Gauss writhe; return NaN at a contact instead of a spurious branch value.
+    """The Gauss writhe of a closed polygon, or NaN at a contact.
 
-    Each unordered edge pair contributes its oriented spherical quadrilateral
-    area divided by 2*pi. This is the conventional writhe, unlike the historical
-    pi-normalised ``geometry.writhe`` API. The terminal vertex is repeated.
+    Away from contacts this is :func:`~kaleidocycle.geometry.writhe`; at a
+    contact the writhe jumps by two and has no value.
     """
-    points = np.asarray(vertices, dtype=float)
-    pairs = segment_separations(points)
-    if min(item[0] for item in pairs) <= contact_tolerance:
+    if min(item[0] for item in segment_separations(vertices)) <= contact_tolerance:
         return float("nan")
-
-    def solid_angle(a: FloatArray, b: FloatArray, c: FloatArray) -> float:
-        a, b, c = (v / np.linalg.norm(v) for v in (a, b, c))
-        return float(2 * np.arctan2(a @ np.cross(b, c), 1 + a @ b + b @ c + c @ a))
-
-    total = 0.0
-    for _, i, j in pairs:
-        a, b = points[i] - points[j], points[i + 1] - points[j]
-        c, d = points[i + 1] - points[j + 1], points[i] - points[j + 1]
-        angle = solid_angle(a, b, c) + solid_angle(a, c, d)
-        angle = (angle + 2 * np.pi) % (4 * np.pi) - 2 * np.pi
-        total -= angle / (2 * np.pi)
-    return float(total)
+    return writhe(vertices)
 
 
 def crossing_velocity(configuration: FramedPolygon | None = None) -> float:
@@ -163,7 +148,7 @@ def crossing_velocity(configuration: FramedPolygon | None = None) -> float:
     data = load_crossing_data()
     i, j = data["edges"]
     u, v = np.asarray(data["center"][-2:], dtype=float)
-    velocity, _ = lifted_velocities(configuration, flow="mkdv1")
+    velocity, _ = lifted_velocities(configuration, flow=1)
     relative = (
         (1 - u) * velocity[i]
         + u * velocity[i + 1]
@@ -184,7 +169,7 @@ class CrossingEvolution:
     min_distance: FloatArray
     pair_distance: FloatArray
     writhe: FloatArray
-    linking: FloatArray
+    self_linking: FloatArray
     closure: FloatArray
     monodromy: FloatArray
     energy: FloatArray
@@ -214,7 +199,7 @@ def sample_crossing(times: ArrayLike | None = None) -> CrossingEvolution:
         sample_times = times[mask]
         endpoint = sample_times[np.argmax(np.abs(sample_times))]
         solution = solve_ivp(
-            lambda _, y: mkdv1_field(y, sign=contact.sign),
+            lambda _, y: hierarchy_field(y, 1, sign=contact.sign),
             (0, float(endpoint)),
             contact.curvatures,
             method="DOP853",

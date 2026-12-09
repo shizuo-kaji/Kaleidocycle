@@ -5,32 +5,23 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from kaleidocycle.energies import bending_energy
 from kaleidocycle.integrable import (
     cayley_curvatures,
-    critical_multiplier,
-    critical_torsion_cosine,
     curvature_angles,
-    curvature_flow,
     curvature_weights,
     first_hamiltonian,
     framed_polygon_from_binormals,
+    hierarchy_field,
     hierarchy_hamiltonian_gradients,
     hierarchy_hamiltonians,
     hierarchy_orbit_jacobian,
     integrate_curvature_flow,
     lift_coefficients,
     lifted_velocities,
-    mkdv1_field,
-    mkdv2_field,
-    mkdv_hierarchy_field,
-    negative_hierarchy_field,
     negative_hierarchy_hamiltonians,
     poisson_operator,
-    qrt_invariant,
     reconstruct_framed_polygon,
     second_hamiltonian,
-    sine_gordon_field,
     sine_gordon_potential,
     spectral_curve_diagnostics,
     spectral_integral_gradients,
@@ -38,6 +29,7 @@ from kaleidocycle.integrable import (
     twisted_shift,
     twisted_trace_polynomial,
 )
+from kaleidocycle.stationary import Stationary
 
 
 @pytest.fixture
@@ -128,9 +120,12 @@ def test_curvature_coordinate_round_trip() -> None:
     )
 
 
-def test_one_dimensional_bending_energy_is_first_hamiltonian() -> None:
+def test_bending_energy_is_first_hamiltonian() -> None:
+    # The Bobenko--Suris bending energy sum(log 2 - log(1 + cos(phi))).
     curvatures = np.array([0.2, -0.7, 1.1, 0.4, -0.3])
-    assert bending_energy(curvatures) == pytest.approx(first_hamiltonian(curvatures))
+    angles = curvature_angles(curvatures)
+    bending = np.sum(np.log(2.0) - np.log1p(np.cos(angles)))
+    assert first_hamiltonian(curvatures) == pytest.approx(bending)
 
 
 def test_reconstruction_satisfies_local_frenet_relations() -> None:
@@ -177,11 +172,11 @@ def test_mkdv_fields_are_hamiltonian(sign: int) -> None:
 
     np.testing.assert_allclose(
         poisson_operator(kappa, grad_e1, sign=sign),
-        mkdv1_field(kappa, sign=sign),
+        hierarchy_field(kappa, 1, sign=sign),
     )
     np.testing.assert_allclose(
         poisson_operator(kappa, grad_e2, sign=sign),
-        mkdv2_field(kappa, sign=sign),
+        hierarchy_field(kappa, 2, sign=sign),
     )
 
 
@@ -218,6 +213,7 @@ def test_hierarchy_extends_existing_flows_and_hamiltonians(sign: int) -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
     integrals = spectral_integrals(kappa, 5, sign=sign)
     hamiltonians = hierarchy_hamiltonians(kappa, 5, sign=sign)
+    gradients = hierarchy_hamiltonian_gradients(kappa, 5, sign=sign)
 
     assert hamiltonians[0] == pytest.approx(first_hamiltonian(kappa))
     assert hamiltonians[1] == pytest.approx(second_hamiltonian(kappa, sign=sign))
@@ -226,14 +222,12 @@ def test_hierarchy_extends_existing_flows_and_hamiltonians(sign: int) -> None:
     assert hamiltonians[4] == pytest.approx(
         integrals[4] + 4.0 * integrals[2] + 6.0 * integrals[0]
     )
-    np.testing.assert_allclose(
-        mkdv_hierarchy_field(kappa, 1, sign=sign),
-        mkdv1_field(kappa, sign=sign),
-    )
-    np.testing.assert_allclose(
-        mkdv_hierarchy_field(kappa, 2, sign=sign),
-        mkdv2_field(kappa, sign=sign),
-    )
+    for order in range(1, 6):
+        np.testing.assert_allclose(
+            hierarchy_field(kappa, order, sign=sign),
+            poisson_operator(kappa, gradients[order - 1], sign=sign),
+            atol=1e-14,
+        )
 
 
 @pytest.mark.parametrize("sign", [1, -1])
@@ -241,7 +235,7 @@ def test_hierarchy_hamiltonians_are_in_involution(sign: int) -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
     gradients = hierarchy_hamiltonian_gradients(kappa, 5, sign=sign)
     fields = np.array(
-        [mkdv_hierarchy_field(kappa, order, sign=sign) for order in range(1, 6)]
+        [hierarchy_field(kappa, order, sign=sign) for order in range(1, 6)]
     )
 
     np.testing.assert_allclose(gradients @ fields.T, 0.0, atol=6e-14)
@@ -255,7 +249,7 @@ def test_hierarchy_orbit_jacobian_reaches_cayley_hamilton_bound() -> None:
     for order in range(1, 11):
         np.testing.assert_allclose(
             jacobian[:, order - 1],
-            mkdv_hierarchy_field(kappa, order, sign=-1),
+            hierarchy_field(kappa, order, sign=-1),
         )
     normalised = jacobian / np.linalg.norm(jacobian, axis=0)
     assert np.linalg.matrix_rank(normalised, tol=1e-10) == 5
@@ -313,6 +307,35 @@ def test_closed_k15_flow_rank_matches_spectral_prym_dimension(
     assert spectral.minimum_root_separation > 1e-2
 
 
+@pytest.mark.parametrize("n_hinges", [15, 21, 30, 48])
+def test_spectral_factor_is_found_on_larger_closed_rings(n_hinges: int) -> None:
+    from kaleidocycle.elliptic import principal_family
+
+    family = principal_family(n_hinges)
+    kappa = family.curvatures(0.3)
+    spectral = spectral_curve_diagnostics(
+        kappa, sign=family.sign, torsion_angle=family.torsion_angle
+    )
+
+    assert spectral.arithmetic_genus == n_hinges - 1
+    assert spectral.geometric_genus == n_hinges - 5
+    # The quotient is reciprocal and reproduces the branch polynomial.
+    quotient = spectral.normalised_branch_coefficients
+    np.testing.assert_array_equal(quotient, quotient[::-1])
+    factor = np.poly1d([1.0, -2.0 * family.torsion_cosine, 1.0]) ** 4
+    product = np.polymul(quotient, factor.coeffs)
+    branch = spectral.branch_coefficients
+    assert np.linalg.norm(product - branch) < 1e-6 * np.linalg.norm(branch)
+
+    # A chain that fails to close by 1e-6 does not have the factor.
+    open_chain = kappa + 1e-6 * np.sin(np.arange(float(n_hinges)))
+    if n_hinges <= 21:
+        with pytest.raises(ValueError, match="spectral factor is not present"):
+            spectral_curve_diagnostics(
+                open_chain, sign=family.sign, torsion_angle=family.torsion_angle
+            )
+
+
 def test_twisted_trace_polynomial_has_expected_reciprocity() -> None:
     kappa = np.array([-1.2, 0.4, 1.1, -0.7, 0.2, 1.5, -0.9, 0.8, -0.3, 0.6])
 
@@ -330,8 +353,8 @@ def test_third_hierarchy_field_matches_local_recursion_formula(sign: int) -> Non
     weight = 1.0 + z**2
     k1 = weight * (twisted_shift(z, 1, sign=sign) - twisted_shift(z, -1, sign=sign))
     k2 = weight * (
-        twisted_shift(weight, 1) * (z + twisted_shift(z, 2, sign=sign))
-        - twisted_shift(weight, -1) * (twisted_shift(z, -2, sign=sign) + z)
+        twisted_shift(weight, 1, sign=1) * (z + twisted_shift(z, 2, sign=sign))
+        - twisted_shift(weight, -1, sign=1) * (twisted_shift(z, -2, sign=sign) + z)
     )
     z_m1 = twisted_shift(z, -1, sign=sign)
     z_m2 = twisted_shift(z, -2, sign=sign)
@@ -350,16 +373,16 @@ def test_third_hierarchy_field_matches_local_recursion_formula(sign: int) -> Non
     )
 
     np.testing.assert_allclose(
-        mkdv_hierarchy_field(kappa, 3, sign=sign), expected, atol=2e-14
+        hierarchy_field(kappa, 3, sign=sign), expected, atol=2e-14
     )
 
 
 @pytest.mark.parametrize("sign", [1, -1])
-@pytest.mark.parametrize("field", [mkdv1_field, mkdv2_field])
-def test_mkdv_fields_preserve_both_hamiltonians(sign: int, field) -> None:
+@pytest.mark.parametrize("flow", [1, 2])
+def test_mkdv_fields_preserve_both_hamiltonians(sign: int, flow: int) -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
     d = curvature_weights(kappa)
-    velocity = field(kappa, sign=sign)
+    velocity = hierarchy_field(kappa, flow, sign=sign)
     grad_e1 = kappa / (2.0 * d)
     grad_e2 = 0.5 * (
         twisted_shift(kappa, -1, sign=sign) + twisted_shift(kappa, 1, sign=sign)
@@ -371,11 +394,11 @@ def test_mkdv_fields_preserve_both_hamiltonians(sign: int, field) -> None:
 
 def test_sine_gordon_potential_and_conservation() -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
-    u = sine_gordon_potential(kappa)
+    u = sine_gordon_potential(kappa, sign=-1)
     phi = curvature_angles(kappa)
     np.testing.assert_allclose(twisted_shift(u, -1, sign=-1) - u, phi, atol=1e-14)
 
-    velocity = sine_gordon_field(kappa, 0.9)
+    velocity = hierarchy_field(kappa, -1, sign=-1, torsion_angle=0.9)
     d = curvature_weights(kappa)
     grad_e1 = kappa / (2.0 * d)
     grad_e2 = 0.5 * (
@@ -388,24 +411,24 @@ def test_sine_gordon_potential_and_conservation() -> None:
 @pytest.mark.parametrize("mu", [0.9, 1e-9])
 def test_first_negative_and_sine_gordon_field_and_lift(mu: float) -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
-    u = sine_gordon_potential(kappa)
+    u = sine_gordon_potential(kappa, sign=-1)
     cosine, sine = np.cos(u), np.sin(u)
     alpha = np.sin(mu) ** 2 / (1 + np.cos(mu))
-    field = -alpha * curvature_weights(kappa) * (
-        sine + twisted_shift(sine, -1, sign=-1)
+    field = (
+        -alpha * curvature_weights(kappa) * (sine + twisted_shift(sine, -1, sign=-1))
     )
     vertex = np.column_stack((cosine, sine, np.zeros_like(u)))
     angular = -np.column_stack((np.sin(mu) * cosine, np.sin(mu) * sine, alpha * sine))
 
     np.testing.assert_allclose(
-        negative_hierarchy_field(kappa, 1, mu), field, rtol=1e-13, atol=0
+        hierarchy_field(kappa, -1, sign=-1, torsion_angle=mu),
+        field,
+        rtol=1e-13,
+        atol=0,
     )
-    for flow in ("negative1", "sine-gordon"):
-        velocity = curvature_flow(flow, sign=-1, torsion_angle=mu)(0, kappa)
-        lift = lift_coefficients(kappa, mu, sign=-1, flow=flow)
-        np.testing.assert_allclose(velocity, field, rtol=1e-13, atol=0)
-        np.testing.assert_allclose(lift.vertex, vertex, rtol=1e-13, atol=0)
-        np.testing.assert_allclose(lift.angular, angular, rtol=1e-13, atol=0)
+    lift = lift_coefficients(kappa, mu, sign=-1, flow=-1)
+    np.testing.assert_allclose(lift.vertex, vertex, rtol=1e-13, atol=0)
+    np.testing.assert_allclose(lift.angular, angular, rtol=1e-13, atol=0)
 
 
 @pytest.mark.parametrize("size", [6, 7])
@@ -426,37 +449,35 @@ def test_negative_hamiltonians_match_twisted_floquet_germ(size: int) -> None:
     generating = 2 * (1 - np.cos(mu)) * np.arcsin(scalar) / np.sin(eta)
     expected = np.array([np.mean(generating / e**r).real for r in range(5)])
     np.testing.assert_allclose(
-        negative_hierarchy_hamiltonians(kappa, 5, mu), expected, atol=2e-9
+        negative_hierarchy_hamiltonians(kappa, 5, mu, sign=-1), expected, atol=2e-9
     )
     for order in [2, 4]:
+
+        def hamiltonian(values: np.ndarray, order: int = order) -> float:
+            return negative_hierarchy_hamiltonians(values, order, mu, sign=-1)[-1]
+
         step = 1e-5
         grad = np.array(
             [
-                (
-                    negative_hierarchy_hamiltonians(kappa + delta, order, mu)[-1]
-                    - negative_hierarchy_hamiltonians(kappa - delta, order, mu)[-1]
-                )
-                / (2 * step)
+                (hamiltonian(kappa + delta) - hamiltonian(kappa - delta)) / (2 * step)
                 for delta in step * np.eye(size)
             ]
         )
         np.testing.assert_allclose(
-            negative_hierarchy_field(kappa, order, mu),
+            hierarchy_field(kappa, -order, sign=-1, torsion_angle=mu),
             poisson_operator(kappa, grad, sign=-1),
             atol=1e-8,
         )
     with pytest.raises(ValueError, match="sign=-1"):
-        negative_hierarchy_field(kappa, 2, mu, sign=1)
+        hierarchy_field(kappa, -2, sign=1, torsion_angle=mu)
 
 
-@pytest.mark.parametrize(
-    "flow", ["mkdv1", "mkdv2", "mkdv3", "negative1", "negative2", "negative4"]
-)
-def test_lift_coefficients_satisfy_compatibility(flow: str) -> None:
+@pytest.mark.parametrize("flow", [1, 2, 3, -1, -2, -4])
+def test_lift_coefficients_satisfy_compatibility(flow: int) -> None:
     kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
     mu = 0.9
     coefficients = lift_coefficients(kappa, mu, flow=flow, sign=-1)
-    field = curvature_flow(flow, sign=-1, torsion_angle=mu)(0.0, kappa)
+    field = hierarchy_field(kappa, flow, sign=-1, torsion_angle=mu)
     angles = curvature_angles(kappa)
     d = curvature_weights(kappa)
 
@@ -493,7 +514,7 @@ def test_lifted_velocity_has_twisted_terminal_value(
     anti_oriented_binormals: np.ndarray,
 ) -> None:
     polygon = framed_polygon_from_binormals(anti_oriented_binormals)
-    vertex_velocity, binormal_velocity = lifted_velocities(polygon, flow="sine-gordon")
+    vertex_velocity, binormal_velocity = lifted_velocities(polygon, flow=-1)
     np.testing.assert_allclose(vertex_velocity[-1], vertex_velocity[0])
     np.testing.assert_allclose(binormal_velocity[-1], -binormal_velocity[0])
 
@@ -504,31 +525,36 @@ def test_qrt_invariant_for_generated_recurrence() -> None:
     for _ in range(7):
         previous, current = sequence[-2:]
         sequence.append(multiplier * current / (1.0 + current**2 / 4.0) - previous)
-    invariant = qrt_invariant(np.array(sequence), multiplier)
-    np.testing.assert_allclose(invariant[1:], invariant[1], atol=2e-14)
+    # The last value couples the ends of the open sequence; the others agree.
+    invariants = Stationary(np.array(sequence), multiplier, sign=1).invariants
+    np.testing.assert_allclose(invariants[:-1], invariants[0], atol=2e-14)
 
 
 def test_critical_torsion_and_multiplier_formulas(
     anti_oriented_binormals: np.ndarray,
 ) -> None:
     polygon = framed_polygon_from_binormals(anti_oriented_binormals)
-    cosine = critical_torsion_cosine(polygon.curvatures, sign=-1)
-    multiplier = critical_multiplier(polygon.curvatures, cosine, sign=-1)
+    stationary = Stationary.from_curvatures(polygon.curvatures, sign=-1)
+    multiplier = stationary.multiplier
 
-    assert cosine == pytest.approx(np.cos(polygon.torsion_angle), abs=1e-12)
+    assert np.max(np.abs(stationary.residual)) < 1e-6
+    assert np.cos(stationary.torsion_angle) == pytest.approx(
+        np.cos(polygon.torsion_angle), abs=1e-12
+    )
+    assert stationary.axial_advance(polygon.torsion_angle) == pytest.approx(
+        0.0, abs=1e-12
+    )
     assert multiplier == pytest.approx(0.0, abs=1e-12)
     np.testing.assert_allclose(
-        mkdv2_field(polygon.curvatures, sign=-1),
-        multiplier * mkdv1_field(polygon.curvatures, sign=-1),
+        hierarchy_field(polygon.curvatures, 2, sign=-1),
+        multiplier * hierarchy_field(polygon.curvatures, 1, sign=-1),
         atol=2e-7,
     )
 
 
-@pytest.mark.parametrize(
-    "flow", ["mkdv1", "mkdv2", "mkdv3", "sine-gordon", "negative2"]
-)
+@pytest.mark.parametrize("flow", [1, 2, 3, -1, -2])
 def test_numerical_flow_preserves_closed_configuration(
-    anti_oriented_binormals: np.ndarray, flow: str
+    anti_oriented_binormals: np.ndarray, flow: int
 ) -> None:
     initial = framed_polygon_from_binormals(anti_oriented_binormals)
     evolution = integrate_curvature_flow(
@@ -547,8 +573,57 @@ def test_numerical_flow_preserves_closed_configuration(
     assert second_hamiltonian(evolution.curvatures[0], sign=-1) == pytest.approx(
         evolution.second_hamiltonian[0]
     )
-    if flow == "mkdv3":
+    if flow == 3:
         assert np.max(np.ptp(evolution.hierarchy_hamiltonians(3), axis=0)) < 3e-10
     for configuration in evolution.configurations():
         assert np.linalg.norm(configuration.closure_residual) < 2e-9
         assert np.linalg.norm(configuration.monodromy_residual) < 2e-9
+
+
+def test_flow_integrated_backwards_returns_to_its_start(
+    anti_oriented_binormals: np.ndarray,
+) -> None:
+    initial = framed_polygon_from_binormals(anti_oriented_binormals)
+    times = np.linspace(0.0, 0.2, 5)
+    forward = integrate_curvature_flow(
+        initial.curvatures, initial.torsion_angle, times, flow=2, sign=-1
+    )
+    backward = integrate_curvature_flow(
+        forward.curvatures[-1],
+        initial.torsion_angle,
+        times[::-1],
+        flow=2,
+        sign=-1,
+    )
+    np.testing.assert_allclose(backward.times, times[::-1])
+    np.testing.assert_allclose(backward.curvatures, forward.curvatures[::-1], atol=1e-9)
+    with pytest.raises(ValueError, match="strictly"):
+        integrate_curvature_flow(
+            initial.curvatures,
+            initial.torsion_angle,
+            [0.0, 0.1, 0.05],
+            flow=1,
+            sign=-1,
+        )
+
+
+def test_flows_are_non_zero_integers() -> None:
+    kappa = np.array([0.3, -0.8, 1.2, 0.1, -0.4, 0.7])
+    with pytest.raises(ValueError, match="X\\^\\(0\\)"):
+        hierarchy_field(kappa, 0, sign=-1)
+    with pytest.raises(ValueError, match="sign=-1"):
+        hierarchy_field(kappa, -1, sign=1, torsion_angle=0.9)
+    with pytest.raises(ValueError, match="torsion angle"):
+        hierarchy_field(kappa, -1, sign=-1)
+    for flow in (True, 1.0, "mkdv1"):
+        with pytest.raises(TypeError, match="integer"):
+            hierarchy_field(kappa, flow, sign=1)
+    with pytest.raises(ValueError, match="sign=-1"):
+        integrate_curvature_flow(kappa, 0.9, [0.0, 0.1], flow=-2, sign=1)
+    with pytest.raises(ValueError, match="sign=-1"):
+        lift_coefficients(kappa, 0.9, flow=-1, sign=1)
+    # The positive flows ignore the torsion angle; numpy integers are accepted.
+    np.testing.assert_array_equal(
+        hierarchy_field(kappa, np.int64(2), sign=1, torsion_angle=0.9),
+        hierarchy_field(kappa, 2, sign=1),
+    )

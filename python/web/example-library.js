@@ -13,7 +13,7 @@
     if (metadata.curvature_sign_changes != null) return [contact, "Curvature sign changes"];
     if (metadata.time_from_contact != null) return [contact, "First mKdV flow"];
     if (metadata.embedded === false) return [contact, "Self-intersecting configurations"];
-    if (family.mirror && metadata.knot) return [knots, "Mirror duals"];
+    if (2 * family.m > entry.n && metadata.knot) return [knots, "Mirror duals"];
     if (metadata.contact_crossing_word) return [knots, "Planar resolutions"];
     if (metadata.knot === "unknot") return [knots, "Unknotted ribbons"];
     if (metadata.knot) {

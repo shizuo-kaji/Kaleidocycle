@@ -2,8 +2,7 @@
 
 from pathlib import Path
 
-from kaleidocycle import build_web_sample_fallback, write_sample_catalogue
-
+from kaleidocycle.samples import build_web_sample_fallback, write_sample_catalogue
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIRECTORY = ROOT / "data" / "kaleidocycles"

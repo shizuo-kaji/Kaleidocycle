@@ -30,10 +30,22 @@ from xml.sax.saxutils import escape, quoteattr
 import numpy as np
 from numpy.typing import NDArray
 
-from .geometry import binormals_to_tangents, tangents_to_curve
-
 if TYPE_CHECKING:
     from .geometry import Kaleidocycle
+
+__all__ = [
+    "TwistedPlateConfig",
+    "build_hinge_pin",
+    "build_kaleidocycle_assembly",
+    "build_print_plate",
+    "build_twisted_plate",
+    "build_twisted_plate_parts",
+    "export_kaleidocycle",
+    "export_print_plate",
+    "export_shape",
+    "export_twisted_plate",
+    "twisted_plate_from_kaleidocycle",
+]
 
 _OCP_STATIC_PATCHES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
@@ -136,10 +148,8 @@ def _ensure_ocp_compat() -> None:
         return
 
     if not hasattr(TopoDS_Shape, "HashCode"):
-        TopoDS_Shape.HashCode = (
-            lambda self, m=2147483647: (hash(self) & 0x7FFFFFFF) % m
-            if m
-            else (hash(self) & 0x7FFFFFFF)
+        TopoDS_Shape.HashCode = lambda self, m=2147483647: (
+            (hash(self) & 0x7FFFFFFF) % m if m else (hash(self) & 0x7FFFFFFF)
         )
 
     for mod_name, cls_name, methods in _OCP_STATIC_PATCHES:
@@ -532,18 +542,13 @@ class TwistedPlateConfig:
             u_in = r_in - self.ring_gap
             u_out = r_out + self.ring_gap
             if u_in <= 0:
-                raise ValueError(
-                    "ring inner radius minus ring_gap must be positive"
-                )
+                raise ValueError("ring inner radius minus ring_gap must be positive")
             if u_out >= 0.5 * self.ribbon_width:
                 raise ValueError(
                     "ring outer radius plus ring_gap must be less than "
                     "half of ribbon_width"
                 )
-            if (
-                self.with_ring
-                and math.hypot(u_in, 0.5 * self.body_thickness) >= r_in
-            ):
+            if self.with_ring and math.hypot(u_in, 0.5 * self.body_thickness) >= r_in:
                 raise ValueError(
                     "central pillar corners intersect ring bore; "
                     "increase ring_gap or decrease body_thickness"
@@ -1143,24 +1148,28 @@ def build_twisted_plate(
     return bd.Compound(children=[parts["plate"], parts["ring"]], label="twisted_plate")
 
 
-def _extract_hinges(
-    kc_or_hinges: Kaleidocycle | NDArray[np.float64],
-) -> NDArray[np.float64]:
-    """Extract and validate a normalized ``(n + 1, 3)`` hinge array."""
-    raw = kc_or_hinges.hinges if hasattr(kc_or_hinges, "hinges") else kc_or_hinges
-    hinges = np.asarray(raw, dtype=float)
-    if hinges.ndim != 2 or hinges.shape[1] != 3 or hinges.shape[0] < 4:
+def _binormals(kaleidocycle: Kaleidocycle | NDArray[np.float64]) -> NDArray[np.float64]:
+    """The unit hinge directions ``B[0], ..., B[N]`` of a kaleidocycle or an array."""
+    raw = kaleidocycle.binormals if hasattr(kaleidocycle, "binormals") else kaleidocycle
+    binormals = np.asarray(raw, dtype=float)
+    if binormals.ndim != 2 or binormals.shape[1] != 3 or binormals.shape[0] < 4:
         raise ValueError(
-            f"expected (n+1, 3) hinges array with n >= 3, got {hinges.shape}"
+            f"expected binormals of shape (N + 1, 3) with N >= 3, got {binormals.shape}"
         )
-    norms = np.linalg.norm(hinges, axis=1, keepdims=True)
+    norms = np.linalg.norm(binormals, axis=1, keepdims=True)
     if np.any(norms <= 1e-12):
-        raise ValueError("hinge vectors must be non-zero")
-    return hinges / norms
+        raise ValueError("hinge directions must be non-zero")
+    return binormals / norms
+
+
+def _centred_vertices(segments: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The polygon with edge vectors ``segments``, centred at its mean vertex."""
+    vertices = np.vstack((np.zeros(3), np.cumsum(segments, axis=0)))
+    return vertices - vertices.mean(axis=0)
 
 
 def twisted_plate_from_kaleidocycle(
-    kc_or_hinges: Kaleidocycle | NDArray[np.float64],
+    kaleidocycle: Kaleidocycle | NDArray[np.float64],
     *,
     segment: int = 0,
     ribbon_width: float = 43.0,
@@ -1173,8 +1182,8 @@ def twisted_plate_from_kaleidocycle(
 
     Parameters
     ----------
-    kc_or_hinges:
-        ``Kaleidocycle`` instance or ``(n + 1, 3)`` hinge vectors array.
+    kaleidocycle:
+        A ``Kaleidocycle`` or its binormals, an ``(N + 1, 3)`` array.
     segment:
         Index of the link segment (``0 <= segment < n``) used to read torsion.
     ribbon_width:
@@ -1190,7 +1199,7 @@ def twisted_plate_from_kaleidocycle(
     **kwargs:
         Additional keyword arguments passed to :class:`TwistedPlateConfig`.
     """
-    hinges = _extract_hinges(kc_or_hinges)
+    hinges = _binormals(kaleidocycle)
     n = hinges.shape[0] - 1
     if not (0 <= segment < n):
         raise ValueError(f"segment must satisfy 0 <= segment < {n}, got {segment}")
@@ -1204,8 +1213,7 @@ def twisted_plate_from_kaleidocycle(
     if edge_length is not None:
         resolved_edge = float(edge_length)
     elif scale is not None:
-        tangents = binormals_to_tangents(hinges, normalize=False)
-        resolved_edge = float(scale * np.linalg.norm(tangents[segment]))
+        resolved_edge = float(scale * sin_norm)
     else:
         resolved_edge = 29.0
 
@@ -1221,7 +1229,7 @@ def twisted_plate_from_kaleidocycle(
 
 
 def _link_placements(
-    kc_or_hinges: Kaleidocycle | NDArray[np.float64],
+    kaleidocycle: Kaleidocycle | NDArray[np.float64],
     *,
     edge_length: float = 29.0,
     scale: float | None = None,
@@ -1235,23 +1243,21 @@ def _link_placements(
     frame (bottom hinge along X at height ``z_bottom_hinge``) maps to
     ``origin + rotation @ (p - (0, 0, z_bottom_hinge))``.
     """
-    hinges = _extract_hinges(kc_or_hinges)
+    hinges = _binormals(kaleidocycle)
     n = hinges.shape[0] - 1
-    raw_tangents = binormals_to_tangents(hinges, normalize=False)
+    raw_tangents = np.cross(hinges[:-1], hinges[1:])
     raw_norms = np.linalg.norm(raw_tangents, axis=1)
     if np.any(raw_norms <= 1e-10):
         raise ValueError("adjacent hinges are nearly collinear; cannot orient assembly")
 
     if scale is not None:
-        curve = tangents_to_curve(raw_tangents, scale=float(scale), center=True)
+        curve = _centred_vertices(float(scale) * raw_tangents)
     elif normalize_segments:
         unit_tangents = raw_tangents / raw_norms[:, np.newaxis]
-        curve = tangents_to_curve(unit_tangents, scale=float(edge_length), center=True)
+        curve = _centred_vertices(float(edge_length) * unit_tangents)
     else:
         mean_len = float(np.mean(raw_norms))
-        curve = tangents_to_curve(
-            raw_tangents, scale=float(edge_length) / mean_len, center=True
-        )
+        curve = _centred_vertices(float(edge_length) / mean_len * raw_tangents)
 
     placements = []
     for i in range(n):
@@ -1280,7 +1286,7 @@ def _link_placements(
 
 
 def build_kaleidocycle_assembly(
-    kc_or_hinges: Kaleidocycle | NDArray[np.float64],
+    kaleidocycle: Kaleidocycle | NDArray[np.float64],
     *,
     ribbon_width: float = 43.0,
     edge_length: float = 29.0,
@@ -1301,7 +1307,7 @@ def build_kaleidocycle_assembly(
     and the top knuckles of link ``i - 1``.
     """
     placements = _link_placements(
-        kc_or_hinges,
+        kaleidocycle,
         edge_length=edge_length,
         scale=scale,
         normalize_segments=normalize_segments,
@@ -1674,7 +1680,10 @@ def _write_3mf_archive(
 
 
 def _resolve_plate_units(
-    kc_or_config: Kaleidocycle | NDArray[np.float64] | TwistedPlateConfig | None = None,
+    kaleidocycle_or_config: Kaleidocycle
+    | NDArray[np.float64]
+    | TwistedPlateConfig
+    | None = None,
     *,
     count: int | None = None,
     segment: int = 0,
@@ -1693,9 +1702,11 @@ def _resolve_plate_units(
     Returns ``(unit_entries, (max_width, max_depth), configs)`` with one config
     per unit.
     """
-    if kc_or_config is None or isinstance(kc_or_config, TwistedPlateConfig):
+    if kaleidocycle_or_config is None or isinstance(
+        kaleidocycle_or_config, TwistedPlateConfig
+    ):
         cfg = _resolve_config(
-            kc_or_config,
+            kaleidocycle_or_config,
             degrees=degrees,
             ribbon_width=ribbon_width,
             edge_length=edge_length,
@@ -1707,7 +1718,7 @@ def _resolve_plate_units(
             raise ValueError(f"count must be at least 1, got {resolved_count}")
         configs = [cfg] * resolved_count
     else:
-        hinges = _extract_hinges(kc_or_config)
+        hinges = _binormals(kaleidocycle_or_config)
         n = hinges.shape[0] - 1
         if not (0 <= segment < n):
             raise ValueError(f"segment must satisfy 0 <= segment < {n}, got {segment}")
@@ -1715,8 +1726,7 @@ def _resolve_plate_units(
         if resolved_count < 1:
             raise ValueError(f"count must be at least 1, got {resolved_count}")
 
-        raw_tangents = binormals_to_tangents(hinges, normalize=False)
-        raw_norms = np.linalg.norm(raw_tangents, axis=1)
+        raw_norms = np.linalg.norm(np.cross(hinges[:-1], hinges[1:]), axis=1)
         mean_len = float(np.mean(raw_norms))
         resolved_w = 43.0 if ribbon_width is None else float(ribbon_width)
         base_d = 29.0 if edge_length is None else float(edge_length)
@@ -1773,7 +1783,10 @@ def _resolve_plate_units(
 
 
 def _plate_items(
-    kc_or_config: Kaleidocycle | NDArray[np.float64] | TwistedPlateConfig | None,
+    kaleidocycle_or_config: Kaleidocycle
+    | NDArray[np.float64]
+    | TwistedPlateConfig
+    | None,
     *,
     spacing: float,
     center: tuple[float, float],
@@ -1786,7 +1799,7 @@ def _plate_items(
     identical pins share a key so that they are meshed only once.
     """
     unit_entries, (unit_w, unit_d), configs = _resolve_plate_units(
-        kc_or_config, **unit_kwargs
+        kaleidocycle_or_config, **unit_kwargs
     )
     unit_keys = list(dict.fromkeys(key for key, _ in unit_entries))
     names = {
@@ -1827,7 +1840,10 @@ def _plate_items(
 
 
 def build_print_plate(
-    kc_or_config: Kaleidocycle | NDArray[np.float64] | TwistedPlateConfig | None = None,
+    kaleidocycle_or_config: Kaleidocycle
+    | NDArray[np.float64]
+    | TwistedPlateConfig
+    | None = None,
     *,
     count: int | None = None,
     spacing: float = 6.0,
@@ -1844,14 +1860,14 @@ def build_print_plate(
 ) -> Any:
     """Arrange ``count`` twisted-plate units flat on ``z = 0`` for batch printing.
 
-    When ``kc_or_config`` is a :class:`Kaleidocycle` or hinge array and
+    When ``kaleidocycle_or_config`` is a :class:`Kaleidocycle` or hinge array and
     ``count`` is omitted, defaults to ``n`` (all links in the cycle).  With
     ``with_pins=True`` (default) one hinge pin per unit is laid next to the
     units (a closed ring of ``n`` units has ``n`` hinges).
     """
     bd = _require_build123d()
     entries, positions, _ = _plate_items(
-        kc_or_config,
+        kaleidocycle_or_config,
         spacing=spacing,
         center=center,
         with_pins=with_pins,
@@ -1884,7 +1900,10 @@ def build_print_plate(
 
 
 def _run_clearance_check(
-    kc_or_config: Kaleidocycle | NDArray[np.float64] | TwistedPlateConfig | None,
+    kaleidocycle_or_config: Kaleidocycle
+    | NDArray[np.float64]
+    | TwistedPlateConfig
+    | None,
     check_clearance: bool | str,
     *,
     min_clearance: float = 0.4,
@@ -1907,9 +1926,11 @@ def _run_clearance_check(
 
     if _resolve_policy(check_clearance) == "off":
         return
-    if kc_or_config is None or isinstance(kc_or_config, TwistedPlateConfig):
+    if kaleidocycle_or_config is None or isinstance(
+        kaleidocycle_or_config, TwistedPlateConfig
+    ):
         cfg = _resolve_config(
-            kc_or_config,
+            kaleidocycle_or_config,
             degrees=degrees,
             ribbon_width=ribbon_width,
             edge_length=edge_length,
@@ -1919,7 +1940,7 @@ def _run_clearance_check(
         report = check_hinge_fit(cfg, min_clearance=min_clearance)
     else:
         report = check_kaleidocycle_clearance(
-            kc_or_config,
+            kaleidocycle_or_config,
             ribbon_width=43.0 if ribbon_width is None else float(ribbon_width),
             edge_length=29.0 if edge_length is None else float(edge_length),
             scale=scale,
@@ -1934,7 +1955,10 @@ def _run_clearance_check(
 
 def export_print_plate(
     filepath: str | Path,
-    kc_or_config: Kaleidocycle | NDArray[np.float64] | TwistedPlateConfig | None = None,
+    kaleidocycle_or_config: Kaleidocycle
+    | NDArray[np.float64]
+    | TwistedPlateConfig
+    | None = None,
     *,
     count: int | None = None,
     spacing: float = 6.0,
@@ -1972,7 +1996,7 @@ def export_print_plate(
     ``check_clearance=False`` skips the check.
     """
     _run_clearance_check(
-        kc_or_config,
+        kaleidocycle_or_config,
         check_clearance,
         min_clearance=min_clearance,
         ribbon_width=ribbon_width,
@@ -1990,7 +2014,7 @@ def export_print_plate(
     if suffix == ".3mf":
         bd = _require_build123d()
         entries, positions, names = _plate_items(
-            kc_or_config,
+            kaleidocycle_or_config,
             spacing=spacing,
             center=bed_center,
             with_pins=with_pins,
@@ -2016,7 +2040,7 @@ def export_print_plate(
         )
 
     plate_compound = build_print_plate(
-        kc_or_config,
+        kaleidocycle_or_config,
         count=count,
         spacing=spacing,
         segment=segment,
@@ -2180,4 +2204,110 @@ def export_twisted_plate(
         out_path,
         tolerance=tolerance,
         angular_tolerance=angular_tolerance,
+    )
+
+
+def export_kaleidocycle(
+    kaleidocycle: Kaleidocycle | NDArray[np.float64],
+    filepath: str | Path,
+    *,
+    segment: int = 0,
+    count: int | None = None,
+    spacing: float = 6.0,
+    ribbon_width: float = 43.0,
+    edge_length: float | None = None,
+    scale: float | None = None,
+    with_ring: bool = False,
+    assembly: bool = False,
+    tolerance: float = 1e-3,
+    angular_tolerance: float = 0.1,
+    check_clearance: bool | str = "warn",
+    min_clearance: float = 0.4,
+    **kwargs: Any,
+) -> Path:
+    """Export the printable links of a kaleidocycle, a print plate or the assembly.
+
+    A ``.3mf`` file holds all ``N`` links on one print plate unless ``count``
+    says otherwise; a single ``.stl``/``.step`` link is the link over hinge
+    ``segment``; ``assembly=True`` places every link on the ring.  Hinge
+    options (``hinge_type="pin"`` or ``"cone"``, clearances, ...) are passed on
+    in ``kwargs``.  Before exporting, the hinge fit and every pair of links
+    through a full rotation are checked for contacts (see
+    :func:`kaleidocycle.cad_check.check_kaleidocycle_clearance`); contacts
+    closer than ``min_clearance`` raise a ``ClearanceWarning``, or a
+    ``ClearanceError`` with ``check_clearance="error"``, and
+    ``check_clearance=False`` skips the check.
+    """
+    from .cad_check import (
+        _resolve_policy,
+        check_kaleidocycle_clearance,
+        enforce_report,
+    )
+
+    binormals = _binormals(kaleidocycle)
+    resolved_edge = 29.0 if edge_length is None else float(edge_length)
+    if _resolve_policy(check_clearance) != "off":
+        report = check_kaleidocycle_clearance(
+            binormals,
+            ribbon_width=ribbon_width,
+            edge_length=resolved_edge,
+            scale=scale,
+            with_ring=with_ring,
+            min_clearance=min_clearance,
+            **kwargs,
+        )
+        enforce_report(report, check_clearance)
+
+    out_path = Path(filepath)
+    if assembly:
+        shape = build_kaleidocycle_assembly(
+            binormals,
+            ribbon_width=ribbon_width,
+            edge_length=resolved_edge,
+            scale=scale,
+            with_ring=with_ring,
+            **kwargs,
+        )
+        return export_shape(
+            shape, out_path, tolerance=tolerance, angular_tolerance=angular_tolerance
+        )
+
+    is_3mf = out_path.suffix.lower() == ".3mf"
+    resolved_count = (
+        int(count) if count is not None else (len(binormals) - 1 if is_3mf else 1)
+    )
+    if is_3mf or resolved_count > 1:
+        return export_print_plate(
+            out_path,
+            binormals,
+            count=resolved_count,
+            spacing=spacing,
+            segment=segment,
+            ribbon_width=ribbon_width,
+            edge_length=edge_length,
+            scale=scale,
+            with_ring=with_ring,
+            tolerance=tolerance,
+            angular_tolerance=angular_tolerance,
+            check_clearance=False,
+            **kwargs,
+        )
+
+    # A single .stl/.step link holds the link only (no hinge pin).
+    kwargs.pop("with_pins", None)
+    cfg = twisted_plate_from_kaleidocycle(
+        binormals,
+        segment=segment,
+        ribbon_width=ribbon_width,
+        edge_length=edge_length,
+        scale=scale,
+        with_ring=with_ring,
+        **kwargs,
+    )
+    return export_twisted_plate(
+        out_path,
+        cfg,
+        tolerance=tolerance,
+        angular_tolerance=angular_tolerance,
+        check_clearance=False,
     )

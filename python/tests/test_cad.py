@@ -10,28 +10,28 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from kaleidocycle import (
-    ClearanceError,
-    ClearanceWarning,
-    Kaleidocycle,
+from kaleidocycle.cad import (
     TwistedPlateConfig,
+    _compute_plate_positions,
+    _plate_layout,
+    _require_build123d,
+    _write_3mf_archive,
     build_hinge_pin,
     build_kaleidocycle_assembly,
     build_print_plate,
     build_twisted_plate,
     build_twisted_plate_parts,
-    check_hinge_fit,
-    check_kaleidocycle_clearance,
+    export_kaleidocycle,
     export_print_plate,
     export_twisted_plate,
-    trace_kaleidocycle_motion,
     twisted_plate_from_kaleidocycle,
 )
-from kaleidocycle.cad import (
-    _compute_plate_positions,
-    _plate_layout,
-    _require_build123d,
-    _write_3mf_archive,
+from kaleidocycle.cad_check import (
+    ClearanceError,
+    ClearanceWarning,
+    check_hinge_fit,
+    check_kaleidocycle_clearance,
+    trace_kaleidocycle_motion,
 )
 from kaleidocycle.samples import load_sample
 
@@ -292,19 +292,19 @@ class TestTwistedPlateConfig:
 
     def test_from_kaleidocycle(self):
         kc = load_sample("mobius_k7_oriented")
-        cfg = twisted_plate_from_kaleidocycle(
-            kc, ribbon_width=50.0, edge_length=32.0
-        )
+        cfg = twisted_plate_from_kaleidocycle(kc, ribbon_width=50.0, edge_length=32.0)
         assert cfg.with_ring is False
         assert cfg.ribbon_width == 50.0
         assert cfg.edge_length == 32.0
-        expected_torsion = float(np.arccos(np.clip(kc.hinges[0] @ kc.hinges[1], -1, 1)))
+        expected_torsion = float(
+            np.arccos(np.clip(kc.binormals[0] @ kc.binormals[1], -1, 1))
+        )
         assert np.isclose(cfg.torsion_angle, expected_torsion, atol=1e-6)
 
     def test_from_kaleidocycle_with_scale(self):
         kc = load_sample("mobius_k7_oriented")
         cfg = twisted_plate_from_kaleidocycle(kc, scale=30.0)
-        seg_len = float(np.linalg.norm(np.cross(kc.hinges[0], kc.hinges[1])))
+        seg_len = float(np.linalg.norm(np.cross(kc.binormals[0], kc.binormals[1])))
         assert np.isclose(cfg.edge_length, 30.0 * seg_len)
 
     def test_from_kaleidocycle_bad_segment(self):
@@ -382,8 +382,10 @@ def test_studio_print_model_mirrors_twisted_plate_config():
     expected = {f.name: f.default for f in dataclasses.fields(TwistedPlateConfig)}
     assert defaults.keys() == expected.keys()
     for key, value in expected.items():
-        assert defaults[key] == pytest.approx(value) if isinstance(value, float) else (
-            defaults[key] == value
+        assert (
+            defaults[key] == pytest.approx(value)
+            if isinstance(value, float)
+            else (defaults[key] == value)
         ), key
     constants = literal("CONSTANTS")
     assert constants["min_wall"] == cad._MIN_WALL
@@ -624,11 +626,12 @@ class TestTwistedPlateCAD:
         assert info["meshes"] == 3  # plate + ring + pin
         assert info["parts_per_item"] == [2, 1]
 
-    def test_kaleidocycle_method_and_assembly(self, tmp_path):
+    def test_kaleidocycle_export_and_assembly(self, tmp_path):
         bd = _require_cad()
         kc = load_sample("mobius_k7_oriented")
 
-        stl_path = kc.export_twisted_plate(
+        stl_path = export_kaleidocycle(
+            kc,
             tmp_path / "k7_unit.stl",
             ribbon_width=45.0,
             edge_length=29.0,
@@ -681,7 +684,8 @@ class TestTwistedPlateCAD:
         for solid in solids:
             assert np.isclose(solid.bounding_box().min.Z, 0.0, atol=1e-4)
 
-        k7_plate_3mf = kc.export_twisted_plate(
+        k7_plate_3mf = export_kaleidocycle(
+            kc,
             tmp_path / "k7_plate.3mf",
             ribbon_width=45.0,
             edge_length=29.0,
@@ -719,8 +723,8 @@ class TestTwistedPlateCAD:
         assert info["items"] == 5
         assert info["meshes"] == 1
 
-        assembly_3mf = kc.export_twisted_plate(
-            tmp_path / "k7_assembly.3mf", assembly=True, check_clearance=False
+        assembly_3mf = export_kaleidocycle(
+            kc, tmp_path / "k7_assembly.3mf", assembly=True, check_clearance=False
         )
         info = _validate_3mf(assembly_3mf)
         assert info["items"] == 1
@@ -732,13 +736,14 @@ class TestClearanceCheck:
     """Automatic contact checks over the rotation of a kaleidocycle."""
 
     @pytest.fixture(scope="class")
-    def k7_anti(self):
-        return Kaleidocycle(7, oriented=False, seed=42)
+    @staticmethod
+    def k7_anti():
+        return load_sample("principal_k7_minimum")
 
     def test_trace_motion_keeps_constraints(self):
         kc = load_sample("mobius_k7_oriented")
         frames, description = trace_kaleidocycle_motion(kc)
-        assert "flow" in description and len(frames) > 20
+        assert description == "X^(1) flow, cycle of 250 steps" and len(frames) == 250
         cos0 = np.sum(frames[0][:-1] * frames[0][1:], axis=1)
         for frame in frames[:: max(1, len(frames) // 10)]:
             cos = np.sum(frame[:-1] * frame[1:], axis=1)
@@ -767,7 +772,7 @@ class TestClearanceCheck:
         # their neighbours' far ends during the rotation.
         kc = load_sample("mobius_k7_oriented")
         with pytest.warns(ClearanceWarning, match="adjacent"):
-            kc.export_twisted_plate(tmp_path / "warn.3mf")
+            export_kaleidocycle(kc, tmp_path / "warn.3mf")
         assert (tmp_path / "warn.3mf").exists()
         with pytest.raises(ClearanceError):
             export_print_plate(tmp_path / "strict.3mf", kc, check_clearance="error")

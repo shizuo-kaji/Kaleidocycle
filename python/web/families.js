@@ -225,6 +225,53 @@
   }
 
   /**
+   * Brent's method for a continuous function that changes sign on the
+   * interval: inverse quadratic interpolation, with the bisection step as the
+   * safeguard, to the last few bits of the root.
+   */
+  function findRoot(fn, lower, upper) {
+    let a = lower, b = upper, fa = fn(a), fb = fn(b);
+    let c = a, fc = fa, d = b - a, e = d;
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      if ((fb > 0) === (fc > 0)) {
+        c = a; fc = fa; d = b - a; e = d;
+      }
+      if (Math.abs(fc) < Math.abs(fb)) {
+        a = b; b = c; c = a;
+        fa = fb; fb = fc; fc = fa;
+      }
+      const tolerance = 2 * Number.EPSILON * Math.abs(b);
+      const half = 0.5 * (c - b);
+      if (Math.abs(half) <= tolerance || fb === 0) return b;
+      if (Math.abs(e) >= tolerance && Math.abs(fa) > Math.abs(fb)) {
+        const s = fb / fa;
+        let p, q;
+        if (a === c) {
+          p = 2 * half * s;
+          q = 1 - s;
+        } else {
+          const r = fb / fc, t = fa / fc;
+          p = s * (2 * half * t * (t - r) - (b - a) * (r - 1));
+          q = (t - 1) * (r - 1) * (s - 1);
+        }
+        if (p > 0) q = -q;
+        else p = -p;
+        if (2 * p < Math.min(3 * half * q - Math.abs(tolerance * q), Math.abs(e * q))) {
+          e = d; d = p / q;
+        } else {
+          d = half; e = d;
+        }
+      } else {
+        d = half; e = d;
+      }
+      a = b; fa = fb;
+      b += Math.abs(d) > tolerance ? d : Math.sign(half) * tolerance;
+      fb = fn(b);
+    }
+    return b;
+  }
+
+  /**
    * A modulus where the torsion branch c_m(k) takes the value `cosine`. The
    * branch runs from cos(pi m / N) to infinity and the moduli with c_m < 1
    * form one interval; the default is (numerically) its endpoint.
@@ -278,104 +325,127 @@
         if (!(excess(1e-4) > 0 && excess(upper) < 0)) {
           throw new Error(`Closing level ${level} is not bracketed for N=${n}, m=${m}.`);
         }
-        roots.push(bisect(excess, 1e-4, upper));
+        roots.push(findRoot(excess, 1e-4, upper));
       }
     }
     modulusCache.set(key, roots);
     return roots;
   }
 
-  /** Number of closing branches for N hinges and winding 3 ≤ m ≤ N/2. */
+  /** Number of levels j of the circles Γ_{m,j}: 1 ≤ j < min(m, N − m) / 2. */
   function closingLevelCount(n, winding) {
-    if (2 * winding === n) return Math.ceil(n / 4) - 1;
-    return Math.floor((winding - 1) / 2);
+    return Math.max(0, Math.floor((Math.min(winding, n - winding) - 1) / 2));
   }
 
-  function hingesFromCurvatures(curvatures, torsionAngle, sign) {
+  function binormalsFromCurvatures(curvatures, torsionAngle, sign) {
     return Mathematics.reconstruct(curvatures, torsionAngle, sign, IDENTITY)
       .frames.map((frame) => column(frame, 2));
   }
 
-  const mirrorHinges = (hinges) =>
-    hinges.map((hinge, index) =>
-      index % 2 === 0 ? hinge.slice() : hinge.map((value) => -value));
+  /** Mirror duality B[n] -> (−1)^n B[n]: μ -> π − μ and Γ_{m,j} -> Γ_{N−m,j}. */
+  const mirrorBinormals = (binormals) =>
+    binormals.map((b, index) => index % 2 === 0 ? b.slice() : b.map((value) => -value));
+
+  const wrap = (turns) => turns - Math.floor(turns);
 
   /**
-   * A closed critical circle in the cn family. `mirror` applies the mirror
-   * duality B[n] -> (−1)^n B[n], so μ* = π − μ and m* = N − m.
+   * The critical circle Γ_{m,j} with N hinges, 3 ≤ m ≤ N − 3: the phase orbit
+   * of the cn family with winding m at the j-th closing modulus of
+   * min(m, N − m), as `critical_circle` in elliptic.py. For m > N/2 it is the
+   * mirror image of Γ_{N−m,j}. The phase is measured in turns, the fraction
+   * of the period 4K; the Jacobi phase is ω = turns · 4K.
    */
-  function criticalCircle(n, winding, level = 1, { mirror = false } = {}) {
-    const roots = closingModuli(n, winding);
-    if (!(level >= 1 && level <= roots.length)) {
-      throw new Error(`Choose a closing index 1…${roots.length} for N=${n}, m=${winding}.`);
+  function criticalCircle(n, winding, level = 1) {
+    const m = Number(winding);
+    const j = Number(level);
+    if (!(Number.isInteger(n) && Number.isInteger(m) && m >= 3 && m <= n - 3)) {
+      throw new RangeError(`Γ_{m,j} needs 3 ≤ m ≤ N − 3, not N = ${n}, m = ${winding}.`);
     }
-    const family = ellipticFamily(n, winding, roots[level - 1]);
+    const levels = closingLevelCount(n, m);
+    if (!(Number.isInteger(j) && j >= 1 && j <= levels)) {
+      throw new RangeError(`Choose a level j in 1…${levels} for N = ${n}, m = ${m}.`);
+    }
+    const family = ellipticFamily(n, m, closingModuli(n, Math.min(m, n - m))[j - 1]);
+    const { amplitude, modulus, phasePeriod, sign, step } = family;
     const torsionAngle = familyTorsionAngle(family);
-    const effectiveWinding = mirror ? n - winding : winding;
-    const inertia = n >= 7
-      ? [n - effectiveWinding - 3, effectiveWinding - 3, 1]
-      : null;
-    const sign = mirror ? family.sign * (n % 2 === 0 ? 1 : -1) : family.sign;
-    const rightAngle = 2 * winding === n;
-    return {
-      family,
-      level,
-      mirror,
+    const curvatures = (turns = 0) => family.curvatures(wrap(turns) * phasePeriod);
+    return Object.freeze({
       n,
-      winding: effectiveWinding,
+      winding: m,
+      level: j,
       sign,
-      torsionAngle: mirror ? Math.PI - torsionAngle : torsionAngle,
-      inertia,
-      rightAngle,
-      hingesAt(phase) {
-        const hinges = hingesFromCurvatures(family.curvatures(phase), torsionAngle, family.sign);
-        return mirror ? mirrorHinges(hinges) : hinges;
+      modulus,
+      torsionAngle,
+      // The inertia of the torsion Hessian. With six hinges the circle is the
+      // whole configuration space and has none.
+      inertia: n >= 7 ? Object.freeze([n - m - 3, m - 3, 1]) : null,
+      rightAngle: 2 * m === n,
+      family,
+      curvatures,
+      /** The derivative of the curvatures with respect to the phase in turns. */
+      tangent(turns = 0) {
+        const phase = wrap(turns) * phasePeriod;
+        return Array.from({ length: n }, (_, i) => {
+          const value = jacobiFunctions(phase + i * step, modulus);
+          return -amplitude * value.sn * value.dn * phasePeriod;
+        });
       },
-    };
+      binormals: (turns = 0) =>
+        binormalsFromCurvatures(curvatures(turns), torsionAngle, sign),
+      /** The phase in turns of a ring with labelled curvatures on the circle, or null. */
+      phaseOf(model) {
+        if (model.n !== n || model.sign !== sign ||
+            Math.abs(model.torsionAngle - torsionAngle) > 2e-8) return null;
+        const q = model.curvatures;
+        // Invert cn at its smallest value, away from the extrema; the other
+        // curvatures resolve the two branches.
+        let i = 0;
+        for (let index = 1; index < n; index += 1) {
+          if (Math.abs(q[index]) < Math.abs(q[i])) i = index;
+        }
+        let lo = 0, hi = phasePeriod / 2;
+        for (let iteration = 0; iteration < 34; iteration += 1) {
+          const middle = (lo + hi) / 2;
+          if (jacobiFunctions(middle, modulus).cn > q[i] / amplitude) lo = middle;
+          else hi = middle;
+        }
+        const u = (lo + hi) / 2;
+        let best = null, error = Infinity;
+        for (const candidate of [u, -u]) {
+          const turns = wrap((candidate - i * step) / phasePeriod);
+          const distance = Math.hypot(...curvatures(turns).map((value, k) => value - q[k]));
+          if (distance < error) [best, error] = [turns, distance];
+        }
+        return error <= 4e-6 * Math.max(1, Math.hypot(...q)) ? best : null;
+      },
+    });
   }
 
   const censusCache = new Map();
 
   /**
-   * The critical circles Gamma_{m,j} with N hinges, ordered by (m, j):
+   * The critical circles Γ_{m,j} with N hinges, ordered by (m, j):
    *   3 ≤ m ≤ N − 3,   sigma = (−1)^m,   1 ≤ j < min(m, N − m) / 2.
    * For N ≥ 7 these are all the regular closed torsion-critical rings modulo
-   * rotations, and Gamma_{m,j} has torsion Hessian inertia (N − m − 3, m − 3, 1).
-   * Each entry records the acute or right-angle representative `base` and
-   * whether the circle is its mirror dual, which is how `criticalCircle`
-   * builds it.
+   * rotations, and Γ_{m,j} has torsion Hessian inertia (N − m − 3, m − 3, 1).
    */
   function criticalCircles(n) {
     const size = Number(n);
     if (!Number.isInteger(size) || size < 3) throw new Error("N must be an integer ≥ 3.");
-    if (censusCache.has(size)) return censusCache.get(size);
-    const circles = [];
-    for (let m = 3; m <= size - 3; m += 1) {
-      const base = Math.min(m, size - m);
-      const mirror = 2 * m > size;
-      closingModuli(size, base).forEach((modulus, index) => {
-        const angle = 2 * base === size
-          ? Math.PI / 2
-          : familyTorsionAngle(ellipticFamily(size, base, modulus));
-        circles.push(Object.freeze({
-          n: size,
-          winding: m,
-          level: index + 1,
-          base,
-          mirror,
-          sign: m % 2 === 0 ? 1 : -1,
-          modulus,
-          torsionAngle: mirror ? Math.PI - angle : angle,
-          inertia: Object.freeze([size - m - 3, m - 3, 1]),
-        }));
-      });
+    if (!censusCache.has(size)) {
+      const circles = [];
+      for (let m = 3; m <= size - 3; m += 1) {
+        for (let j = 1; j <= closingLevelCount(size, m); j += 1) {
+          circles.push(criticalCircle(size, m, j));
+        }
+      }
+      censusCache.set(size, Object.freeze(circles));
     }
-    censusCache.set(size, Object.freeze(circles));
     return censusCache.get(size);
   }
 
   /** Explicit torus-knot ring of the quadratic-linking proposition. */
-  function torusKnotHinges(cells, turns, { mirror = false } = {}) {
+  function torusKnotBinormals(cells, turns) {
     const m = Number(cells);
     const k = Number(turns);
     if (!(Number.isInteger(m) && m >= 3 && k >= 1 && 2 * k < m && gcd(m, k) === 1)) {
@@ -393,14 +463,14 @@
       [r / 2, 0, t],
       [r * h, -r * Math.sin(beta), z],
     ];
-    const hinges = [];
+    const binormals = [];
     for (let cell = 0; cell < m; cell += 1) {
       const c = Math.cos(cell * alpha);
       const s = Math.sin(cell * alpha);
-      triple.forEach(([x, y, w]) => hinges.push([c * x - s * y, s * x + c * y, w]));
+      triple.forEach(([x, y, w]) => binormals.push([c * x - s * y, s * x + c * y, w]));
     }
-    hinges.push(triple[0].slice());
-    return mirror ? mirrorHinges(hinges) : hinges;
+    binormals.push(triple[0].slice());
+    return binormals;
   }
 
   global.KaleidocycleFamilies = Object.freeze({
@@ -415,8 +485,8 @@
     ellipticK,
     gcd,
     jacobiFunctions,
-    mirrorHinges,
+    mirrorBinormals,
     torsionLimitModulus,
-    torusKnotHinges,
+    torusKnotBinormals,
   });
 })(typeof window === "undefined" ? globalThis : window);

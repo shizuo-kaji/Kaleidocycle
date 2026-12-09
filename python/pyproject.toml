@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kaleidocycle"
 version = "0.1.0"
-description = "Modular Python toolkit for Kaleidocycle geometry, energies, and visualization."
+description = "Kaleidocycles: their geometry, integrable motions, critical rings and printable models."
 readme = "README.md"
 authors = [{ name = "Kaleidocycle Lab" }]
 requires-python = ">=3.11"
@@ -20,29 +20,21 @@ dependencies = [
 cad = [
     "build123d>=0.7",
 ]
-jax = [
-    "jax>=0.4.25",
-    "jaxlib>=0.4.25",
-]
 dev = [
     "pytest>=7.4",
     "ruff>=0.5.0",
-    "hypothesis>=6.92",
     "jupyterlab>=4.2",
     "ipywidgets>=8.1",
     "ipympl>=0.9",
-    # Include JAX for development testing
-    "jax>=0.4.25",
-    "jaxlib>=0.4.25",
 ]
 
 [tool.setuptools]
-packages = ["kaleidocycle", "kaleidocycle.backends", "kaleidocycle.data", "kaleidocycle.web"]
+packages = ["kaleidocycle", "kaleidocycle.data", "kaleidocycle.web"]
 package-dir = {"" = "src", "kaleidocycle.data" = "data", "kaleidocycle.web" = "web"}
 
 [tool.setuptools.package-data]
 "kaleidocycle.data" = ["kaleidocycles/*.json", "counterexamples/*.json"]
-"kaleidocycle.web" = ["index.html", "*-lab.js", "configuration-*.js", "example-library.js", "families.js", "optimizer-ui.js", "printmodel.js", "sample-fallback.js", "sim.js", "stationary.js", "viewer.js", "vendor/*.js", "vendor/*.txt"]
+"kaleidocycle.web" = ["index.html", "studio.css", "studio-*.js", "*-lab.js", "configuration-*.js", "example-library.js", "families.js", "optimizer-ui.js", "printmodel.js", "sample-fallback.js", "sim.js", "stationary.js", "vendor/*.js", "vendor/*.txt"]
 
 [tool.ruff]
 line-length = 88
@@ -61,5 +53,4 @@ addopts = "-ra"
 testpaths = ["tests"]
 markers = [
     "cad: tests that require build123d (deselect with '-m \"not cad\"')",
-    "jax: tests that require JAX (deselect with '-m \"not jax\"')",
 ]

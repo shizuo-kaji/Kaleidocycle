@@ -10,14 +10,13 @@ hinge fit (:func:`check_hinge_fit`)
 
 motion (:func:`check_kaleidocycle_clearance`)
     The closed ring of links is moved through one full cycle of its rotation,
-    traced with the kaleidocycle's integrable (mKdV / sine-Gordon) flow, and
+    traced with an integrable flow ``X^(j)`` of the kaleidocycle, and
     every pair of links is checked for clearance.  Non-adjacent links must
     stay ``min_clearance`` apart; adjacent links are compared away from their
     shared hinge, whose fit the first check covers.  Surface samples screen
     all pairs quickly; near misses are then measured exactly on the B-rep.
 
-The export functions of :mod:`kaleidocycle.cad` and
-:meth:`Kaleidocycle.export_twisted_plate` run these checks automatically and
+The export functions of :mod:`kaleidocycle.cad` run these checks automatically and
 emit a :class:`ClearanceWarning` (or raise :class:`ClearanceError` with
 ``check_clearance="error"``) when a contact is found.
 """
@@ -27,26 +26,22 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
-from .animation import sine_gordon_step
 from .cad import (
     TwistedPlateConfig,
+    _binormals,
     _config_key,
-    _extract_hinges,
     _link_placements,
     _require_build123d,
     build_hinge_pin,
     build_twisted_plate_parts,
 )
-from .geometry import binormals_to_tangents
-
-if TYPE_CHECKING:
-    from .geometry import Kaleidocycle
+from .geometry import Kaleidocycle, binormals_to_tangents
 
 __all__ = [
     "ClearanceError",
@@ -305,67 +300,67 @@ def check_hinge_fit(
 # --------------------------------------------------------------------------
 
 
-def _fold_angles(hinges: NDArray[np.float64]) -> NDArray[np.float64]:
+def _fold_angles(binormals: NDArray[np.float64]) -> NDArray[np.float64]:
     """Signed angle between the two links at every hinge."""
-    tangents = binormals_to_tangents(hinges, normalize=True)
-    prev = -np.roll(tangents, 1, axis=0)
-    b = hinges[:-1]
-    sin = np.einsum("ij,ij->i", np.cross(prev, tangents), b)
-    cos = np.einsum("ij,ij->i", prev, tangents)
+    tangents = binormals_to_tangents(binormals)
+    previous = -np.roll(tangents, 1, axis=0)
+    sin = np.einsum("ij,ij->i", np.cross(previous, tangents), binormals[:-1])
+    cos = np.einsum("ij,ij->i", previous, tangents)
     return np.arctan2(sin, cos)
 
 
-def _is_oriented(hinges: NDArray[np.float64]) -> bool:
-    return bool(np.dot(hinges[-1], hinges[0]) > 0.0)
-
-
 def trace_kaleidocycle_motion(
-    kc_or_hinges: Kaleidocycle | NDArray[np.float64],
+    kaleidocycle: Kaleidocycle | NDArray[np.float64],
     *,
     step_size: float = 0.02,
     max_steps: int = 6000,
+    chunk: int = 250,
 ) -> tuple[list[NDArray[np.float64]], str]:
     """Trace one full rotation cycle of a kaleidocycle.
 
-    Integrates the mKdV2, sine-Gordon (anti-oriented only) and mKdV flows in
-    turn, keeping the first one that preserves the constraints (constant
-    torsion and closure) and returns to the starting fold angles.  Returns
-    the hinge frames of one cycle and a description; when no flow works,
-    returns only the given pose.
+    Follows the flows ``X^(1)``, ``X^(-1)`` (anti-oriented rings only) and
+    ``X^(2)`` in turn, in steps of ``step_size`` up to ``max_steps`` steps,
+    and keeps the first one that returns to the starting fold angles.
+    Returns the binormals of one cycle and a description; when no flow
+    closes up, returns only the given pose.
     """
-    hinges = _extract_hinges(kc_or_hinges)
-    oriented = getattr(kc_or_hinges, "oriented", None)
-    if oriented is None:
-        oriented = _is_oriented(hinges)
-    cos0 = np.einsum("ij,ij->i", hinges[:-1], hinges[1:])
-    folds0 = _fold_angles(hinges)
-    rules = ["mKdV2"] + ([] if oriented else ["sine-Gordon"]) + ["mKdV"]
-
-    for rule in rules:
-        frames = [hinges]
-        current = hinges
-        devs = [0.0]
+    binormals = _binormals(kaleidocycle)
+    try:
+        ring = (
+            kaleidocycle
+            if isinstance(kaleidocycle, Kaleidocycle)
+            else Kaleidocycle.from_binormals(binormals)
+        )
+    except ValueError:
+        return [binormals], "given pose only (not a closed kaleidocycle)"
+    folds = _fold_angles(ring.binormals)
+    flows = (1, -1, 2) if ring.sign == -1 else (1, 2)
+    times = step_size * np.arange(int(chunk) + 1)
+    for j in flows:
+        frames = [ring.binormals]
+        deviations = [0.0]
         left_start = False
-        for _ in range(max_steps):
-            current = sine_gordon_step(
-                current, step_size, rule=rule, oriented=bool(oriented)
-            )
-            cos = np.einsum("ij,ij->i", current[:-1], current[1:])
-            closure = np.linalg.norm(
-                binormals_to_tangents(current, normalize=True).sum(axis=0)
-            )
-            if np.max(np.abs(cos - cos0)) > 1e-4 or closure > 1e-4 * len(cos):
-                break
-            dev = float(
-                np.max(np.abs(np.angle(np.exp(1j * (_fold_angles(current) - folds0)))))
-            )
-            left_start = left_start or dev > 0.3
-            if left_start and devs[-1] < 0.03 and dev > devs[-1]:
-                period = len(frames) - 1
-                return frames[:period], f"{rule} flow, cycle of {period} steps"
-            frames.append(current)
-            devs.append(dev)
-    return [hinges], "given pose only (the rotation could not be traced)"
+        current = ring
+        try:
+            while len(frames) <= max_steps:
+                motion = current.flow(j, times)
+                for pose in motion.binormals[1:]:
+                    change = _fold_angles(pose) - folds
+                    deviation = float(np.max(np.abs(np.angle(np.exp(1j * change)))))
+                    left_start = left_start or deviation > 0.3
+                    if (
+                        left_start
+                        and deviations[-1] < 0.03
+                        and deviation > deviations[-1]
+                    ):
+                        period = len(frames) - 1
+                        return frames[:period], f"X^({j}) flow, cycle of {period} steps"
+                    frames.append(pose)
+                    deviations.append(deviation)
+                current = current.with_binormals(motion.binormals[-1])
+        except (ValueError, RuntimeError):
+            continue
+    return [ring.binormals], "given pose only (the rotation could not be traced)"
 
 
 @dataclass
@@ -642,7 +637,7 @@ _MOTION_CACHE: dict[tuple[Any, ...], ClearanceReport] = {}
 
 
 def check_kaleidocycle_clearance(
-    kc_or_hinges: Kaleidocycle | NDArray[np.float64],
+    kaleidocycle: Kaleidocycle | NDArray[np.float64],
     *,
     ribbon_width: float = 43.0,
     edge_length: float = 29.0,
@@ -665,9 +660,9 @@ def check_kaleidocycle_clearance(
     given pose when ``motion=False``) and measures every pair of links.  The
     captive ring, when present, is checked at its printed position.
     """
-    hinges = _extract_hinges(kc_or_hinges)
+    binormals = _binormals(kaleidocycle)
     cache_key = (
-        np.round(hinges, 8).tobytes(),
+        np.round(binormals, 8).tobytes(),
         float(ribbon_width),
         float(edge_length),
         scale,
@@ -688,7 +683,7 @@ def check_kaleidocycle_clearance(
         "scale": scale,
         "normalize_segments": normalize_segments,
     }
-    placements = _link_placements(hinges, **place_kw)
+    placements = _link_placements(binormals, **place_kw)
     n = len(placements)
     bodies: dict[tuple[Any, ...], _Body] = {}
     link_body: list[_Body] = []
@@ -714,9 +709,9 @@ def check_kaleidocycle_clearance(
         issues.extend(found)
 
     if motion:
-        frames, description = trace_kaleidocycle_motion(hinges)
+        frames, description = trace_kaleidocycle_motion(kaleidocycle)
     else:
-        frames, description = [hinges], "given pose only"
+        frames, description = [binormals], "given pose only"
     stride = max(1, math.ceil(len(frames) / max(1, int(max_frames))))
     checked = list(range(0, len(frames), stride))
 

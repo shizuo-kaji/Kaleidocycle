@@ -1,4 +1,10 @@
-"""Static figures and an interactive notebook view of the certified example."""
+"""Static figures and an interactive notebook view of the certified crossing.
+
+The figures show a :class:`~kaleidocycle.collisions.CrossingEvolution`, the
+anti-oriented ring with 12 hinges whose edges 0 and 6 meet under the flow
+``X^(1)``.  The crossing edges and the contact point are read from the
+certificate data.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +12,35 @@ from typing import Any
 
 import numpy as np
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 
-from .collisions import CrossingEvolution
+from .collisions import CrossingEvolution, load_crossing_data
 
 EDGE_COLOURS = ("#187bcd", "#d45d22")
+
+
+def _crossing() -> tuple[tuple[int, int], float, str]:
+    """The crossing edges, the contact fraction on the first and a caption."""
+
+    data = load_crossing_data()
+    edges = (int(data["edges"][0]), int(data["edges"][1]))
+    caption = (
+        f"N = {data['n']} · μ = {float(data['torsion_angle']):g} · "
+        f"σ = {data['sign']:+d} · flow X⁽¹⁾"
+    )
+    return edges, float(data["center"][-2]), caption
+
+
+def _contact_index(evolution: CrossingEvolution) -> int:
+    return int(np.argmin(abs(evolution.times)))
+
+
+def _contact_point(evolution: CrossingEvolution) -> NDArray[np.float64]:
+    """The point of the first crossing edge that meets the second."""
+
+    (edge, _), fraction, _ = _crossing()
+    start, end = evolution.vertices[_contact_index(evolution), edge : edge + 2]
+    return start + fraction * (end - start)
 
 
 def plot_crossing_diagnostics(evolution: CrossingEvolution) -> Figure:
@@ -30,33 +61,38 @@ def plot_crossing_diagnostics(evolution: CrossingEvolution) -> Figure:
     )
     topology.plot(time, evolution.writhe, color="#187bcd", label="Gauss Wr")
     topology.plot(
-        time, evolution.linking, color="#d45d22", linestyle="--", label="Lk = Tw + Wr"
+        time,
+        evolution.self_linking,
+        color="#d45d22",
+        linestyle="--",
+        label="SL = Tw + Wr",
     )
     topology.set(
         xlabel="Time from contact (× 10⁻³)",
-        ylabel="Wr / Lk",
+        ylabel="Wr / SL",
         title="The jump is not a smooth drift",
     )
     topology.legend(frameon=False)
     for ax in (distance, topology):
         ax.axvline(0, color="0.55", lw=1, linestyle=":")
         ax.grid(alpha=0.15)
-    fig.suptitle("K12 · μ = 1.2 rad · anti-oriented · first mKdV flow")
+    fig.suptitle(_crossing()[2])
     return fig
 
 
 def plot_crossing_shapes(evolution: CrossingEvolution) -> Figure:
     """Three static 3D snapshots, retained even without a widget-capable viewer."""
+    edges = _crossing()[0]
     fig = Figure(figsize=(11, 4.2), layout="constrained")
-    middle = int(np.argmin(abs(evolution.times)))
     all_points = evolution.vertices.reshape(-1, 3)
     centre = (all_points.max(axis=0) + all_points.min(axis=0)) / 2
     radius = np.ptp(all_points, axis=0).max() * 0.55
-    for position, index in enumerate([0, middle, len(evolution.times) - 1], 1):
+    samples = [0, _contact_index(evolution), len(evolution.times) - 1]
+    for position, index in enumerate(samples, 1):
         ax = fig.add_subplot(1, 3, position, projection="3d")
         points = evolution.vertices[index]
         ax.plot(*points.T, color="0.55", lw=1.2)
-        for edge, colour in zip((0, 6), EDGE_COLOURS, strict=True):
+        for edge, colour in zip(edges, EDGE_COLOURS, strict=True):
             ax.plot(
                 *points[edge : edge + 2].T, color=colour, lw=3, label=f"Edge {edge}"
             )
@@ -71,24 +107,26 @@ def plot_crossing_shapes(evolution: CrossingEvolution) -> Figure:
         ax.set_axis_off()
         if position == 3:
             ax.legend(loc="lower right", frameon=False)
-    fig.suptitle("Whole curve · identical scale · edge length = 1")
+    fig.suptitle("Whole centre line · identical scale · edge length = 1")
     return fig
 
 
 def plot_crossing_detail(evolution: CrossingEvolution) -> Figure:
     """Orthographic close-ups in the contact normal plane; no exaggerated motion."""
-    middle = int(np.argmin(abs(evolution.times)))
+    first, second = edges = _crossing()[0]
+    middle = _contact_index(evolution)
     points = evolution.vertices[middle]
-    t0, t6 = points[1] - points[0], points[7] - points[6]
-    normal = np.cross(t0, t6)
+    t0 = points[first + 1] - points[first]
+    t1 = points[second + 1] - points[second]
+    normal = np.cross(t0, t1)
     normal /= np.linalg.norm(normal)
-    horizontal = t0 - t6
+    horizontal = t0 - t1
     horizontal /= np.linalg.norm(horizontal)
-    origin = points[0] + 0.8214635512039877 * t0
+    origin = _contact_point(evolution)
     fig = Figure(figsize=(11, 3), layout="constrained")
     axes = fig.subplots(1, 3, sharey=True)
     for ax, index in zip(axes, (0, middle, len(evolution.times) - 1), strict=True):
-        for edge, colour in zip((0, 6), EDGE_COLOURS, strict=True):
+        for edge, colour in zip(edges, EDGE_COLOURS, strict=True):
             segment = evolution.vertices[index, edge : edge + 2] - origin
             ax.plot(
                 segment @ horizontal,
@@ -96,7 +134,7 @@ def plot_crossing_detail(evolution: CrossingEvolution) -> Figure:
                 color=colour,
                 lw=2,
                 label=f"Edge {edge}",
-                linestyle="-" if edge == 0 else "--",
+                linestyle="-" if edge == first else "--",
             )
         ax.set(
             xlim=(-0.04, 0.04),
@@ -116,6 +154,7 @@ def create_crossing_viewer(evolution: CrossingEvolution) -> Any:
     import ipywidgets as widgets
     import matplotlib.pyplot as plt
 
+    edges = _crossing()[0]
     with plt.ioff():
         fig = plt.figure(figsize=(8, 5))
     ax = fig.add_subplot(projection="3d")
@@ -123,9 +162,10 @@ def create_crossing_viewer(evolution: CrossingEvolution) -> Any:
     (line,) = ax.plot(*points.T, color="0.5", lw=1.5)
     highlights = [
         ax.plot(*points[e : e + 2].T, color=c, lw=4, label=f"Edge {e}")[0]
-        for e, c in zip((0, 6), EDGE_COLOURS, strict=True)
+        for e, c in zip(edges, EDGE_COLOURS, strict=True)
     ]
     centre = points.mean(axis=0)
+    focus = _contact_point(evolution)
     radius = np.ptp(evolution.vertices.reshape(-1, 3), axis=0).max() * 0.55
     ax.set(
         xlim=(centre[0] - radius, centre[0] + radius),
@@ -147,12 +187,11 @@ def create_crossing_viewer(evolution: CrossingEvolution) -> Any:
     )
     readout = widgets.HTML()
     contact = widgets.Button(description="Go to contact")
-    view = widgets.ToggleButtons(options=["Whole curve", "Crossing close-up"])
+    view = widgets.ToggleButtons(options=["Whole centre line", "Crossing close-up"])
 
     def change_view(change: Any = None) -> None:
-        focus = np.array([0.8214635512039877, 0, 0])
-        point = focus if view.value == "Crossing close-up" else centre
-        extent = 0.05 if view.value == "Crossing close-up" else radius
+        close = view.value == "Crossing close-up"
+        point, extent = (focus, 0.05) if close else (centre, radius)
         ax.set(
             xlim=(point[0] - extent, point[0] + extent),
             ylim=(point[1] - extent, point[1] + extent),
@@ -166,13 +205,13 @@ def create_crossing_viewer(evolution: CrossingEvolution) -> Any:
         index = slider.value
         points = evolution.vertices[index]
         line.set_data_3d(*points.T)
-        for edge, artist in zip((0, 6), highlights, strict=True):
+        for edge, artist in zip(edges, highlights, strict=True):
             artist.set_data_3d(*points[edge : edge + 2].T)
         wr = evolution.writhe[index]
         topology = (
-            "Wr and Lk undefined at contact"
+            "Wr and SL undefined at contact"
             if np.isnan(wr)
-            else f"Wr = {wr:.8f}, Lk = {evolution.linking[index]:.1f}"
+            else f"Wr = {wr:.8f}, SL = {evolution.self_linking[index]:.1f}"
         )
         readout.value = (
             f"<b>t = {evolution.times[index]:+.6f}</b> · minimum distance = "
@@ -181,8 +220,6 @@ def create_crossing_viewer(evolution: CrossingEvolution) -> Any:
         fig.canvas.draw_idle()
 
     slider.observe(update, names="value")
-    contact.on_click(
-        lambda _: setattr(slider, "value", int(np.argmin(abs(evolution.times))))
-    )
+    contact.on_click(lambda _: setattr(slider, "value", _contact_index(evolution)))
     update()
     return widgets.VBox([slider, widgets.HBox([contact, view]), readout, fig.canvas])

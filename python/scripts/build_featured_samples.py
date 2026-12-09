@@ -19,26 +19,26 @@ from typing import Any
 import numpy as np
 from scipy.integrate import solve_ivp
 
-from kaleidocycle import compute_linking_number
 from kaleidocycle.collisions import doubled_planar_binormals, planar_crossing_binormals
 from kaleidocycle.elliptic import (
-    EllipticFamily,
-    closed_elliptic_family,
+    CriticalCircle,
     continuum_constants,
+    critical_circle,
     principal_family,
-    right_angle_family,
+)
+from kaleidocycle.examples import (
+    acute_eleven_binormals,
+    nine_hinge_binormals,
     torus_knot_binormals,
 )
-from kaleidocycle.half_twists import analytic_nine_binormals
+from kaleidocycle.geometry import Kaleidocycle
 from kaleidocycle.integrable import (
     first_hamiltonian,
     framed_polygon_from_binormals,
-    mkdv1_field,
+    hierarchy_field,
     reconstruct_framed_polygon,
 )
-from kaleidocycle.reflected import analytic_acute_eleven_binormals
 from kaleidocycle.samples import build_web_sample_fallback, export_sample
-from kaleidocycle.transform import mirror
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIRECTORY = ROOT / "data" / "kaleidocycles"
@@ -51,82 +51,83 @@ CERTIFICATES = ROOT / "data" / "counterexamples"
 def _checked(
     binormals: np.ndarray, expected_self_linking: float | None
 ) -> dict[str, Any]:
-    """Validate the rounded geometry; measure linking only where defined."""
+    """Validate the rounded geometry; measure self-linking only where defined."""
 
-    hinges = np.asarray(binormals, dtype=float)
-    dots = np.einsum("ij,ij->i", hinges[:-1], hinges[1:])
-    polygon = framed_polygon_from_binormals(hinges)
-    closure = float(np.linalg.norm(polygon.vertices[-1] - polygon.vertices[0]))
-    if np.ptp(dots) > 1e-10 or closure > 1e-10:
-        raise RuntimeError(f"not an exact ring: ptp={np.ptp(dots):.2e}, {closure=}")
-    sign = 1 if np.allclose(hinges[-1], hinges[0]) else -1
+    ring = Kaleidocycle.from_binormals(binormals)
+    residual = ring.constraints.residual(ring.binormals)
+    if residual > 1e-10:
+        raise RuntimeError(f"not an exact ring: residual {residual:.2e}")
     invariants = {
-        "oriented": sign == 1,
-        "sigma": sign,
-        "torsion_angle_over_pi": float(np.arccos(np.mean(dots)) / np.pi),
-        "bending_energy": float(first_hamiltonian(polygon.curvatures)),
+        "sigma": ring.sign,
+        "torsion_angle_over_pi": float(ring.torsion_angle / np.pi),
+        "bending_energy": float(first_hamiltonian(ring.curvatures)),
     }
     if expected_self_linking is not None:
-        self_linking = compute_linking_number(hinges) / 2.0
-        if not np.isclose(self_linking, expected_self_linking, atol=1e-6, rtol=0):
-            raise RuntimeError(f"SL={self_linking}, expected {expected_self_linking}")
+        if not np.isclose(ring.self_linking, expected_self_linking, atol=1e-6, rtol=0):
+            raise RuntimeError(
+                f"SL={ring.self_linking}, expected {expected_self_linking}"
+            )
         invariants["self_linking"] = expected_self_linking
     return invariants
 
 
-def _family_parameters(family: EllipticFamily, level: int, phase: float) -> dict:
+def _export(
+    binormals: np.ndarray,
+    name: str,
+    *,
+    comment: str,
+    metadata: dict[str, Any],
+) -> None:
+    ring = Kaleidocycle.from_binormals(
+        binormals, name=name, comment=comment, metadata=metadata
+    )
+    export_sample(ring, directory=DATA_DIRECTORY)
+
+
+def _circle_parameters(circle: CriticalCircle, phase: float) -> dict:
     return {
         "family": "cn",
-        "N": family.n_hinges,
-        "m": family.winding,
-        "j": level,
-        "k": family.modulus,
+        "N": circle.n_hinges,
+        "m": circle.winding,
+        "j": circle.level,
+        "k": circle.family.modulus,
         "phase": phase,
-        "phase_period": family.phase_period,
+        "phase_period": circle.family.phase_period,
     }
 
 
-def _export_family(
+def _export_circle(
     name: str,
-    family: EllipticFamily,
+    circle: CriticalCircle,
     *,
-    level: int,
     phase: float,
     self_linking: float | None,
     label: str,
     description: str,
     comment: str = "",
-    mirrored: bool = False,
     extra: dict[str, Any] | None = None,
 ) -> None:
-    binormals = family.binormals(phase)
-    n, m = family.n_hinges, family.winding
-    parameters = _family_parameters(family, level, phase)
-    if mirrored:
-        binormals = mirror(binormals)
-        m = n - m
-        parameters.update(m_base=family.winding, m=m, mirror=True)
-    invariants = _checked(binormals, self_linking)
+    binormals = circle.configuration(phase).binormals
+    n, m, j = circle.n_hinges, circle.winding, circle.level
     metadata = {
         "kind": "critical",
         "label": label,
         "description": description,
         "source": f"scripts/build_featured_samples.py; {PAPER}",
-        "family_parameters": parameters,
-        "hessian_inertia": [n - m - 3, m - 3, 1] if n >= 7 else None,
-        **invariants,
+        "family_parameters": _circle_parameters(circle, phase),
+        "hessian_inertia": list(circle.inertia) if n >= 7 else None,
+        **_checked(binormals, self_linking),
         **(extra or {}),
     }
-    export_sample(
+    _export(
         binormals,
         name,
-        directory=DATA_DIRECTORY,
         metadata=metadata,
         comment=comment
         or (
             rf"Here $N={n}$, $m={m}$ and the closing angle is "
-            rf"$\Theta=-{2 * level}\pi$. The slider varies the elliptic phase "
-            r"in $\kappa_n=A\,\mathrm{cn}(u+n\delta;k)$."
+            rf"$\Theta=-{2 * j}\pi$. The phase $u$ in "
+            r"$\kappa_n=A\,\mathrm{cn}(u+n\delta;k)$ parametrises the circle."
         ),
     )
 
@@ -134,11 +135,9 @@ def _export_family(
 def build_critical_samples() -> None:
     """Export the elliptic and right-angle critical circles."""
 
-    six = right_angle_family(6, 1)
-    _export_family(
+    _export_circle(
         "classic_k6_right_angle",
-        six,
-        level=1,
+        critical_circle(6, 3, 1),
         phase=0.0,
         self_linking=1.5,
         label="Classical K6 · right-angle circle",
@@ -152,11 +151,9 @@ def build_critical_samples() -> None:
         ),
     )
 
-    seven = principal_family(7)
-    _export_family(
+    _export_circle(
         "principal_k7_minimum",
-        seven,
-        level=1,
+        critical_circle(7, 3, 1),
         phase=0.3,
         self_linking=1.5,
         label="Principal K7 · minimum torsion",
@@ -174,10 +171,9 @@ def build_critical_samples() -> None:
         ),
     )
 
-    _export_family(
+    _export_circle(
         "principal_k9_minimum",
-        principal_family(9),
-        level=1,
+        critical_circle(9, 3, 1),
         phase=0.3,
         self_linking=1.5,
         label="K9 · minimal anti-oriented",
@@ -188,12 +184,11 @@ def build_critical_samples() -> None:
         extra={"web_default": True},
     )
 
-    large = principal_family(48)
+    large = critical_circle(48, 3, 1)
     k_limit, c_limit = continuum_constants()
-    _export_family(
+    _export_circle(
         "principal_k48_continuum",
         large,
-        level=1,
         phase=0.3,
         self_linking=1.5,
         label="Principal K48 · continuum limit",
@@ -204,16 +199,14 @@ def build_critical_samples() -> None:
             "line approaches a smooth critical rod."
         ),
         extra={
-            "continuum_modulus_gap": float(large.modulus - k_limit),
+            "continuum_modulus_gap": float(large.family.modulus - k_limit),
             "continuum_constant_gap": float(48 * large.torsion_angle - c_limit),
         },
     )
 
-    saddle = closed_elliptic_family(11, 4, 1)
-    _export_family(
+    _export_circle(
         "elliptic_k11_m4_saddle",
-        saddle,
-        level=1,
+        critical_circle(11, 4, 1),
         phase=0.3,
         self_linking=2.0,
         label="Elliptic K11 · oriented saddle (m = 4)",
@@ -225,11 +218,9 @@ def build_critical_samples() -> None:
         ),
     )
 
-    cinquefoil = closed_elliptic_family(11, 5, 2)
-    _export_family(
+    _export_circle(
         "elliptic_k11_m5_cinquefoil",
-        cinquefoil,
-        level=2,
+        critical_circle(11, 5, 2),
         phase=0.3,
         self_linking=7.5,
         label="Elliptic K11 · (2,5) torus knot",
@@ -246,11 +237,9 @@ def build_critical_samples() -> None:
         extra={"knot": "T(2,5)", "source": JACOBI_PAPER + ", finite torus knots"},
     )
 
-    torus37 = closed_elliptic_family(17, 7, 3)
-    _export_family(
+    _export_circle(
         "elliptic_k17_m7_torus_knot",
-        torus37,
-        level=3,
+        critical_circle(17, 7, 3),
         phase=0.3,
         self_linking=17.5,
         label="Elliptic K17 · (3,7) torus knot",
@@ -267,12 +256,11 @@ def build_critical_samples() -> None:
         extra={"knot": "T(3,7)", "source": JACOBI_PAPER + ", finite torus knots"},
     )
 
-    eight = right_angle_family(8, 1)
-    _export_family(
+    eight = critical_circle(8, 4, 1)
+    _export_circle(
         "right_angle_k8_oriented",
         eight,
-        level=1,
-        phase=0.5 * eight.quarter_period,
+        phase=0.5 * eight.family.quarter_period,
         self_linking=2.0,
         label="Right-angle K8 · oriented energy minimum",
         description=(
@@ -283,12 +271,11 @@ def build_critical_samples() -> None:
         ),
     )
 
-    ten = right_angle_family(10, 1)
-    _export_family(
+    ten = critical_circle(10, 5, 1)
+    _export_circle(
         "right_angle_k10_energy",
         ten,
-        level=1,
-        phase=0.5 * ten.quarter_period,
+        phase=0.5 * ten.family.quarter_period,
         self_linking=2.5,
         label="Right-angle K10 · energy-minimising circle",
         description=(
@@ -305,10 +292,9 @@ def build_topology_samples() -> None:
     for n, turns in [(12, 2), (14, 2), (16, 2), (17, 2), (20, 3)]:
         m = 2 * turns + 1
         knot = f"T({turns},{m})"
-        _export_family(
+        _export_circle(
             f"elliptic_k{n}_m{m}_torus_knot",
-            closed_elliptic_family(n, m, turns),
-            level=turns,
+            critical_circle(n, m, turns),
             phase=0.3,
             self_linking=m * (2 * turns - 1) / 2,
             label=f"Elliptic K{n} · {knot}",
@@ -323,12 +309,11 @@ def build_topology_samples() -> None:
             extra={"knot": knot, "source": JACOBI_PAPER + ", finite torus knots"},
         )
     for n, half_twists in [(16, 1), (17, 2)]:
-        _export_family(
+        # The mirror of the torus knot above at phase 0.3 lies at phase -0.3.
+        _export_circle(
             f"elliptic_dual_k{n}_{half_twists}_half_twist",
-            closed_elliptic_family(n, 5, 2),
-            level=2,
-            phase=0.3,
-            mirrored=True,
+            critical_circle(n, n - 5, 2),
+            phase=-0.3,
             self_linking=half_twists / 2,
             label=f"Dual K{n} · {half_twists} half-twist"
             + ("s" if half_twists == 2 else ""),
@@ -343,10 +328,9 @@ def build_topology_samples() -> None:
                 "source": JACOBI_PAPER + ", alternating duality",
             },
         )
-    _export_family(
+    _export_circle(
         "right_angle_k10_crossed",
-        right_angle_family(10, 2),
-        level=2,
+        critical_circle(10, 5, 2),
         phase=0.3,
         self_linking=None,
         label="Right-angle K10 · crossed at every phase",
@@ -365,10 +349,9 @@ def build_certificate_samples() -> None:
         source = f"half_twist_k9_{orientation}.json"
         witness = json.loads((CERTIFICATES / source).read_text(encoding="utf-8"))
         hinges = np.asarray(witness["hinges"], dtype=float)
-        export_sample(
+        _export(
             hinges,
             f"unknot_k9_{orientation}_{half_twists}_half_twist",
-            directory=DATA_DIRECTORY,
             comment=(
                 rf"An unknotted centre line with $2\mathrm{{SL}}={half_twists}$ "
                 r"in the package convention. The rational certificate gives a closed "
@@ -391,22 +374,21 @@ def build_certificate_samples() -> None:
     point = np.array([float(Fraction(x)) for x in witness["point"]])
     hinges = point[:-1].reshape(-1, 3)
     hinges = np.vstack([hinges, -hinges[0]])
-    polygon = framed_polygon_from_binormals(hinges)
+    polygon = framed_polygon_from_binormals(hinges, sign=-1)
     signs = np.sign(polygon.curvatures)
     if sum(signs != np.r_[signs[1:], -signs[0]]) != 1 or point[-1] <= 0:
         raise ValueError(
             "The oscillation witness must have one sign change and acute torsion"
         )
-    export_sample(
+    _export(
         hinges,
         "oscillation_k11_acute",
-        directory=DATA_DIRECTORY,
         comment=(
             r"This regular anti-oriented example has $\cos\mu>0$ and exactly one "
             r"signed-curvature sign change, counting the twisted seam "
             r"$\kappa_N=-\kappa_0$. The elliptic critical bound $m\ge3$ applies on "
             r"the critical locus. The rational certificate proves existence and "
-            r"the signs. The displayed hinges are rounded."
+            r"the signs. The stored hinges are rounded."
         ),
         metadata={
             "kind": "counterexample",
@@ -421,11 +403,10 @@ def build_certificate_samples() -> None:
 
 
 def build_analytic_acute_sample() -> None:
-    hinges = analytic_acute_eleven_binormals()
-    export_sample(
+    hinges = acute_eleven_binormals()
+    _export(
         hinges,
         "analytic_k11_acute_oscillation",
-        directory=DATA_DIRECTORY,
         comment=(
             r"A reflection reduces closure to one scalar equation with a root "
             r"in $9776/10^5<t<9777/10^5$. At $\cos\mu=7/25$ the first six "
@@ -446,10 +427,9 @@ def build_analytic_acute_sample() -> None:
 def build_planar_contact_sample() -> None:
     """Export the explicit contact at the time at which its edges intersect."""
     hinges = planar_crossing_binormals()
-    export_sample(
+    _export(
         hinges,
         "analytic_k10_transverse_contact",
-        directory=DATA_DIRECTORY,
         comment=(
             r"At $t=0$ the five doubled planar steps give a regular anti-oriented "
             r"ring with $\mu=\pi/2$. Edges 1 and 5 meet in their interiors. "
@@ -486,10 +466,12 @@ def build_planar_resolution_samples() -> None:
     heptagon = np.array([*first_five, u / 2 + offset, u / 2 - offset])
     for directions, word, linking in [(hexagon, "AABB", 1), (heptagon, "ABCCBA", 0.5)]:
         m = len(directions)
-        polygon = framed_polygon_from_binormals(doubled_planar_binormals(directions))
+        polygon = framed_polygon_from_binormals(
+            doubled_planar_binormals(directions), sign=(-1) ** m
+        )
         time = -0.002
         trajectory = solve_ivp(
-            lambda _, q, sign=polygon.sign: mkdv1_field(q, sign=sign),
+            lambda _, q, sign=polygon.sign: hierarchy_field(q, 1, sign=sign),
             (0, time),
             polygon.curvatures,
             method="DOP853",
@@ -504,16 +486,15 @@ def build_planar_resolution_samples() -> None:
             sign=polygon.sign,
             initial_frame=polygon.frames[0],
         ).binormals
-        export_sample(
+        _export(
             hinges,
             f"planar_resolution_k{2 * m}",
-            directory=DATA_DIRECTORY,
             comment=(
                 rf"At $t=0$ the doubled planar polygon has crossing word {word}. "
                 rf"For sufficiently small $t<0$ the first mKdV flow resolves "
                 rf"all crossings negatively. The diagram reduces to an unknot, "
                 rf"with $\mathrm{{Tw}}={m}/2$ and $\mathrm{{SL}}={linking:g}$ "
-                rf"in the package convention. The displayed coordinates sample "
+                rf"in the package convention. The stored coordinates sample "
                 rf"$t={time}$ numerically."
             ),
             metadata={
@@ -530,14 +511,15 @@ def build_planar_resolution_samples() -> None:
 
 def build_analytic_nine_samples() -> None:
     """The reflection-symmetric nine-hinge examples have a scalar closure root."""
-    for oriented in (False, True):
-        orientation = "oriented" if oriented else "anti"
-        c = "1/2" if oriented else "-3/4"
-        linking = 1.0 if oriented else 0.5
-        crossings = "AA" if oriented else "ABBACC"
-        hinges = analytic_nine_binormals(oriented)
-        export_sample(
-            hinges, f"analytic_k9_{orientation}_unknot", directory=DATA_DIRECTORY,
+    for sign in (-1, 1):
+        orientation = "oriented" if sign == 1 else "anti"
+        c = "1/2" if sign == 1 else "-3/4"
+        linking = 1.0 if sign == 1 else 0.5
+        crossings = "AA" if sign == 1 else "ABBACC"
+        hinges = nine_hinge_binormals(sign=sign)
+        _export(
+            hinges,
+            f"analytic_k9_{orientation}_unknot",
             comment=(
                 rf"A reflection fixes $\cos\nu={c}$ and reduces closure to one "
                 rf"scalar equation with opposite signs at its bracket endpoints. "
@@ -552,7 +534,9 @@ def build_analytic_nine_samples() -> None:
                     f"Analytic K9 · reflection-symmetric unknot (SL = {linking:g})"
                 ),
                 "non_critical": True,
-                "source": JACOBI_PAPER, "knot": "unknot", "crossing_word": crossings,
+                "source": JACOBI_PAPER,
+                "knot": "unknot",
+                "crossing_word": crossings,
                 **_checked(hinges, linking),
             },
         )
@@ -563,10 +547,9 @@ def build_torus_knot_sample() -> None:
 
     binormals = torus_knot_binormals(5, 2)
     invariants = _checked(binormals, 10.0)
-    export_sample(
+    _export(
         binormals,
         "torus_knot_k15_sl10",
-        directory=DATA_DIRECTORY,
         comment=(
             r"The three-edge cell repeats $M=5$ times with $k=2$ turns. "
             r"The explicit oriented family has $\mathrm{SL}=Mk=10$."
@@ -610,9 +593,7 @@ def annotate_mirror_principal_samples() -> None:
         expected = np.pi - principal_family(n).torsion_angle
         if abs(torsion - expected) > 1e-8:
             raise RuntimeError(f"{name} is not the mirror principal ring")
-        oriented = (
-            "oriented" if payload["metadata"].get("oriented") else "anti-oriented"
-        )
+        oriented = "oriented" if payload["metadata"]["oriented"] else "anti-oriented"
         payload["comment"] = (
             rf"The mirror of the principal family is obtained by "
             rf"$B_i\mapsto(-1)^i B_i$. At $N={n}$ the torsion angle "

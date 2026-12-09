@@ -1,356 +1,122 @@
-"""Tests for import/export functionality."""
+"""Reading and writing kaleidocycles as JSON and CSV."""
+
+from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from kaleidocycle import (
-    ConstraintConfig,
-    Kaleidocycle,
-    export_csv,
-    export_json,
-    import_csv,
-    import_json,
-    random_hinges,
-)
+from kaleidocycle.geometry import Kaleidocycle
+from kaleidocycle.io import export_csv, export_json, import_csv, import_json
+from kaleidocycle.samples import load_sample
 
 
-def test_json_export_import(tmp_path: Path) -> None:
-    """Test JSON export and import round-trip."""
-    # Create test data
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    filepath = tmp_path / "test.json"
-
-    metadata = {
-        "n": 6,
-        "oriented": True,
-        "seed": 42,
-        "test_value": 123.456,
-    }
-
-    # Export
-    export_json(hinges, filepath, metadata=metadata, include_derived=True)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # Verify - loaded is now a Kaleidocycle instance
-    assert loaded.n == 6
-    assert loaded.name == "test"
-    assert np.allclose(loaded.hinges, hinges)
-    assert loaded.metadata["seed"] == 42
-    assert loaded.metadata["test_value"] == 123.456
-    assert "curve" in loaded.metadata
-    assert "tangents" in loaded.metadata
-    # Check new fields
-    assert "cos_mean" in loaded.metadata
-    assert "cos_std" in loaded.metadata
-    assert isinstance(loaded.metadata["cos_mean"], float)
-    assert isinstance(loaded.metadata["cos_std"], float)
-
-
-def test_json_export_minimal(tmp_path: Path) -> None:
-    """Test JSON export without metadata or derived quantities."""
-    hinges = random_hinges(4, seed=10, oriented=False).as_array()
-    filepath = tmp_path / "minimal.json"
-
-    # Export without extras
-    export_json(hinges, filepath, metadata=None, include_derived=False)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # Verify - loaded is now a Kaleidocycle instance
-    assert loaded.n == 4
-    assert np.allclose(loaded.hinges, hinges)
-    # metadata dict still exists but should not have extra fields beyond cos_mean/cos_std
-    assert "curve" not in loaded.metadata
-    assert "tangents" not in loaded.metadata
-
-
-def test_json_export_writes_and_round_trips_explicit_name(tmp_path: Path) -> None:
-    """The stable sample name is a top-level JSON field and object attribute."""
-    hinges = random_hinges(4, seed=10, oriented=False).as_array()
-    filepath = tmp_path / "filename.json"
-
-    export_json(hinges, filepath, name="descriptive_name")
-
-    with filepath.open(encoding="utf-8") as handle:
-        payload = json.load(handle)
-    assert payload["name"] == "descriptive_name"
-    assert import_json(filepath).name == "descriptive_name"
-
-
-def test_csv_export_import(tmp_path: Path) -> None:
-    """Test CSV export and import round-trip."""
-    # Create test data
-    hinges = random_hinges(8, seed=99, oriented=True).as_array()
-    filepath = tmp_path / "test.csv"
-
-    # Export
-    export_csv(hinges, filepath, header=True)
-
-    # Import
-    loaded = import_csv(filepath)
-
-    # Verify shape and values
-    assert loaded.shape == hinges.shape
-    assert np.allclose(loaded, hinges)
-
-
-def test_csv_export_no_header(tmp_path: Path) -> None:
-    """Test CSV export without header."""
-    hinges = random_hinges(5, seed=20, oriented=False).as_array()
-    filepath = tmp_path / "no_header.csv"
-
-    # Export without header
-    export_csv(hinges, filepath, header=False)
-
-    # Import
-    loaded = import_csv(filepath)
-
-    # Verify
-    assert loaded.shape == hinges.shape
-    assert np.allclose(loaded, hinges)
-
-
-def test_csv_import_invalid_columns(tmp_path: Path) -> None:
-    """Test CSV import with wrong number of columns."""
-    filepath = tmp_path / "invalid.csv"
-
-    # Create invalid CSV with 4 columns instead of 3
-    with open(filepath, "w") as f:
-        f.write("1.0,2.0,3.0,4.0\n")
-        f.write("5.0,6.0,7.0,8.0\n")
-
-    # Should raise ValueError
-    with pytest.raises(ValueError, match="Expected 3 columns"):
-        import_csv(filepath)
-
-
-def test_json_csv_consistency(tmp_path: Path) -> None:
-    """Test that JSON and CSV export the same hinges."""
-    hinges = random_hinges(7, seed=77, oriented=True).as_array()
-
-    json_path = tmp_path / "test.json"
-    csv_path = tmp_path / "test.csv"
-
-    # Export to both formats
-    export_json(hinges, json_path)
-    export_csv(hinges, csv_path)
-
-    # Import from both
-    loaded_json = import_json(json_path)
-    loaded_csv = import_csv(csv_path)
-
-    # Verify they match - loaded_json is now a Kaleidocycle instance
-    assert np.allclose(loaded_json.hinges, loaded_csv)
-    assert np.allclose(loaded_json.hinges, hinges)
-
-
-def test_json_export_with_penalties(tmp_path: Path) -> None:
-    """Test JSON export with constraint penalties."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    filepath = tmp_path / "with_penalties.json"
-
-    config = ConstraintConfig(
-        oriented=True, enforce_anchors=False, constant_torsion=True
+@pytest.fixture(params=[1, -1], ids=["oriented", "anti-oriented"])
+def ring(request: pytest.FixtureRequest) -> Kaleidocycle:
+    return Kaleidocycle.random(
+        9,
+        sign=request.param,
+        seed=5,
+        name="ring",
+        comment="a random closed ring",
+        metadata={"source": "test", "weights": np.arange(3.0)},
     )
 
-    # Export with config
-    export_json(hinges, filepath, config=config, include_derived=True)
 
-    # Import
-    loaded = import_json(filepath)
+def test_json_round_trip(ring: Kaleidocycle, tmp_path: Path) -> None:
+    path = tmp_path / "ring.json"
+    export_json(ring, path)
+    loaded = import_json(path)
 
-    # Verify penalties are included - loaded is now a Kaleidocycle instance
-    assert "penalties" in loaded.metadata
-    assert "unit_norm" in loaded.metadata["penalties"]
-    assert "closure" in loaded.metadata["penalties"]
-    assert "constant_torsion" in loaded.metadata["penalties"]
-    assert "total" in loaded.metadata["penalties"]
-
-    # Verify all penalties are floats
-    for name, value in loaded.metadata["penalties"].items():
-        assert isinstance(value, float)
-
-    # Verify total is sum of individual penalties
-    individual_sum = sum(
-        v for k, v in loaded.metadata["penalties"].items() if k != "total"
+    np.testing.assert_array_equal(loaded.binormals, ring.binormals)
+    assert (loaded.sign, loaded.name, loaded.comment) == (
+        ring.sign,
+        "ring",
+        "a random closed ring",
     )
-    assert np.isclose(loaded.metadata["penalties"]["total"], individual_sum)
+    assert dict(loaded.metadata) == {"source": "test", "weights": [0.0, 1.0, 2.0]}
+
+    export_json(loaded, path)
+    assert import_json(path).binormals.tolist() == ring.binormals.tolist()
 
 
-# Tests for Kaleidocycle instance export
+def test_json_records_the_sign_and_derived_fields(
+    ring: Kaleidocycle, tmp_path: Path
+) -> None:
+    path = tmp_path / "ring.json"
+    export_json(ring, path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+
+    assert data["n"] == data["metadata"]["n"] == 9
+    assert data["metadata"]["oriented"] is (ring.sign == 1)
+    assert data["cos_mean"] == pytest.approx(np.cos(ring.torsion_angle))
+    assert data["cos_std"] < 1e-9
+    np.testing.assert_allclose(data["curve"], ring.vertices)
+    np.testing.assert_allclose(data["tangents"], ring.tangents)
+
+    export_json(ring, path, include_derived=False)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert not {"cos_mean", "cos_std", "tangents", "curve"} & data.keys()
 
 
-def test_json_export_kaleidocycle_instance(tmp_path: Path) -> None:
-    """Test JSON export with Kaleidocycle instance."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    filepath = tmp_path / "kaleidocycle.json"
-
-    # Export Kaleidocycle instance
-    export_json(kc, filepath, include_derived=True)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # Verify hinges match - loaded is now a Kaleidocycle instance
-    assert np.allclose(loaded.hinges, hinges)
-
-    # Verify metadata from Kaleidocycle
-    assert loaded.metadata["oriented"] == True
-    assert loaded.metadata["n"] == 6
-
-    # Verify derived quantities
-    assert "curve" in loaded.metadata
-    assert "tangents" in loaded.metadata
+def test_json_name_defaults_to_the_file_stem(tmp_path: Path) -> None:
+    ring = Kaleidocycle.random(7, sign=1, seed=1)
+    export_json(ring, tmp_path / "seven.json")
+    assert import_json(tmp_path / "seven.json").name == "seven"
 
 
-def test_json_export_kaleidocycle_with_metadata(tmp_path: Path) -> None:
-    """Test JSON export with Kaleidocycle and additional metadata."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    # Add some metadata to the Kaleidocycle
-    kc.metadata["custom_field"] = "test_value"
-    kc.metadata["energy"] = 123.456
-
-    filepath = tmp_path / "kaleidocycle_meta.json"
-
-    # Export with additional metadata (should merge)
-    extra_metadata = {"user_field": "user_value"}
-    export_json(kc, filepath, metadata=extra_metadata)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # Verify all metadata is present - loaded is now a Kaleidocycle instance
-    assert loaded.metadata["oriented"] == True
-    assert loaded.metadata["n"] == 6
-    assert loaded.metadata["custom_field"] == "test_value"
-    assert loaded.metadata["energy"] == 123.456
-    assert loaded.metadata["user_field"] == "user_value"
+def test_json_without_orientation_infers_the_sign(tmp_path: Path) -> None:
+    ring = Kaleidocycle.random(8, sign=-1, seed=2)
+    path = tmp_path / "bare.json"
+    path.write_text(json.dumps({"hinges": ring.binormals.tolist()}))
+    assert import_json(path).sign == -1
 
 
-def test_json_export_kaleidocycle_metadata_override(tmp_path: Path) -> None:
-    """Test that user metadata takes precedence over Kaleidocycle metadata."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    # Set some metadata in the Kaleidocycle
-    kc.metadata["value"] = "original"
-
-    filepath = tmp_path / "kaleidocycle_override.json"
-
-    # Export with metadata that overrides
-    override_metadata = {"value": "overridden"}
-    export_json(kc, filepath, metadata=override_metadata)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # User metadata should take precedence - loaded is now a Kaleidocycle instance
-    assert loaded.metadata["value"] == "overridden"
+def test_json_rejects_open_rings(tmp_path: Path) -> None:
+    path = tmp_path / "open.json"
+    rng = np.random.default_rng(0)
+    binormals = rng.standard_normal((8, 3))
+    binormals[-1] = binormals[0]
+    path.write_text(json.dumps({"hinges": binormals.tolist()}))
+    with pytest.raises(ValueError, match="closed"):
+        import_json(path)
 
 
-def test_example_comments_round_trip_through_json(tmp_path: Path) -> None:
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    path = tmp_path / "sample.json"
-    export_json(hinges, path)
-    cycle = import_json(path)
-    assert cycle.comment == ""
-    cycle.comment = "中央の例\n" + r"$$\mu=\frac{\pi}{2}$$"
-    export_json(cycle, path)
-    assert import_json(path).comment == cycle.comment
-    export_json(cycle, path, comment="")
-    assert import_json(path).comment == ""
+def test_comments_round_trip(tmp_path: Path) -> None:
+    sample = load_sample("generic_k8_nonoriented")
+    export_json(sample, tmp_path / "sample.json")
+    assert import_json(tmp_path / "sample.json").comment == sample.comment
 
 
-def test_csv_export_kaleidocycle_instance(tmp_path: Path) -> None:
-    """Test CSV export with Kaleidocycle instance."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    filepath = tmp_path / "kaleidocycle.csv"
-
-    # Export Kaleidocycle instance
-    export_csv(kc, filepath, header=True)
-
-    # Import
-    loaded = import_csv(filepath)
-
-    # Verify hinges match
-    assert loaded.shape == hinges.shape
-    assert np.allclose(loaded, hinges)
+def test_csv_round_trip_is_exact(ring: Kaleidocycle, tmp_path: Path) -> None:
+    path = tmp_path / "ring.csv"
+    export_csv(ring, path)
+    assert path.read_text().splitlines()[0] == "x,y,z"
+    loaded = import_csv(path)
+    np.testing.assert_array_equal(loaded.binormals, ring.binormals)
+    assert (loaded.sign, loaded.name) == (ring.sign, "ring")
 
 
-def test_csv_export_kaleidocycle_vs_array(tmp_path: Path) -> None:
-    """Test that CSV export from Kaleidocycle matches array export."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    csv_from_kc = tmp_path / "from_kc.csv"
-    csv_from_array = tmp_path / "from_array.csv"
-
-    # Export both ways
-    export_csv(kc, csv_from_kc)
-    export_csv(hinges, csv_from_array)
-
-    # Import both
-    loaded_kc = import_csv(csv_from_kc)
-    loaded_array = import_csv(csv_from_array)
-
-    # Should be identical
-    assert np.allclose(loaded_kc, loaded_array)
-    assert np.allclose(loaded_kc, hinges)
+def test_csv_without_header(tmp_path: Path) -> None:
+    ring = Kaleidocycle.random(7, sign=-1, seed=3)
+    path = tmp_path / "plain.csv"
+    np.savetxt(path, ring.binormals, delimiter=",", fmt="%.17g")
+    np.testing.assert_array_equal(import_csv(path, sign=-1).binormals, ring.binormals)
 
 
-def test_json_export_kaleidocycle_with_config(tmp_path: Path) -> None:
-    """Test JSON export with Kaleidocycle and constraint config."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    filepath = tmp_path / "kaleidocycle_config.json"
-
-    config = ConstraintConfig(oriented=True, constant_torsion=True)
-
-    # Export with config to compute penalties
-    export_json(kc, filepath, config=config, include_derived=True)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # Verify penalties are included - loaded is now a Kaleidocycle instance
-    assert "penalties" in loaded.metadata
-    assert "total" in loaded.metadata["penalties"]
-
-    # Verify metadata from Kaleidocycle
-    assert loaded.metadata["oriented"] == True
+def test_csv_needs_three_columns(tmp_path: Path) -> None:
+    path = tmp_path / "bad.csv"
+    path.write_text("x,y\n1,0\n0,1\n")
+    with pytest.raises(ValueError, match="three columns"):
+        import_csv(path)
 
 
-def test_json_export_kaleidocycle_computed_properties(tmp_path: Path) -> None:
-    """Test that computed properties from Kaleidocycle are exported."""
-    hinges = random_hinges(6, seed=42, oriented=True).as_array()
-    kc = Kaleidocycle(hinges=hinges, oriented=True)
-
-    # Compute some properties
-    kc.compute(["geometric", "topological"])
-
-    filepath = tmp_path / "kaleidocycle_computed.json"
-
-    # Export
-    export_json(kc, filepath)
-
-    # Import
-    loaded = import_json(filepath)
-
-    # Metadata should include computed properties - loaded is now a Kaleidocycle instance
-    assert "geometric" in loaded.metadata
-    assert "topological" in loaded.metadata
-    # The metadata dict should have been populated by compute()
+def test_json_and_csv_agree(ring: Kaleidocycle, tmp_path: Path) -> None:
+    export_json(ring, tmp_path / "ring.json")
+    export_csv(ring, tmp_path / "ring.csv")
+    np.testing.assert_array_equal(
+        import_json(tmp_path / "ring.json").binormals,
+        import_csv(tmp_path / "ring.csv").binormals,
+    )

@@ -5,15 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from kaleidocycle.elliptic import (
-    closed_elliptic_family,
-    principal_family,
-    project_to_design_space,
-)
-from kaleidocycle.integrable import (
-    critical_multiplier,
-    framed_polygon_from_binormals,
-)
+from kaleidocycle.constraints import Constraints
+from kaleidocycle.elliptic import closed_elliptic_family, principal_family
+from kaleidocycle.integrable import framed_polygon_from_binormals
 from kaleidocycle.line_complex import (
     critical_wrench,
     height_vector,
@@ -21,15 +15,17 @@ from kaleidocycle.line_complex import (
     hinge_plucker_matrix,
     kinematic_residuals,
     kirchhoff_constant,
-    stationary_angular_velocity,
 )
 
 CRITICAL = [(7, 3, 1), (8, 3, 1), (9, 3, 1), (11, 5, 2), (12, 4, 1), (15, 5, 2)]
 
 
-def _critical(n_hinges: int, winding: int, level: int, phase: float = 0.37):
+PHASE = 0.37
+
+
+def _critical(n_hinges: int, winding: int, level: int):
     family = closed_elliptic_family(n_hinges, winding=winding, level=level)
-    return family, family.configuration(phase)
+    return family, family.configuration(PHASE)
 
 
 def _noncritical(n_hinges: int, seed: int = 0):
@@ -38,11 +34,10 @@ def _noncritical(n_hinges: int, seed: int = 0):
     rng = np.random.default_rng(seed)
     configuration = principal_family(n_hinges).configuration(0.4)
     binormals = configuration.binormals[:-1]
-    cosine = 0.97 * np.cos(configuration.torsion_angle)
+    torsion_angle = np.arccos(0.97 * np.cos(configuration.torsion_angle))
     start = binormals + 0.05 * rng.standard_normal(binormals.shape)
-    closed = project_to_design_space(
-        np.vstack((start, -start[:1])), sign=-1, torsion_cosine=cosine
-    )
+    constraints = Constraints(-1, torsion_angle=torsion_angle)
+    closed = constraints.project(np.vstack((start, -start[:1])))
     return framed_polygon_from_binormals(closed, sign=-1)
 
 
@@ -73,8 +68,10 @@ def test_curvature_is_a_height_function(
     cosine = family.torsion_cosine
     sine = np.sqrt(1.0 - cosine**2)
     kappa = configuration.curvatures
-    multiplier = critical_multiplier(kappa, cosine, sign=family.sign)
-    assert multiplier == pytest.approx(family.multiplier, abs=1e-10)
+    # The closing relation lambda = 2c + E2 / N.
+    stationary = family.stationary(PHASE)
+    assert abs(stationary.axial_advance(family.torsion_angle)) < 1e-10 * n_hinges
+    multiplier = stationary.multiplier
 
     # s <V, T[n]> = lambda - 2c - kappa[n] kappa[n+1] / 2
     kappa_next = np.append(kappa[1:], family.sign * kappa[0])
@@ -130,6 +127,6 @@ def test_multiplier_is_the_stationary_angular_velocity(
     family, configuration = _critical(n_hinges, winding, level)
     vector, _ = height_vector(configuration)
     sine_squared = 1.0 - family.torsion_cosine**2
-    velocity = stationary_angular_velocity(configuration, family.multiplier)
+    velocity = family.stationary(PHASE).angular_velocity(configuration)
     assert velocity.shape == (n_hinges, 3)
     assert np.max(np.abs(velocity + sine_squared * vector)) < 1e-9

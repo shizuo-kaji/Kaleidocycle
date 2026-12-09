@@ -7,32 +7,33 @@ import pytest
 from scipy.integrate import quad
 from scipy.special import ellipe, ellipj, ellipk
 
-from kaleidocycle import Kaleidocycle, compute_linking_number
+from kaleidocycle.constraints import Constraints
 from kaleidocycle.elliptic import (
     closing_angle_curve,
     closing_moduli,
     continuum_constants,
     elliptic_family,
-    elliptic_torsion_cosine,
-    fixed_torsion_jacobian,
-    jacobi_operator,
     jacobi_zeta,
-    minimum_torsion_angle,
     principal_family,
     right_angle_family,
-    quadratic_inertia,
     torsion_hessian,
     torsion_limit_modulus,
 )
+from kaleidocycle.geometry import Kaleidocycle, self_linking
 from kaleidocycle.integrable import (
-    critical_multiplier,
-    critical_torsion_cosine,
     first_hamiltonian,
-    mkdv_hierarchy_field,
-    qrt_invariant,
+    framed_polygon_from_binormals,
+    hierarchy_field,
     reconstruct_framed_polygon,
-    variational_recurrence_residual,
+    twisted_shift,
 )
+from kaleidocycle.stationary import Stationary, quadratic_inertia
+
+
+def _jacobian_rank(binormals: np.ndarray, constraints: Constraints) -> int:
+    jacobian = constraints.jacobian(constraints.pack(binormals))
+    singular = np.linalg.svd(jacobian, compute_uv=False)
+    return int(np.sum(singular > 1e-9 * singular[0]))
 
 
 @pytest.mark.parametrize(
@@ -100,15 +101,18 @@ def test_jacobi_zeta_matches_quadrature() -> None:
 @pytest.mark.parametrize(("n", "m", "k"), [(7, 3, 0.4), (10, 4, 0.7), (13, 5, 0.9)])
 def test_family_solves_stationary_recurrence(n: int, m: int, k: float) -> None:
     family = elliptic_family(n, m, k)
-    kappa = family.curvatures(0.37)
-    sign = family.sign
-    assert sign == (-1) ** m
-    residual = variational_recurrence_residual(kappa, family.multiplier, sign=sign)
-    assert np.max(np.abs(residual)) < 1e-12
-    assert np.ptp(qrt_invariant(kappa, family.multiplier, sign=sign)) < 1e-12
+    stationary = family.stationary(0.37)
+    assert family.sign == (-1) ** m
+    assert np.max(np.abs(stationary.residual)) < 1e-12
+    assert np.ptp(stationary.invariants) < 1e-12
+    np.testing.assert_allclose(stationary.invariants, stationary.invariant, atol=1e-12)
     # The zeta formula for c_m equals (lambda - E2/N) / 2.
-    lam = critical_multiplier(kappa, family.torsion_cosine, sign=sign)
-    assert lam == pytest.approx(family.multiplier, abs=1e-12)
+    assert np.cos(stationary.torsion_angle) == pytest.approx(
+        family.torsion_cosine, abs=1e-12
+    )
+    assert stationary.axial_advance(family.torsion_angle) == pytest.approx(
+        0.0, abs=1e-11
+    )
 
 
 @pytest.mark.parametrize(("n", "m"), [(7, 3), (9, 4), (13, 6), (15, 7)])
@@ -116,7 +120,7 @@ def test_torsion_branch_is_positive_with_one_admissible_interval(
     n: int, m: int
 ) -> None:
     moduli = np.linspace(1e-3, 1.0 - 1e-6, 400)
-    cosines = np.array([elliptic_torsion_cosine(n, m, k) for k in moduli])
+    cosines = np.array([elliptic_family(n, m, k).torsion_cosine for k in moduli])
     _, cn, _, _ = ellipj(2.0 * ellipk(moduli**2) * m / n, moduli**2)
     assert np.all(cn > 0.0)
     assert np.all(cosines > cn)
@@ -127,6 +131,8 @@ def test_torsion_branch_is_positive_with_one_admissible_interval(
     assert np.count_nonzero(np.diff(admissible.astype(int))) == 1
     limit = torsion_limit_modulus(n, m)
     assert moduli[admissible][-1] < limit < moduli[~admissible][0]
+    inner = torsion_limit_modulus(n, m, torsion_angle=0.1)
+    assert elliptic_family(n, m, inner).torsion_angle == pytest.approx(0.1)
 
 
 def test_closing_angle_is_monotone_with_paper_endpoints() -> None:
@@ -145,21 +151,25 @@ def test_principal_family_reproduces_paper_table(n: int) -> None:
     assert np.linalg.norm(configuration.closure_residual) < 1e-12
     assert np.linalg.norm(configuration.monodromy_residual) < 1e-12
     assert family.torsion_angle / np.pi == pytest.approx(PAPER_MU_OVER_PI[n], abs=6e-6)
-    # The c formula of the variational-recurrence theorem.
+    # The c formula of the variational-recurrence theorem,
+    # c = sum(kappa[n-1] / kappa[n] + kappa[n] / kappa[n-1]) / (2N).
     kappa = family.curvatures(0.3)
-    assert critical_torsion_cosine(kappa, sign=-1) == pytest.approx(
-        family.torsion_cosine, abs=1e-12
-    )
+    previous = twisted_shift(kappa, -1, sign=-1)
+    cosine = np.mean(previous / kappa + kappa / previous) / 2.0
+    assert cosine == pytest.approx(family.torsion_cosine, abs=1e-12)
+    # It equals (lambda - E2 / N) / 2 for the least-squares multiplier.
+    recovered = Stationary.from_curvatures(kappa, sign=-1)
+    assert recovered.multiplier == pytest.approx(family.multiplier, abs=1e-12)
+    assert recovered.torsion_angle == pytest.approx(family.torsion_angle, abs=1e-10)
 
 
 def test_minimum_torsion_decreases_and_self_linking_is_three_halves() -> None:
-    angles = [minimum_torsion_angle(n) for n in range(7, 14)]
+    angles = [principal_family(n).torsion_angle for n in range(7, 14)]
     assert np.all(np.diff(angles) < 0.0)
     family = principal_family(9)
     for phase in np.linspace(0.0, family.phase_period, 4, endpoint=False):
-        # compute_linking_number is 2 SL in the paper's normalisation.
-        lk = compute_linking_number(family.binormals(phase))
-        assert lk == pytest.approx(3.0, abs=1e-6)
+        binormals = family.configuration(phase).binormals
+        assert 2.0 * self_linking(binormals) == pytest.approx(3.0, abs=1e-6)
 
 
 def test_seven_hinge_energy_is_function_of_torsion() -> None:
@@ -174,17 +184,12 @@ def test_seven_hinge_energy_is_function_of_torsion() -> None:
 
 def test_fixed_torsion_jacobian_loses_one_rank_at_critical_points() -> None:
     family = principal_family(9)
-    singular = np.linalg.svd(
-        fixed_torsion_jacobian(family.binormals(0.4), sign=-1), compute_uv=False
-    )
-    assert np.sum(singular > 1e-9 * singular[0]) == 2 * 9 + 2
-    generic = Kaleidocycle(
-        9, oriented=False, solver_options={"mode": "random_feasible"}, seed=3
-    )
-    singular = np.linalg.svd(
-        fixed_torsion_jacobian(generic.hinges, sign=-1), compute_uv=False
-    )
-    assert np.sum(singular > 1e-9 * singular[0]) == 2 * 9 + 3
+    critical = Constraints(-1, torsion_angle=family.torsion_angle)
+    binormals = family.configuration(0.4).binormals
+    assert _jacobian_rank(binormals, critical) == 2 * 9 + 2
+    generic = Kaleidocycle.random(9, sign=-1, seed=3)
+    fixed = Constraints(-1, torsion_angle=generic.torsion_angle)
+    assert _jacobian_rank(generic.binormals, fixed) == 2 * 9 + 3
 
 
 @pytest.mark.parametrize(
@@ -193,25 +198,28 @@ def test_fixed_torsion_jacobian_loses_one_rank_at_critical_points() -> None:
 def test_torsion_index_theorem(n: int, m: int) -> None:
     for k in closing_moduli(n, m):
         family = elliptic_family(n, m, k)
-        hessian = torsion_hessian(family.binormals(0.37), sign=family.sign)
+        binormals = family.configuration(0.37).binormals
+        hessian = torsion_hessian(binormals, sign=family.sign)
         assert hessian.stationarity_residual < 1e-10
         assert hessian.inertia == (n - m - 3, m - 3, 1)
         assert np.allclose(hessian.torsion_multipliers, -1.0 / n, atol=1e-12)
-        jacobi = jacobi_operator(
-            family.curvatures(0.37), family.multiplier, sign=family.sign
-        )
-        assert quadratic_inertia(jacobi) == (m, n - m - 1, 1)
+        stationary = family.stationary(0.37)
+        assert quadratic_inertia(stationary.jacobi_operator()) == (m, n - m - 1, 1)
+        assert stationary.restricted_inertia() == (m - 1, n - m - 1, 1)
 
 
 def test_multiplier_vector_and_jacobi_kernel() -> None:
     family = principal_family(10)
-    hessian = torsion_hessian(family.binormals(0.2), sign=-1)
+    ring = family.configuration(0.2)
+    hessian = torsion_hessian(ring.binormals, sign=-1)
+    # The Lagrange multiplier of the closing constraint is -V / (2N).
+    stationary = family.stationary(0.2)
+    vector = stationary.axis(ring).vector
     np.testing.assert_allclose(
-        hessian.closure_multiplier, family.multiplier_vector(0.2), atol=1e-12
+        hessian.closure_multiplier, -vector / (2 * 10), atol=1e-12
     )
-    kappa = family.curvatures(0.2)
-    first_field = mkdv_hierarchy_field(kappa, 1, sign=-1)
-    jacobi = jacobi_operator(kappa, family.multiplier, sign=-1)
+    first_field = hierarchy_field(stationary.curvatures, 1, sign=-1)
+    jacobi = stationary.jacobi_operator()
     assert np.linalg.norm(jacobi @ first_field) < 1e-12 * np.linalg.norm(first_field)
 
 
@@ -224,39 +232,28 @@ def test_continuum_constants_and_rates() -> None:
     assert abs(60 * family.torsion_angle - c_inf) * 60**2 < 40.0
 
 
-def test_local_dof_default_counts_design_space_dimension() -> None:
+def test_design_space_has_dimension_n_minus_five() -> None:
+    # Free torsion: 3N + 1 unknowns, 2N + 3 independent equations and three
+    # rotations leave N - 5 degrees of freedom.
     for n in (9, 10):
-        kc = Kaleidocycle(
-            n, oriented=False, solver_options={"mode": "random_feasible"}, seed=1
-        )
-        assert kc.local_dof()["dof"] == n - 5
+        binormals = Constraints(-1).random(n, seed=1)
+        free = Constraints(-1)
+        assert 3 * n + 1 - _jacobian_rank(binormals, free) - 3 == n - 5
 
 
-def test_finite_motion_dof_matches_index_theorem() -> None:
-    from kaleidocycle import ConstraintConfig
-    from kaleidocycle.optimality import finite_motion_dof
-
+def test_fixed_torsion_motions_match_index_theorem() -> None:
     family = principal_family(9)
-    config = ConstraintConfig(
-        oriented=False, full_alignment=True, reference_torsion=family.torsion_cosine
-    )
-    # The exact (JAX) Jacobian matters here: near a critical circle the
-    # fixed-torsion Jacobian is nearly singular and amplifies the noise of a
-    # finite-difference Jacobian.
-    info = finite_motion_dof(family.binormals(0.3), config, seed=0, backend="jax")
-    # Linearised count N - 5 (rank loss), but the fibre is one circle.
-    assert info["infinitesimal_dof"] == 4
-    assert info["finite_dof"] == 1
+    binormals = family.configuration(0.3).binormals
+    fixed = Constraints(-1, torsion_angle=family.torsion_angle)
+    # Linearised count N - 5 = 4 (one rank is lost on the critical circle) ...
+    assert 3 * 9 - _jacobian_rank(binormals, fixed) - 3 == 4
+    # ... but the torsion Hessian is positive definite across the circle, so
+    # the fibre of the minimum torsion angle is the circle alone.
+    assert torsion_hessian(binormals, sign=-1).inertia == (3, 0, 1)
 
-    generic = Kaleidocycle(
-        10, oriented=False, solver_options={"mode": "random_feasible"}, seed=0
-    )
-    torsion = float(generic.hinges[0] @ generic.hinges[1])
-    config = ConstraintConfig(
-        oriented=False, full_alignment=True, reference_torsion=torsion
-    )
-    info = generic.finite_motion_dof(config=config, seed=0, backend="jax")
-    assert info["infinitesimal_dof"] == info["finite_dof"] == 10 - 6
+    generic = Kaleidocycle.random(10, sign=-1, seed=0)
+    fixed = Constraints(-1, torsion_angle=generic.torsion_angle)
+    assert 3 * 10 - _jacobian_rank(generic.binormals, fixed) - 3 == 10 - 6
 
 
 @pytest.mark.parametrize(
@@ -264,8 +261,6 @@ def test_finite_motion_dof_matches_index_theorem() -> None:
     [(6, 1, 3.0 * np.log(4.0)), (8, 1, 4.0 * np.log(2.0)), (10, 2, None)],
 )
 def test_right_angle_family_is_a_closed_critical_circle(n, level, energy) -> None:
-    from kaleidocycle.elliptic import right_angle_family
-
     family = right_angle_family(n, level)
     assert family.sign == (-1) ** (n // 2)
     assert family.torsion_angle == pytest.approx(np.pi / 2, abs=1e-12)
@@ -285,8 +280,7 @@ def test_right_angle_family_is_a_closed_critical_circle(n, level, energy) -> Non
 
 
 def test_torus_knot_ring_has_quadratic_self_linking() -> None:
-    from kaleidocycle.elliptic import torus_knot_binormals
-    from kaleidocycle.integrable import framed_polygon_from_binormals
+    from kaleidocycle.examples import torus_knot_binormals
 
     binormals = torus_knot_binormals(5, 2)
     assert binormals.shape == (16, 3)
@@ -297,18 +291,18 @@ def test_torus_knot_ring_has_quadratic_self_linking() -> None:
     polygon = framed_polygon_from_binormals(binormals)
     assert np.linalg.norm(polygon.vertices[-1] - polygon.vertices[0]) < 1e-12
     assert np.all(polygon.curvatures > 0.0)
-    # compute_linking_number is 2 SL: SL = cells * turns = 10.
-    assert compute_linking_number(binormals) == pytest.approx(20.0, abs=1e-8)
-    mirrored = torus_knot_binormals(5, 2, mirror=True)
+    # SL = cells * turns = 10.
+    assert 2.0 * self_linking(binormals) == pytest.approx(20.0, abs=1e-8)
+    # The mirror image B[n] -> (-1)**n B[n] has SL = 3 cells / 2 - cells * turns.
+    mirrored = binormals * ((-1.0) ** np.arange(16))[:, None]
     np.testing.assert_allclose(mirrored[-1], -mirrored[0], atol=1e-14)
-    assert compute_linking_number(mirrored) == pytest.approx(-5.0, abs=1e-8)
+    assert 2.0 * self_linking(mirrored) == pytest.approx(-5.0, abs=1e-8)
     with pytest.raises(ValueError):
         torus_knot_binormals(6, 2)
 
 
 def test_featured_critical_samples_solve_the_stationary_recurrence() -> None:
-    from kaleidocycle import load_sample, sample_catalogue
-    from kaleidocycle.integrable import framed_polygon_from_binormals
+    from kaleidocycle.samples import sample_catalogue
 
     critical = [
         entry["name"]
@@ -317,14 +311,13 @@ def test_featured_critical_samples_solve_the_stationary_recurrence() -> None:
     ]
     assert {"classic_k6_right_angle", "principal_k7_minimum"} <= set(critical)
     for name in critical:
-        cycle = load_sample(name)
-        hinges = cycle.hinges
-        sign = 1 if np.allclose(hinges[-1], hinges[0]) else -1
-        kappa = framed_polygon_from_binormals(hinges).curvatures
-        cosine = float(np.mean(np.einsum("ij,ij->i", hinges[:-1], hinges[1:])))
-        multiplier = critical_multiplier(kappa, cosine, sign=sign)
-        residual = variational_recurrence_residual(kappa, multiplier, sign=sign)
-        assert np.max(np.abs(residual)) < 1e-9, name
+        ring = Kaleidocycle.sample(name)
+        polygon = framed_polygon_from_binormals(ring.binormals, sign=ring.sign)
+        stationary = Stationary.from_curvatures(polygon.curvatures, sign=ring.sign)
+        assert np.max(np.abs(stationary.residual)) < 1e-9, name
+        # The multiplier is 2c + E2 / N: the closing relation holds.
+        advance = stationary.axial_advance(polygon.torsion_angle)
+        assert abs(advance) < 1e-9 * ring.n, name
 
 
 @pytest.mark.parametrize(
@@ -332,13 +325,12 @@ def test_featured_critical_samples_solve_the_stationary_recurrence() -> None:
     [(7, 3, (0.48, 0.27)), (9, 3, (0.34, 0.29)), (15, 5, (0.40, 0.69))],
 )
 def test_theta_solutions_are_closed_elliptic_families(n, m, guess) -> None:
-    from kaleidocycle import generate_theta_binormals
-    from kaleidocycle.theta import solve_closure_conditions
+    from kaleidocycle.theta import solve_closure_conditions, theta_binormals
 
     v, r, y = solve_closure_conditions(n, m=m, initial_guess=guess)
     # t = 0 places zero-curvature vertices exactly on samples for (9, 3) and
     # (15, 5), where the theta formula has a removable singularity.
-    binormals = generate_theta_binormals(v, 0.0, r, y, n, t=0.0)
+    binormals = theta_binormals(v, 0.0, r, y, n, t=0.0)
     dots = np.einsum("ij,ij->i", binormals[:-1], binormals[1:])
     assert np.ptp(dots) < 1e-8
     torsion = float(np.arccos(np.mean(dots)))

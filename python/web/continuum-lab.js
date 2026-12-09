@@ -255,7 +255,11 @@
     const table = container.querySelector("tbody"), canvas = container.querySelector("canvas");
     let rows = [], limit, curve, frame = 0, revision = 0, activeSource = "";
     let modelRef, selectionKey;
-    const keyOf = s => s ? [s.n, s.m, s.j, Boolean(s.mirror)].join("/") : "";
+    const keyOf = s => s ? [s.n, s.m, s.j].join("/") : "";
+    // The branch is the acute (or right-angle) circle Γ_{m,j}, m ≤ N/2. The
+    // mirror circle Γ_{N−m,j} at phase t is the mirror image of it at −t.
+    const acute = s => ({ ...s, m: Math.min(s.m, s.n - s.m),
+      phaseFraction: 2 * s.m > s.n ? -s.phaseFraction : s.phaseFraction });
 
     function resetResults() {
       revision++;
@@ -287,9 +291,9 @@
         label.textContent = "This model has no identified elliptic branch.";
         return;
       }
-      const { n, m, j, mirror } = selection;
+      const { n, m, j } = acute(selection);
       label.textContent = "Current branch · N = " + n + " · m = " + m + " · j = " + j
-        + (mirror ? " · acute representative (μ = π − μ*)" : "")
+        + (m !== selection.m ? " · acute representative of m = " + selection.m + " (μ = π − μ*)" : "")
         + (n === 2 * m ? ". Refinement starts at N = " + (n + 1) + "." : "");
       if (m <= 30) {
         winding.value = String(m); setBranches(j);
@@ -330,8 +334,9 @@
 
     async function compare(source) {
       refresh();
-      const selected = getSelection();
-      if (source === "current" && !selected) return;
+      const current = getSelection();
+      if (source === "current" && !current) return;
+      const selected = current && acute(current);
       const manual = source === "manual";
       const m = manual ? Number(winding.value) : selected.m;
       const j = manual ? Number(branch.value) : selected.j;

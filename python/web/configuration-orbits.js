@@ -3,59 +3,16 @@
   'use strict';
   const K = global.Kaleidocycle, F = global.KaleidocycleFamilies, lab = global.KaleidocycleFibreLab;
   const wrap = (x) => x - Math.floor(x);
-  const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
-  const difference = (a, b) => a.map((v, i) => v - b[i]);
+  const { dot, difference } = global.KaleidocycleFormat;
 
-  /** The labelled curvatures of a critical circle at a phase given in turns. */
-  function circleCurvatures(circle, fraction) {
-    const q = circle.family.curvatures(wrap(fraction) * circle.family.phasePeriod);
-    return circle.mirror ? q.map((v, i) => i % 2 ? -v : v) : q;
-  }
-
-  /** The derivative of circleCurvatures with respect to the phase in turns. */
-  function circleTangent(circle, fraction) {
-    const { amplitude, modulus, phasePeriod, step } = circle.family;
-    const phase = wrap(fraction) * phasePeriod;
-    return Array.from({ length: circle.n }, (_, i) => {
-      const { sn, dn } = F.jacobiFunctions(phase + i * step, modulus);
-      const value = -amplitude * sn * dn * phasePeriod;
-      return circle.mirror && i % 2 ? -value : value;
-    });
-  }
-
-  function phaseOf(circle, model) {
-    if (circle.n !== model.n || circle.sign !== model.sign ||
-        Math.abs(circle.torsionAngle - model.torsionAngle) > 2e-8) return null;
-    const { amplitude, modulus, phasePeriod, step } = circle.family;
-    const q = model.curvatures;
-    // Invert cn away from its extrema. The other labelled hinges resolve its two branches.
-    let i = 0;
-    for (let j = 1; j < q.length; ++j) if (Math.abs(q[j]) < Math.abs(q[i])) i = j;
-    const value = (circle.mirror && i % 2 ? -q[i] : q[i]) / amplitude;
-    let lo = 0, hi = phasePeriod / 2;
-    for (let k = 0; k < 34; ++k) {
-      const mid = (lo + hi) / 2;
-      if (F.jacobiFunctions(mid, modulus).cn > value) lo = mid;
-      else hi = mid;
-    }
-    const u = (lo + hi) / 2;
-    let fraction = null, error = Infinity;
-    for (const candidate of [u, -u]) {
-      const t = wrap((candidate - i * step) / phasePeriod);
-      const distance = Math.hypot(...difference(circleCurvatures(circle, t), q));
-      if (distance < error) { error = distance; fraction = t; }
-    }
-    return error <= 4e-6 * Math.max(1, Math.hypot(...q)) ? fraction : null;
-  }
-
-  // Some catalogue models store only rounded hinges. Test the complete labelled
-  // principal circle (including its mirror) before relying on linearised rank.
+  // Some catalogue models store only rounded binormals. Test the complete
+  // labelled circles Γ_{3,1} and Γ_{N−3,1} before relying on linearised rank.
   function principalCircle(model) {
     if (model.n < 6 || model.n > 120 ||
         K.recurrenceDiagnostics(model.curvatures, model.torsionAngle, model.sign).residual > 1e-4) return null;
-    for (const mirror of [false, true]) {
-      const circle = F.criticalCircle(model.n, 3, 1, { mirror });
-      if (phaseOf(circle, model) !== null) return circle;
+    for (const m of [3, model.n - 3]) {
+      const circle = F.criticalCircle(model.n, m, 1);
+      if (circle.phaseOf(model) !== null) return circle;
     }
     return null;
   }
@@ -69,10 +26,10 @@
       title: saddle ? 'Critical orbit' : 'Phase circle',
       description: saddle ? 'Only the critical orbit is drawn.' : '',
       coordinates(model) {
-        const fraction = phaseOf(circle, model);
-        return fraction === null ? null : [fraction];
+        const turns = circle.phaseOf(model);
+        return turns === null ? null : [turns];
       },
-      target(x) { return { curvatures: circleCurvatures(circle, x), phase: wrap(x) * circle.family.phasePeriod }; },
+      target(x) { return { curvatures: circle.curvatures(x), phase: wrap(x) }; },
     };
   }
 
@@ -93,10 +50,10 @@
       if (model.sign !== -1 || Math.min(Math.abs(initial.torsionAngle - mu8),
           Math.abs(Math.PI - initial.torsionAngle - mu8)) > 0.04) return null;
     }
-    const work = new K.Model({ n: model.n, hinges: model.hinges() });
+    const work = new K.Model({ n: model.n, hinges: model.binormals });
     work.restore(initial);
     if (two) {
-      const a = work.vectorField('hierarchy', 1), b = work.vectorField('hierarchy', 2);
+      const a = work.vectorField(1), b = work.vectorField(2);
       const areaSquared = dot(a, a) * dot(b, b) - dot(a, b) ** 2;
       if (!(areaSquared > 1e-9 * Math.max(1, dot(a, a) * dot(b, b)))) return null;
     }
@@ -114,12 +71,12 @@
       for (let i = 0; i < 7; ++i) {
         const delta = difference(goal, work.curvatures);
         if (Math.hypot(...delta) < 2e-8) return times;
-        const v = work.vectorField('hierarchy', 1);
+        const v = work.vectorField(1);
         const vv = dot(v, v);
         if (vv < 1e-12) return null;
         let dt1 = dot(delta, v) / vv, dt2 = 0;
         if (two) {
-          const w = work.vectorField('hierarchy', 2);
+          const w = work.vectorField(2);
           const vw = dot(v, w) / vv;
           const transverse = w.map((x, j) => x - vw * v[j]);
           const norm2 = dot(transverse, transverse);
@@ -222,7 +179,5 @@
     return chart;
   }
 
-  global.KaleidocycleConfigurationOrbits = Object.freeze({
-    circleCurvatures, circleTangent, phaseOf, principalCircle, phaseCircle, periodic,
-  });
+  global.KaleidocycleConfigurationOrbits = Object.freeze({ principalCircle, phaseCircle, periodic });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -2,22 +2,14 @@
 (function initialiseHessianLab(global) {
   "use strict";
 
-  const dot = (a, b) => {
-    let result = 0;
-    for (let i = 0; i < a.length; i++) result += a[i] * b[i];
-    return result;
-  };
-  const norm = vector => Math.sqrt(dot(vector, vector));
-  const cross = (a, b) => [
-    a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
-  ];
+  const K = global.Kaleidocycle;
+  const { dot, norm, cross } = global.KaleidocycleFormat;
   const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const dimensionLimit = 60;
   const zeros = size => new Float64Array(size);
 
   function designSystem(b, sigma, cosine) {
     const n = b.length, dimension = 3 * n + 1;
-    const rows = Array.from({ length: 2 * n + 3 }, () => zeros(dimension));
     const rotations = axes.map(() => zeros(dimension));
     const closure = [0, 0, 0];
     let squaredError = 0;
@@ -26,21 +18,13 @@
       const next = b[j].map(value => seam * value);
       const edge = cross(b[i], next);
       squaredError += (dot(b[i], b[i]) - 1) ** 2 + (dot(b[i], next) - cosine) ** 2;
-      rows[n + i][dimension - 1] = -1;
       for (let axis = 0; axis < 3; axis++) {
         closure[axis] += edge[axis];
-        rows[i][3 * i + axis] = 2 * b[i][axis];
-        rows[n + i][3 * i + axis] = next[axis];
-        rows[n + i][3 * j + axis] = seam * b[i][axis];
         rotations[axis].set(cross(axes[axis], b[i]), 3 * i);
-        const left = cross(axes[axis], next), right = cross(b[i], axes[axis]);
-        for (let xyz = 0; xyz < 3; xyz++) {
-          rows[2 * n + xyz][3 * i + axis] += left[xyz];
-          rows[2 * n + xyz][3 * j + axis] += seam * right[xyz];
-        }
       }
     }
-    return { rows, rotations, constraintError: Math.sqrt(squaredError + dot(closure, closure)) };
+    return { rows: K.constraintJacobian(b, sigma, true), rotations,
+      constraintError: Math.sqrt(squaredError + dot(closure, closure)) };
   }
 
   // Reorthogonalised modified Gram–Schmidt. Retain J=LQ so that Jᵀλ=e_c
@@ -151,7 +135,7 @@
   function measure(model) {
     const n = model.n, sigma = model.sign, sine = Math.sin(model.torsionAngle);
     if (n < 7 || n > dimensionLimit) throw new Error('Select a circle with 7–60 hinges.');
-    const b = model.hinges().slice(0, -1);
+    const b = model.binormals.slice(0, -1);
     const { rows, rotations, constraintError } = designSystem(b, sigma, Math.cos(model.torsionAngle));
     if (constraintError > 1e-6) throw new Error('The design constraints exceed the numerical tolerance.');
     const { multipliers, tangent, stationarityError } = multipliersAndTangent(rows, rotations);

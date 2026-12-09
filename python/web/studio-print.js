@@ -1,0 +1,762 @@
+/* Kaleidocycle Studio: printable twisted-plate links built in the browser with manifold-3d. */
+(function initialiseStudioPrint(studio) {
+  "use strict";
+
+  if (!studio) return; // studio-session.js has reported the missing files.
+  const { controls, element, Mathematics, optimizer, Print, THREE, toast, viewport, camera,
+    cameraState, linkColours, modelGroup, rebuildGeometry, threeVector, updateCamera } = studio;
+
+  // Printable twisted-plate links (one instanced mesh per part).
+  const printGroup = new THREE.Group();
+  printGroup.visible = false;
+  modelGroup.add(printGroup);
+  const printMaterials = {
+    plate: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.03 }),
+    ring: new THREE.MeshStandardMaterial({ color: 0xe8efe4, roughness: 0.5, metalness: 0.04 }),
+    pin: new THREE.MeshStandardMaterial({ color: 0xd9c38f, roughness: 0.38, metalness: 0.32 }),
+  };
+  const printPairGroup = new THREE.Group();
+  printPairGroup.name = "contact-pair";
+  printPairGroup.visible = false;
+  printGroup.add(printPairGroup);
+  const pairMaterials = [0xff8a42, 0x49ceff].map((colour) =>
+    new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).convertSRGBToLinear(), roughness: 0.55 }));
+  const contextColour = new THREE.Color(0x788982).convertSRGBToLinear();
+  const contactOverlay = element("printContactOverlay");
+  const contactSummary = element("printContactSummary");
+  const pairMarkers = Array.from(element("printContactMarkers").children);
+  let labelledWitness = null;
+  const printState = {
+    enabled: false,
+    loading: null,
+    builder: null,
+    unit: null,
+    instances: {},
+    timer: null,
+    building: null,
+    error: "",
+    closestApproach: null,
+    contactWitness: null,
+    checking: false,
+    // A finished check, and the notice shown once its verdict is out of date.
+    checked: false,
+    contactNotice: "",
+    contactRevision: 0,
+  };
+
+  const PRINT_ENGINE_URL = "vendor/manifold-classic.js";
+  const printMatrix = new THREE.Matrix4();
+  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function printNumber(input, fallback) {
+    if (input.disabled) return undefined;
+    if (input.validity.badInput) return NaN;
+    if (input.value === "") return fallback;
+    return input.valueAsNumber;
+  }
+
+  function printOverrides() {
+    const defaults = Print.DEFAULTS;
+    return {
+      ribbon_width: printNumber(controls.printWidth, defaults.ribbon_width),
+      edge_length: printNumber(controls.printEdge, defaults.edge_length),
+      body_thickness: printNumber(controls.printThickness, defaults.body_thickness),
+      hinge_type: controls.printHinge.value,
+      with_ring: controls.printRing.checked,
+      pin_fit_clearance: printNumber(controls.printPinFit, defaults.pin_fit_clearance),
+      pin_clearance: printNumber(controls.printPinTurn, defaults.pin_clearance),
+      hinge_gap: printNumber(controls.printKnuckleGap, null),
+      gap: printNumber(controls.printEdgeGap, defaults.gap),
+      snap_gap: printNumber(controls.printSnapGap, defaults.snap_gap),
+      ring_gap: printNumber(controls.printRingGap, defaults.ring_gap),
+    };
+  }
+
+  function printContactLimit() {
+    const limit = controls.printMinClearance.valueAsNumber;
+    return Number.isFinite(limit) && limit > 0 ? limit : null;
+  }
+
+  function printGapText(gap, limit) {
+    if (gap > 0 && gap < 0.01) return `${gap.toPrecision(2)} mm`;
+    const rounded = gap.toFixed(2);
+    return gap < limit && Number(rounded) >= limit ? `< ${limit} mm` : `${rounded} mm`;
+  }
+
+  function invalidatePrintContacts() {
+    printState.contactRevision++;
+    if (printState.checking || printState.checked || printState.closestApproach) {
+      printState.contactNotice = "Run Check contacts again to update the result.";
+      setPrintStatus(printState.contactNotice);
+    }
+    printState.checked = false;
+    printState.contactWitness = null;
+    printState.closestApproach = null;
+    controls.printClosest.disabled = true;
+  }
+
+  function syncPrintFitFields() {
+    const pins = controls.printHinge.value === "pin";
+    for (const [input, active] of [
+      [controls.printPinFit, pins], [controls.printPinTurn, pins],
+      [controls.printSnapGap, !pins], [controls.printRingGap, controls.printRing.checked],
+    ]) {
+      input.closest("label").hidden = !active;
+      input.disabled = !active;
+    }
+    const gap = Print.CONSTANTS.default_hinge_gap[controls.printHinge.value];
+    controls.printKnuckleGap.placeholder = `Auto (${gap})`;
+  }
+
+  function setPrintTag(text) {
+    controls.printTag.textContent = text;
+  }
+
+  function setPrintStatus(text, isError = false) {
+    controls.printStatus.textContent = text;
+    controls.printStatus.classList.toggle("error", isError);
+  }
+
+  function showPrintSettingsStatus() {
+    const validLimit = printContactLimit() !== null;
+    controls.printMinClearance.setAttribute("aria-invalid", String(!validLimit));
+    if (printState.error) setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
+    else if (!validLimit) setPrintStatus("Enter a minimum contact clearance greater than 0 mm.", true);
+    else setPrintStatus(printState.contactNotice);
+  }
+
+  function loadPrintEngine() {
+    if (printState.builder) return Promise.resolve(printState.builder);
+    if (printState.loading) return printState.loading;
+    setPrintTag("Loading…");
+    printState.loading = new Promise((resolve, reject) => {
+      if (window.KaleidocycleManifold) {
+        resolve();
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = PRINT_ENGINE_URL;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error(`Could not load web/${PRINT_ENGINE_URL}.`));
+      document.head.append(script);
+    })
+      .then(() => window.KaleidocycleManifold.load())
+      .then((wasm) => {
+        printState.builder = Print.createBuilder(wasm);
+        return printState.builder;
+      });
+    printState.loading.catch(() => {
+      printState.loading = null;
+    });
+    return printState.loading;
+  }
+
+  function currentPlacements(display = studio.lastDisplay) {
+    return Print.linkPlacements(display.points, display.binormals);
+  }
+
+  function printKey(overrides, alpha) {
+    return JSON.stringify({ ...overrides, alpha: Math.round(alpha * 1e5) });
+  }
+
+  function disposePrintUnit() {
+    const unit = printState.unit;
+    if (!unit) return;
+    Object.values(unit.manifolds).forEach((item) => item?.delete());
+    printState.unit = null;
+  }
+
+  function geometryFromMesh({ positions, indices }) {
+    const indexed = new THREE.BufferGeometry();
+    indexed.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    indexed.setIndex(new THREE.BufferAttribute(indices, 1));
+    const flat = indexed.toNonIndexed();
+    indexed.dispose();
+    flat.computeVertexNormals();
+    return flat;
+  }
+
+  function createPrintMeshes() {
+    printPairGroup.clear(); // The pair reuses the geometry of the regular instances.
+    Object.values(printState.instances).forEach((instanced) => {
+      printGroup.remove(instanced);
+      instanced.geometry.dispose();
+      instanced.dispose?.();
+    });
+    printState.instances = {};
+    const unit = printState.unit;
+    if (!unit || !studio.model) return;
+    Object.entries(unit.meshes).forEach(([part, arrays]) => {
+      const instanced = new THREE.InstancedMesh(
+        geometryFromMesh(arrays),
+        printMaterials[part],
+        studio.model.n,
+      );
+      instanced.castShadow = true;
+      instanced.receiveShadow = true;
+      instanced.frustumCulled = false;
+      printState.instances[part] = instanced;
+      printGroup.add(instanced);
+      instanced.userData.pair = pairMaterials.map((material) => {
+        const highlighted = new THREE.Mesh(instanced.geometry, material);
+        highlighted.name = part;
+        highlighted.matrixAutoUpdate = false;
+        printPairGroup.add(highlighted);
+        return highlighted;
+      });
+    });
+  }
+
+  function updatePrintInstances(display, curvatureScale) {
+    const unit = printState.unit;
+    if (!unit || !display) return;
+    if (printState.instances.plate?.instanceMatrix.count !== studio.model.n) createPrintMeshes();
+    const placements = currentPlacements(display);
+    const scale = 1 / unit.cfg.edge_length;
+    const zb = unit.cfg.zBottomHinge;
+    const { plate, ring, pin } = printState.instances;
+    const witness = printState.contactWitness;
+    printPairGroup.visible = Boolean(witness);
+    for (const material of Object.values(printMaterials)) {
+      if (material.transparent === Boolean(witness)) continue;
+      material.transparent = Boolean(witness);
+      material.depthWrite = !witness;
+      material.opacity = witness ? 0.23 : 1;
+      material.needsUpdate = true;
+    }
+    let contextCount = 0;
+    function place(instanced, selected) {
+      if (!instanced) return;
+      if (selected < 0) instanced.setMatrixAt(contextCount, printMatrix);
+      else {
+        const highlighted = instanced.userData.pair[selected];
+        highlighted.matrix.copy(printMatrix);
+        highlighted.matrixWorldNeedsUpdate = true;
+      }
+    }
+    placements.forEach((placement, index) => {
+      const selected = witness?.i === index ? 0 : witness?.j === index ? 1 : -1;
+      printMatrix.fromArray(Print.placementMatrix(placement, scale, zb));
+      place(plate, selected);
+      place(ring, selected);
+      if (pin) {
+        printMatrix.fromArray(Print.placementMatrix(placement, scale, zb, false));
+        place(pin, selected);
+      }
+      if (selected < 0) {
+        const colour = witness ? contextColour : linkColours(index, curvatureScale)[0].clone().convertSRGBToLinear();
+        plate.setColorAt(contextCount++, colour);
+      }
+    });
+    [plate, ring, pin].forEach((instanced) => {
+      if (instanced) {
+        instanced.count = contextCount;
+        instanced.instanceMatrix.needsUpdate = true;
+      }
+    });
+    if (plate.instanceColor) plate.instanceColor.needsUpdate = true;
+    // The torsion moved (slider, Model lab): rebuild the link.
+    if (Math.abs(placements[0].alpha - unit.alpha) > 2e-4) schedulePrintBuild();
+  }
+
+  function updatePrintContactOverlay() {
+    const witness = printGroup.visible && printState.contactWitness;
+    contactOverlay.hidden = !witness;
+    if (!witness) {
+      labelledWitness = null;
+      return;
+    }
+    const pair = [witness.i, witness.j];
+    if (labelledWitness !== witness) {
+      labelledWitness = witness;
+      contactSummary.querySelector(".link-a").textContent = `Link ${pair[0] + 1}`;
+      contactSummary.querySelector(".link-b").textContent = `Link ${pair[1] + 1}`;
+      element("printContactGap").textContent = `Gap ${printGapText(witness.gap, witness.limit)} · minimum ${witness.limit} mm`;
+      pairMarkers.forEach((g, i) => { g.querySelector("text").textContent = pair[i] + 1; });
+    }
+    const width = viewport.clientWidth, height = viewport.clientHeight;
+    camera.updateMatrixWorld();
+    const anchors = pair.map((i) => {
+      const p = threeVector(studio.lastDisplay.points[i]).lerp(threeVector(studio.lastDisplay.points[i + 1]), 0.5).project(camera);
+      return { x: (1 + p.x) * width / 2, y: (1 - p.y) * height / 2, visible: Math.abs(p.z) <= 1 };
+    });
+    anchors.forEach((p, i) => {
+      const g = pairMarkers[i];
+      g.style.visibility = p.visible ? "visible" : "hidden";
+      if (!p.visible) return;
+      // Keep both numbers readable even if the projected link centres coincide.
+      const left = (anchors[0].x <= anchors[1].x) === (i === 0);
+      const x = THREE.MathUtils.clamp(p.x + (left ? -32 : 32), 16, width - 16);
+      const y = THREE.MathUtils.clamp(p.y - 23, 16, height - 16);
+      const [line, dot, badge] = g.children;
+      line.setAttribute("x1", p.x); line.setAttribute("y1", p.y);
+      line.setAttribute("x2", x); line.setAttribute("y2", y);
+      dot.setAttribute("cx", p.x); dot.setAttribute("cy", p.y);
+      badge.setAttribute("transform", `translate(${x} ${y})`);
+    });
+  }
+
+  function framePrintContact() {
+    if (!printState.contactWitness || !printGroup.visible) return;
+    const box = new THREE.Box3();
+    for (const mesh of printPairGroup.children) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrix));
+    }
+    if (box.isEmpty()) return;
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+    const narrowFov = Math.atan(Math.tan(halfFov) * Math.min(1, camera.aspect));
+    cameraState.target.copy(sphere.center);
+    cameraState.distance = Math.max(2, 1.35 * sphere.radius / Math.sin(narrowFov));
+    updateCamera();
+    if (viewport.getBoundingClientRect().top < 0) viewport.scrollIntoView({ block: "start" });
+  }
+
+  element("dismissPrintContact").addEventListener("click", () => {
+    printState.contactWitness = null;
+    rebuildGeometry();
+  });
+
+  function schedulePrintBuild(delay = 160) {
+    clearTimeout(printState.timer);
+    printState.timer = setTimeout(() => {
+      printState.timer = null;
+      buildPrintUnit().catch((error) => console.error(error));
+    }, delay);
+  }
+
+  function reportPrintError(error) {
+    printState.error = error.message || String(error);
+    controls.printInfo.hidden = true;
+    setPrintTag("Check settings");
+    showPrintSettingsStatus();
+    rebuildGeometry();
+  }
+
+  async function buildPrintUnit() {
+    if (!studio.model || !studio.lastDisplay) return null;
+    if (printState.building) return printState.building;
+    printState.building = (async () => {
+      let builder;
+      try {
+        builder = await loadPrintEngine();
+      } catch (error) {
+        printState.error = error.message;
+        setPrintTag("Error");
+        setPrintStatus(error.message, true);
+        return null;
+      }
+      const overrides = printOverrides();
+      const alpha = currentPlacements()[0].alpha;
+      let cfg;
+      let parts;
+      let pin = null;
+      const start = performance.now();
+      try {
+        cfg = Print.validate(Print.config({ ...overrides, torsion_angle: alpha }));
+        parts = builder.unit(cfg);
+        if (cfg.usesPins) pin = builder.pin(cfg);
+      } catch (error) {
+        parts?.plate.delete();
+        parts?.ring?.delete();
+        reportPrintError(error);
+        return null;
+      }
+      const meshes = { plate: Print.meshArrays(parts.plate) };
+      if (parts.ring) meshes.ring = Print.meshArrays(parts.ring);
+      if (pin) meshes.pin = Print.meshArrays(pin);
+      disposePrintUnit();
+      printState.unit = {
+        cfg,
+        alpha,
+        key: printKey(overrides, alpha),
+        meshes,
+        manifolds: { plate: parts.plate, ring: parts.ring || null, pin },
+        triangles: Object.values(meshes).reduce((sum, item) => sum + item.indices.length / 3, 0),
+        millis: performance.now() - start,
+      };
+      printState.error = "";
+      printState.contactWitness = null;
+      printState.closestApproach = null;
+      controls.printClosest.disabled = true;
+      createPrintMeshes();
+      updatePrintInfo();
+      setPrintTag(printState.enabled ? "Live" : "Ready");
+      showPrintSettingsStatus();
+      rebuildGeometry();
+      return printState.unit;
+    })();
+    try {
+      return await printState.building;
+    } finally {
+      printState.building = null;
+    }
+  }
+
+  /** The link for the current settings and torsion, built if needed. */
+  async function ensurePrintUnit() {
+    if (!studio.model) return null;
+    if (!studio.lastDisplay) rebuildGeometry();
+    const key = printKey(printOverrides(), currentPlacements()[0].alpha);
+    if (!printState.error && printState.unit?.key === key) {
+      updatePrintInfo();
+      return printState.unit;
+    }
+    clearTimeout(printState.timer);
+    printState.timer = null;
+    return buildPrintUnit();
+  }
+
+  function updatePrintInfo() {
+    const unit = printState.unit;
+    if (!unit) return;
+    const cfg = unit.cfg;
+    const mm = (value) => `${Number(value.toFixed(2))}`;
+    const hinge = cfg.usesPins
+      ? `pin bores ${mm(2 * cfg.fixedBoreRadius)} / ${mm(2 * cfg.freeBoreRadius)} mm`
+      : `${mm(cfg.cone_diameter)} mm snap-in cones`;
+    controls.printInfo.hidden = false;
+    controls.printInfo.textContent =
+      `μ = ${cfg.torsionDegrees.toFixed(2)}° · link ${mm(cfg.ribbon_width)} × ${mm(cfg.edge_length)} mm, ` +
+      `${mm(cfg.body_thickness)} mm plate · ${hinge}, knuckle gap ${mm(cfg.hingeGap)} mm · ` +
+      `${unit.triangles.toLocaleString("en-GB")} triangles, ${Math.round(unit.millis)} ms`;
+  }
+
+  function setPrintEnabled(enabled) {
+    printState.enabled = enabled;
+    controls.printShow.checked = enabled;
+    controls.surfaceStyle.value = enabled ? "print" : studio.geometricSurface;
+    if (enabled) {
+      setPrintTag(printState.unit ? "Live" : "Loading…");
+      ensurePrintUnit().then((unit) => {
+        if (!unit && printState.enabled && !printState.builder) {
+          setPrintEnabled(false);
+          toast(printState.error || "Could not build the printable links.");
+        }
+      }).catch((error) => {
+        if (printState.enabled) {
+          setPrintEnabled(false);
+          toast(error.message);
+        }
+      });
+    } else {
+      setPrintTag(printState.error ? "Check settings" : printState.unit ? "Ready" : "Off");
+    }
+    rebuildGeometry();
+  }
+
+  function printBaseName() {
+    const orientation = studio.model.sign > 0 ? "oriented" : "anti_oriented";
+    const name = studio.currentFileName && studio.currentFileName !== "kaleidocycle"
+      ? studio.currentFileName
+      : `k${studio.model.n}_${orientation}`;
+    return name.replace(/[^\w.-]+/g, "_");
+  }
+
+  async function withPrintUnit(label, action) {
+    const buttons = [controls.printPlate, controls.printLink, controls.printAssembly, controls.printCheck];
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      setPrintStatus(`${label}…`);
+      await nextTask();
+      const unit = await ensurePrintUnit();
+      if (!unit) return;
+      await action(unit);
+    } catch (error) {
+      console.error(error);
+      setPrintStatus(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
+  function unitParts(unit) {
+    const parts = [{ name: "plate", mesh: unit.meshes.plate }];
+    if (unit.meshes.ring) parts.push({ name: "ring", mesh: unit.meshes.ring });
+    return parts;
+  }
+
+  function exportPrintPlate() {
+    return withPrintUnit("Writing the print plate", async (unit) => {
+      const parts = unitParts(unit);
+      const objects = [{ key: "unit", name: "twisted_plate", parts }];
+      const { lo, hi } = Print.bounds(parts.map((part) => part.mesh));
+      let pinLength = 0;
+      let pinWidth = 0;
+      if (unit.meshes.pin) {
+        const pinBox = Print.bounds([unit.meshes.pin]);
+        pinLength = pinBox.hi[0] - pinBox.lo[0];
+        pinWidth = pinBox.hi[1] - pinBox.lo[1];
+        objects.push({ key: "pin", name: "hinge_pin", parts: [{ name: "pin", mesh: unit.meshes.pin }] });
+      }
+      const layout = Print.plateLayout(studio.model.n, hi[0] - lo[0], hi[1] - lo[1], {
+        pinCount: unit.meshes.pin ? studio.model.n : 0,
+        pinLength,
+        pinWidth,
+      });
+      const items = [
+        ...layout.units.map(([x, y]) => ({ key: "unit", x, y })),
+        ...layout.pins.map(([x, y]) => ({ key: "pin", x, y })),
+      ];
+      const name = `${printBaseName()}_plate`;
+      const bytes = await Print.threeMF({ title: name, objects, items });
+      studio.download(new Blob([bytes], { type: "model/3mf" }), `${name}.3mf`);
+      const halfWidth = 0.5 * Math.max(hi[0] - lo[0], pinLength);
+      const halfDepth = 0.5 * Math.max(hi[1] - lo[1], pinWidth);
+      const xs = items.map((item) => item.x);
+      const ys = items.map((item) => item.y);
+      const span = Math.max(
+        Math.max(...xs) + halfWidth - (Math.min(...xs) - halfWidth),
+        Math.max(...ys) + halfDepth - (Math.min(...ys) - halfDepth),
+      );
+      setPrintStatus(
+        `Saved ${name}.3mf: ${studio.model.n} links${unit.meshes.pin ? ` and ${studio.model.n} pins` : ""} ` +
+          `around the centre of a 256 mm bed (${Math.ceil(span)} mm across).` +
+          (span > 256 ? " The layout is larger than a 256 mm bed: print it in batches." : ""),
+      );
+    });
+  }
+
+  function exportPrintLink() {
+    return withPrintUnit("Writing the link", async (unit) => {
+      const name = `${printBaseName()}_unit`;
+      const buffer = Print.stl(unitParts(unit).map((part) => part.mesh), name);
+      studio.download(new Blob([buffer], { type: "model/stl" }), `${name}.stl`);
+      setPrintStatus(`Saved ${name}.stl (one link, in its printing orientation).`);
+    });
+  }
+
+  function exportPrintAssembly() {
+    return withPrintUnit("Writing the assembly", async (unit) => {
+      const E = unit.cfg.edge_length;
+      const zb = unit.cfg.zBottomHinge;
+      const placements = Print.linkPlacements(
+        studio.lastDisplay.points.map((point) => point.map((value) => value * E)),
+        studio.lastDisplay.binormals,
+      );
+      const meshes = [];
+      placements.forEach((placement) => {
+        const matrix = Print.placementMatrix(placement, 1, zb);
+        unitParts(unit).forEach((part) => meshes.push({ ...part.mesh, matrix }));
+        if (unit.meshes.pin) {
+          meshes.push({ ...unit.meshes.pin, matrix: Print.placementMatrix(placement, 1, zb, false) });
+        }
+      });
+      const name = `${printBaseName()}_assembly`;
+      studio.download(new Blob([Print.stl(meshes, name)], { type: "model/stl" }), `${name}.stl`);
+      setPrintStatus(`Saved ${name}.stl (the assembled ring in the current pose).`);
+    });
+  }
+
+  function checkPrintContacts() {
+    if (!studio.model) return;
+    const limit = printContactLimit();
+    if (limit === null) {
+      showPrintSettingsStatus();
+      controls.printMinClearance.focus();
+      return;
+    }
+    studio.setRunning(false);
+    optimizer.pause();
+    invalidatePrintContacts();
+    printState.contactNotice = "";
+    if (printState.enabled) rebuildGeometry();
+    const checkedModel = studio.model;
+    const pose = checkedModel.configuration;
+    const revision = printState.contactRevision;
+    const flow = studio.selectedFlow();
+    const current = () => studio.model === checkedModel && studio.model.configuration === pose &&
+      printState.contactRevision === revision && studio.selectedFlow() === flow;
+    function cancelled() {
+      if (current()) return false;
+      if (printState.contactRevision === revision) {
+        setPrintStatus("Pose or flow changed. Run Check contacts again.");
+      }
+      return true;
+    }
+    printState.checking = true;
+    return withPrintUnit("Tracing one cycle of the flow", async (unit) => {
+      if (cancelled()) return;
+      const copy = new Mathematics.Model({ n: checkedModel.n, hinges: checkedModel.binormals });
+      copy.restore(checkedModel.snapshot());
+      copy.flowTime = checkedModel.flowTime;
+      copy.flowTimes = { ...checkedModel.flowTimes };
+      // On a known critical circle the cycle is the circle itself: sample it
+      // at the spacing the integrator would use.
+      const motion = studio.circleMotion(copy, flow);
+      let advance;
+      if (motion && motion.rate !== 0) {
+        const circle = studio.currentCircle;
+        let { fraction } = motion;
+        advance = (ring) => {
+          const tangent = circle.tangent(fraction);
+          const speed = ring.curvatures.reduce((largest, value, index) =>
+            Math.max(largest, Math.abs(tangent[index]) / Math.hypot(1, value / 2)), 0);
+          const turn = 0.018 / speed;
+          fraction += Math.sign(motion.rate) * turn;
+          studio.moveOnCircle(ring, circle, fraction);
+          ring.flowTime += turn / Math.abs(motion.rate);
+          ring.recordFlow(flow, turn / Math.abs(motion.rate));
+        };
+      }
+      // Trace in slices: an expensive flow would otherwise freeze the page.
+      const trace = Print.cycleTracer(copy, flow, { advance });
+      while (!trace.run(performance.now() + 12)) {
+        setPrintStatus(`Tracing one cycle of ${studio.flowLabel(flow)}: ${trace.states.length - 1} steps…`);
+        await nextTask();
+        if (cancelled()) return;
+      }
+      const E = unit.cfg.edge_length;
+      const zb = unit.cfg.zBottomHinge;
+      const placementsOf = (state) => Print.linkPlacements(
+        state.points.map((point) => point.map((v) => v * E)),
+        state.binormals,
+      );
+      const angleSets = trace.states.map((state) => Print.foldAngles(placementsOf(state), unit.alpha));
+      const stride = Math.max(1, Math.ceil(trace.states.length / 72));
+      const sampledIndices = trace.states.map((_, index) => index).filter((index) => index % stride === 0);
+      const poses = sampledIndices.map((index) =>
+        placementsOf(trace.states[index]).map((placement) => Print.placementMatrix(placement, 1, zb)));
+      const bodies = printState.builder.linkBodies(unit.manifolds, unit.manifolds.pin, unit.cfg);
+      let result;
+      try {
+        result = await Print.linkGaps(bodies, unit.cfg, {
+          poses,
+          poseIndices: sampledIndices,
+          angles: angleSets.flat(),
+          limit,
+          onProgress: async (done, total) => {
+            setPrintStatus(`Measuring the gaps between links: ${Math.round((100 * done) / total)} %…`);
+            await nextTask();
+            if (!current()) throw new Error("Contact check interrupted");
+          },
+        });
+      } catch (error) {
+        if (cancelled()) return;
+        throw error;
+      } finally {
+        bodies.delete();
+      }
+      if (cancelled()) return;
+      printState.checked = true;
+      const closest = result.closest;
+      if (closest && closest.gap < result.searchLength) {
+        const { state, flowTime, flowTimes } = trace.states[closest.stateIndex];
+        printState.closestApproach = { state, flowTime, flowTimes, ...closest, limit };
+      }
+      controls.printClosest.disabled = !printState.closestApproach;
+      const name = studio.flowLabel(flow);
+      const span = trace.periodic
+        ? `one cycle of ${name}`
+        : `${trace.states.length - 1} steps of ${name}, which did not return to the start`;
+      const describe = (item, links) => {
+        if (!item) return "—";
+        if (item.gap >= result.searchLength) return `at least ${Math.floor(result.searchLength * 100) / 100} mm`;
+        return `${printGapText(item.gap, limit)}${links ? ` (links ${item.i + 1} and ${item.j + 1})` : ""}`;
+      };
+      const summary =
+        `adjacent links away from their hinge ${describe(result.adjacent, false)}, ` +
+        `other links ${describe(result.nonAdjacent, true)}`;
+      if (closest && closest.gap < limit) {
+        showClosestPose();
+        setPrintStatus(
+          `Contact over ${span}. Closest pair: links ${closest.i + 1} and ${closest.j + 1} ` +
+            `(${printGapText(closest.gap, limit)}, minimum ${limit} mm).`,
+          true,
+        );
+      } else {
+        setPrintStatus(`OK over ${span}: ${summary} (${limit} mm required).`);
+      }
+    }).finally(() => { printState.checking = false; });
+  }
+
+  function showClosestPose() {
+    const { model } = studio;
+    const closest = printState.closestApproach;
+    if (!closest) return;
+    studio.setRunning(false);
+    optimizer.reset();
+    studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
+    studio.projectionCounter = 0;
+    model.restore(closest.state);
+    model.flowTime = closest.flowTime;
+    model.flowTimes = { ...closest.flowTimes };
+    if (closest.gap < closest.limit) {
+      const { i, j, gap, limit } = closest;
+      printState.contactWitness = { i, j, gap, limit, configuration: model.configuration };
+      setPrintEnabled(true);
+      framePrintContact();
+    } else rebuildGeometry();
+    studio.writeHash();
+  }
+
+  controls.surfaceStyle.addEventListener("change", () => {
+    const style = controls.surfaceStyle.value;
+    if (style !== "print") studio.geometricSurface = style;
+    setPrintEnabled(style === "print");
+  });
+
+  if (Print) {
+    const defaults = Print.DEFAULTS;
+    const dimensions = [
+      [controls.printWidth, defaults.ribbon_width], [controls.printEdge, defaults.edge_length],
+      [controls.printThickness, defaults.body_thickness], [controls.printEdgeGap, defaults.gap],
+      [controls.printPinFit, defaults.pin_fit_clearance], [controls.printPinTurn, defaults.pin_clearance],
+      [controls.printSnapGap, defaults.snap_gap], [controls.printRingGap, defaults.ring_gap],
+    ];
+    for (const [input, value] of dimensions) {
+      input.value = String(value);
+      input.placeholder = String(value);
+    }
+    controls.printHinge.value = defaults.hinge_type;
+    controls.printRing.checked = defaults.with_ring;
+    controls.printMinClearance.value = String(Print.MIN_CLEARANCE);
+    syncPrintFitFields();
+
+    function applyPrintSettings() {
+      syncPrintFitFields();
+      const wasInspecting = Boolean(printState.contactWitness);
+      invalidatePrintContacts();
+      if (wasInspecting) rebuildGeometry();
+      clearTimeout(printState.timer);
+      printState.timer = null;
+      try {
+        Print.validate(Print.config(printOverrides()));
+      } catch (error) {
+        reportPrintError(error);
+        return;
+      }
+      printState.error = "";
+      showPrintSettingsStatus();
+      controls.printInfo.hidden = true;
+      if (printState.enabled) {
+        setPrintTag("Updating…");
+        schedulePrintBuild();
+      } else setPrintTag("Off");
+    }
+
+    for (const [input] of dimensions) input.addEventListener("input", applyPrintSettings);
+    controls.printKnuckleGap.addEventListener("input", applyPrintSettings);
+    controls.printHinge.addEventListener("change", applyPrintSettings);
+    controls.printRing.addEventListener("change", applyPrintSettings);
+    controls.printMinClearance.addEventListener("input", () => {
+      invalidatePrintContacts();
+      showPrintSettingsStatus();
+      if (printState.enabled) rebuildGeometry();
+    });
+    controls.printShow.addEventListener("change", () => setPrintEnabled(controls.printShow.checked));
+    controls.printPlate.addEventListener("click", exportPrintPlate);
+    controls.printLink.addEventListener("click", exportPrintLink);
+    controls.printAssembly.addEventListener("click", exportPrintAssembly);
+    controls.printCheck.addEventListener("click", checkPrintContacts);
+    controls.printClosest.addEventListener("click", showClosestPose);
+  } else {
+    controls.printCard.hidden = true;
+    element("printTab").hidden = true;
+    controls.surfaceStyle.querySelector('option[value="print"]').hidden = true;
+  }
+
+  Object.assign(studio, { printGroup, printState, invalidatePrintContacts, updatePrintInstances,
+    updatePrintContactOverlay, setPrintEnabled });
+})(window.KaleidocycleStudio);

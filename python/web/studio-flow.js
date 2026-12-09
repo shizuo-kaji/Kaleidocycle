@@ -1,0 +1,441 @@
+/* Kaleidocycle Studio: the flows X(j) and the phase on a critical circle. */
+(function initialiseStudioFlow(studio) {
+  "use strict";
+
+  if (!studio) return; // studio-session.js has reported the missing files.
+  const { controls, element, markEdited, Mathematics, optimizer, showEditedPose, Stationary,
+    syncTorsionSlider, toast, pointerState, rebuildGeometry, invalidatePrintContacts, printState,
+    exactCircleForPose, updateDiagnostics, updateFlowConstants } = studio;
+  const { constantText, dot, signed } = window.KaleidocycleFormat;
+
+  let direction = 1;
+  const flowTimePerSecond = 0.55;
+  // On a critical circle a flow is shown at no more than this many turns of
+  // the phase per second; the flow time then advances more slowly.
+  const maxTurnsPerSecond = 2;
+  const maxSolverStep = 0.008;
+  let torsionReleased = false;
+
+  function setRunning(next) {
+    if (next) optimizer.reset();
+    studio.running = Boolean(next);
+    controls.play.textContent = studio.running ? "Pause flow" : "Run flow";
+    controls.play.classList.toggle("running", studio.running);
+    element("flowStatus").textContent = studio.running
+      ? `${direction < 0 ? "−" : "+"} ${flowLabel()}`
+      : "Paused";
+    element("flowPill").classList.toggle("active", studio.running);
+  }
+
+  // The selected flow X(j), j ≠ 0.
+  const selectedFlow = () => Number(controls.flow.value);
+  const flowSymbol = (flow) => `X(${signed(flow)})`;
+
+  function flowLabel(flow = selectedFlow()) {
+    const family = flow > 0 ? "mKdV" : flow === -1 ? "sine–Gordon" : "negative";
+    return `${family} ${flowSymbol(flow)}`;
+  }
+
+  // X(1), …, X(N) and X(−1), …, X(−N); the negative flows need σ = −1.
+  function populateFlows() {
+    const { model } = studio;
+    const previous = selectedFlow();
+    const orders = Array.from({ length: model.n }, (_, index) => index + 1);
+    const group = (label, flows) => {
+      const options = document.createElement("optgroup");
+      options.label = label;
+      for (const flow of flows) {
+        const option = new Option(flow === -1 ? "X(−1) · sine–Gordon" : flowSymbol(flow), String(flow));
+        option.disabled = flow < 0 && model.sign === 1;
+        options.append(option);
+      }
+      return options;
+    };
+    controls.flow.replaceChildren(
+      group("mKdV hierarchy", orders), group("Negative hierarchy", orders.map((order) => -order)));
+    const order = Math.min(Math.abs(previous), model.n);
+    controls.flow.value = String(previous < 0 && model.sign === -1 ? -order : order);
+  }
+
+  // Step j up or down through the flows that can be selected, skipping 0.
+  function stepSelectedFlow(step) {
+    const flows = [...controls.flow.options].filter((option) => !option.disabled)
+      .map((option) => Number(option.value)).sort((a, b) => a - b);
+    const index = Math.max(0, Math.min(flows.length - 1, flows.indexOf(selectedFlow()) + step));
+    controls.flow.value = String(flows[index]);
+  }
+
+  function playbackRate() {
+    // Equal slider distances represent equal ratios; zero is normal speed.
+    return 2 ** controls.flowRate.valueAsNumber;
+  }
+
+  function updateFlowControls() {
+    const rate = playbackRate();
+    const rateLabel = rate < 1 && Number.isInteger(controls.flowRate.valueAsNumber)
+      ? `1/${1 / rate}×`
+      : `${rate < 0.1 ? rate.toPrecision(2) : rate.toFixed(2)}×`;
+    controls.flowRateValue.textContent = rateLabel;
+    controls.flowRate.setAttribute("aria-valuetext", rateLabel);
+    updateFlowHint();
+    if (studio.model && !element("flowConstantsSection").hidden) updateFlowConstants();
+    element("flowStatus").textContent = studio.running
+      ? `${direction < 0 ? "−" : "+"} ${flowLabel()}`
+      : "Paused";
+  }
+
+  const flowHints = {
+    positive: "The flows X(j) commute and conserve E₁, E₂, μ and closure. " +
+      "On a critical circle X(1) moves exactly along the phase circle.",
+    negative: "X(−1) is the semi-discrete sine–Gordon flow; X(−2), X(−3), … are " +
+      "the higher negative flows of this anti-oriented ring.",
+  };
+
+  // On a torsion-critical ring the selected flow is a known multiple of X(1).
+  function updateFlowHint() {
+    const { model } = studio;
+    const flow = selectedFlow();
+    let text = flow > 0 ? flowHints.positive : flowHints.negative;
+    // X(j) for j > 1 and X(−1) are closed-form multiples of X(1) on a critical ring.
+    const multiple = flow > 1 || flow === -1;
+    const critical = model && Stationary && studio.lastDiagnostics &&
+      (Boolean(exactCircleForPose()) || studio.lastDiagnostics.criticality < 1e-6);
+    if (critical && multiple) {
+      const lambda = studio.lastDiagnostics.multiplier;
+      const constant = flow === -1
+        ? Stationary.sineGordonProportionality(model.curvatures, lambda, model.torsionAngle)
+        : Stationary.flowProportionality(
+          lambda, Stationary.stationaryInvariant(model.curvatures, lambda, model.sign), flow,
+        )[flow - 1];
+      if (Number.isFinite(constant)) {
+        text += ` This ring is torsion-critical, so ${flowSymbol(flow)} = β X(1) with β = ${constantText(constant)}: ` +
+          `the same motion along the phase circle${constant < 0 ? ", reversed" : ""}.`;
+      }
+    }
+    // The warning does not concern a ring that is moved by a closed-form rate.
+    const moved = model && circleMotion(model, flow);
+    if (moved?.closedForm && multiple) {
+      text += " The ring is moved along its circle at exactly this rate, with no numerical integration.";
+    }
+    if (moved) {
+      const turns = Math.abs(moved.rate) * flowTimePerSecond * playbackRate();
+      if (turns > maxTurnsPerSecond) {
+        text += ` At this animation rate that is ${turns < 100 ? Math.round(turns) : turns.toExponential(0)} turns of the phase` +
+          ` per second: the animation is held at ${maxTurnsPerSecond}, and t advances accordingly.`;
+      }
+    }
+    if (!moved?.closedForm) {
+      const noise = fieldRoundingError();
+      const growth = flow < 0
+        ? "by a factor of order (N/π)² with each order" : "like 2 to the order";
+      if (noise > 0.1) {
+        text += ` At this order the computed field is mostly rounding error, which grows ${growth}: choose a lower order.`;
+      } else if (noise > 1e-6) {
+        text += ` At this order rounding error is about ${noise.toExponential(0)} of the field.`;
+      }
+    }
+    if (controls.flowHint.textContent !== text) controls.flowHint.textContent = text;
+  }
+
+  // The rounding error of the selected field in double precision, relative to
+  // the field. For X(j) it is close to 2^(j−1) ε max|κ| / max|X(j)|. The
+  // negative fields have no such law: their recurrence amplifies errors by
+  // about (N/π)² per order, whatever the size of the field, so the error is
+  // estimated from the change of the field when the curvatures move in their
+  // last bits. Both estimates were checked against the exact multiples of
+  // X(1) on critical circles (the second within a factor of about ten), and
+  // change little along a flow.
+  let fieldNoise = { pose: null, flow: 0, value: 0 };
+  function fieldRoundingError() {
+    const { model } = studio;
+    const flow = selectedFlow();
+    if (!model || Math.abs(flow) < (flow < 0 ? 2 : 8)) return 0;
+    if (fieldNoise.flow === flow &&
+        (fieldNoise.pose === model.configuration || (studio.running && fieldNoise.model === model))) {
+      return fieldNoise.value;
+    }
+    const supremum = (values) => Math.max(...values.map(Math.abs));
+    const field = model.vectorField(flow);
+    const size = supremum(field);
+    let value = 0;
+    if (!(size > 0)) value = 0;
+    else if (flow > 0) {
+      value = 2 ** (flow - 1) * Number.EPSILON * supremum(model.curvatures) / size;
+    } else {
+      for (const pattern of [(i) => (i % 2 ? 1 : -1), (i) => (Math.sin(12.9898 * (i + 1)) > 0 ? 1 : -1)]) {
+        const nudged = model.vectorField(flow, model.curvatures.map(
+          (v, i) => v * (1 + 2 * Number.EPSILON * pattern(i))));
+        value = Math.max(value, 8 * supremum(field.map((v, i) => v - nudged[i])) / size);
+      }
+    }
+    value = Number.isFinite(value) ? Math.min(1, value) : 1;
+    fieldNoise = { pose: model.configuration, model, flow, value };
+    return value;
+  }
+
+  // A phase that rounds up to one full period is the phase zero.
+  const phaseText = (fraction) => ((Math.round(fraction * 1e3) % 1e3) / 1e3).toFixed(3);
+
+  function updatePhaseControl() {
+    const enabled = Boolean(studio.currentCircle) && !studio.poseEdit;
+    element("phaseControl").hidden = !enabled;
+    controls.phase.disabled = !enabled;
+    if (!enabled) {
+      controls.phaseValue.textContent = "—";
+      return;
+    }
+    controls.phase.value = String(studio.currentPhase);
+    controls.phaseValue.textContent = `ω = ${phaseText(studio.currentPhase)} · 4K`;
+  }
+
+  // maxTurn bounds the motion along a critical circle, in turns of its phase.
+  function advanceSelectedFlow(target, maxCalls, deadline = Infinity, maxTurn = Infinity) {
+    const { model } = studio;
+    const flow = selectedFlow();
+    const motion = circleMotion(model, flow);
+    flowHeld = false;
+    if (motion && Number.isFinite(model.flowTime + target)) {
+      // A flow far faster than X(1) would pass many turns between two frames.
+      flowHeld = Math.abs(motion.rate * target) > maxTurn;
+      const time = flowHeld ? Math.sign(target) * maxTurn / Math.abs(motion.rate) : target;
+      moveOnCircle(model, studio.currentCircle, motion.fraction + motion.rate * time);
+      model.flowTime += time;
+      model.recordFlow(flow, time);
+      return time;
+    }
+    const sign = Math.sign(target);
+    let remaining = Math.abs(target);
+    let advanced = 0;
+    try {
+      for (let call = 0; call < maxCalls && remaining > 0; call += 1) {
+        if (call > 0 && performance.now() >= deadline) break;
+        const requested = sign * Math.min(maxSolverStep, remaining);
+        const accepted = model.advanceFlow(flow, requested);
+        if (!(accepted * sign > 0) || !Number.isFinite(accepted)) {
+          throw new RangeError("The flow could not advance at this precision.");
+        }
+        advanced += accepted;
+        remaining -= Math.abs(accepted);
+        studio.projectionCounter += 1;
+        if (studio.projectionCounter === 12) {
+          studio.projectionCounter = 0;
+          model.project(2);
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      setRunning(false);
+      toast(error.message);
+    }
+    if (advanced) keepOnCircle();
+    return advanced;
+  }
+
+  // On a critical circle every flow moves the phase at a constant rate and
+  // does nothing else. For X(j) = β(j) X(1) and for the sine–Gordon flow the
+  // rate is the closed-form constant times the rate of X(1), so the ring is
+  // moved along its circle with no numerical integration: this is exact at
+  // every order, whereas an integrated higher flow is stiff, loses its field
+  // to rounding error, and leaves the unstable circles with closing index
+  // j ≥ 2. A higher negative flow has no closed-form constant here; its rate
+  // is read from the computed field while that field is tangent to the circle.
+  // Returns the phase in turns and its rate per unit of flow time, or null.
+  let circleRate = { circle: null, flow: 0, value: null };
+  function circleMotion(ring, flow) {
+    if (!studio.currentCircle || studio.poseEdit || !Stationary) return null;
+    const circle = studio.currentCircle;
+    const fraction = circle.phaseOf(ring);
+    if (fraction === null) return null;
+    if (circleRate.circle !== circle || circleRate.flow !== flow) {
+      const kappa = circle.curvatures(fraction);
+      const tangent = circle.tangent(fraction);
+      const along = (field) => dot(field, tangent) / dot(tangent, tangent);
+      const first = along(ring.vectorField(1, kappa));
+      const lambda = Mathematics.recurrenceDiagnostics(kappa, circle.torsionAngle, circle.sign).multiplier;
+      let value = null;
+      let closedForm = true;
+      if (flow > 0) {
+        const invariant = Stationary.stationaryInvariant(kappa, lambda, circle.sign);
+        value = first * Stationary.flowProportionality(lambda, invariant, flow)[flow - 1];
+      } else if (flow === -1) {
+        value = first * Stationary.sineGordonProportionality(kappa, lambda, circle.torsionAngle);
+      } else {
+        closedForm = false;
+        const field = ring.vectorField(flow, kappa);
+        const rate = along(field);
+        const transverse = Math.hypot(...field.map((v, index) => v - rate * tangent[index]));
+        if (transverse <= 1e-6 * Math.hypot(...field)) value = rate;
+      }
+      circleRate = { circle, flow, value: Number.isFinite(value) ? value : null, closedForm };
+    }
+    return circleRate.value === null
+      ? null : { fraction, rate: circleRate.value, closedForm: circleRate.closedForm };
+  }
+
+  function moveOnCircle(ring, circle, fraction) {
+    ring.curvatures = circle.curvatures(fraction);
+    ring.torsionAngle = circle.torsionAngle;
+    ring.update();
+  }
+
+  // An integrated flow that started on a critical circle is returned to the
+  // point of the circle at its phase while the pose is still on the circle.
+  function keepOnCircle() {
+    if (!studio.currentCircle || studio.poseEdit) return;
+    const phase = studio.currentCircle.phaseOf(studio.model);
+    if (phase !== null) moveOnCircle(studio.model, studio.currentCircle, phase);
+  }
+
+  // A flow whose reliable time steps are far below one frame does not move:
+  // say so instead of running at a frame or two per second.
+  let slowFlowSince = null;
+  let flowHeld = false;
+  function watchFlowProgress(advanced, target, now) {
+    if (!studio.running || flowHeld || Math.abs(advanced) >= 1e-4 * Math.abs(target)) {
+      slowFlowSince = null;
+      return;
+    }
+    slowFlowSince ??= now;
+    if (now - slowFlowSince < 3000) return;
+    slowFlowSince = null;
+    setRunning(false);
+    toast(`${flowLabel()} needs time steps too small to animate here. Try a lower order.`);
+  }
+
+  function stepFlow() {
+    setRunning(false);
+    optimizer.reset();
+    const requested = direction * playbackRate() * 0.0012;
+    const calls = Math.ceil(Math.abs(requested) / maxSolverStep);
+    if (!advanceSelectedFlow(requested, calls, Infinity, maxTurnsPerSecond / 60)) return;
+    studio.model.project(3);
+    studio.projectionCounter = 0;
+    rebuildGeometry();
+  }
+
+  function reverseFlow() {
+    direction *= -1;
+    controls.reverse.textContent = direction < 0 ? "Forward" : "Reverse";
+    updateFlowControls();
+  }
+
+  function resetShape() {
+    if (!studio.model) return;
+    setRunning(false);
+    studio.model.restore();
+    optimizer.reset();
+    showEditedPose(studio.initialPoseEdit);
+    studio.writeHash();
+    toast("The initial configuration was restored.");
+  }
+
+  // Apply the pending edits and advance a running flow by one frame.
+  function stepFrame(elapsed, now) {
+    const { model } = studio;
+    try {
+      if (studio.pendingTorsion !== null) {
+        const requested = studio.pendingTorsion;
+        studio.pendingTorsion = null;
+        const previous = model.torsionAngle;
+        const succeeded = model.setTorsion(requested);
+        if (succeeded) invalidatePrintContacts();
+        if (model.torsionAngle !== previous) markEdited();
+        controls.torsion.value = String(model.torsionAngle);
+        element("editState").textContent = succeeded ? "Constraints restored" : "Limit reached";
+        if (!succeeded) {
+          toast(model.n === 6 && model.sign === -1
+            ? "An anti-oriented ring with six hinges closes only at μ = π/2."
+            : "That torsion value is not reachable on this local branch.");
+        }
+        rebuildGeometry();
+      }
+      if (torsionReleased && studio.pendingTorsion === null) {
+        // Re-centre the window of the slider on the torsion that was reached.
+        torsionReleased = false;
+        if (model) syncTorsionSlider();
+      }
+      if (studio.pendingPhase !== null && studio.currentCircle) {
+        studio.currentPhase = studio.pendingPhase;
+        studio.pendingPhase = null;
+        try {
+          model.setBinormals(studio.currentCircle.binormals(studio.currentPhase));
+          controls.torsion.value = String(model.torsionAngle);
+          controls.phaseValue.textContent = `ω = ${phaseText(studio.currentPhase)} · 4K`;
+          element("editState").textContent = "On the critical circle";
+        } catch (error) {
+          console.error(error);
+        }
+        rebuildGeometry();
+      }
+      if (studio.pendingDragTarget !== null && pointerState.vertex >= 0) {
+        const target = studio.pendingDragTarget;
+        studio.pendingDragTarget = null;
+        model.dragVertex(pointerState.vertex, target);
+        invalidatePrintContacts();
+        markEdited();
+        rebuildGeometry();
+      }
+      optimizer.tick();
+      if (studio.running && elapsed > 0) {
+        const scaledElapsed = playbackRate() * elapsed;
+        // Allow up to ten solver calls per 60 Hz frame at 1×, proportionally more at higher rates.
+        const maxCalls = Math.min(96, Math.ceil(600 * scaledElapsed));
+        const target = direction * flowTimePerSecond * scaledElapsed;
+        const advanced = advanceSelectedFlow(
+          target, maxCalls, performance.now() + 6, maxTurnsPerSecond * elapsed);
+        if (advanced) rebuildGeometry();
+        watchFlowProgress(advanced, target, now);
+      } else slowFlowSince = null;
+    } catch (error) {
+      // One failed update must neither stop the display nor repeat with every frame.
+      console.error(error);
+      setRunning(false);
+      studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
+      toast(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  // A new flow invalidates the contact check, which follows the flow.
+  function changeContactFlow() {
+    invalidatePrintContacts();
+    updateFlowControls();
+    if (printState.enabled) rebuildGeometry();
+  }
+
+  controls.play.addEventListener("click", () => setRunning(!studio.running));
+  controls.reverse.addEventListener("click", reverseFlow);
+  controls.step.addEventListener("click", stepFlow);
+  controls.flow.addEventListener("change", changeContactFlow);
+  controls.flowRate.addEventListener("input", updateFlowControls);
+
+  controls.torsion.addEventListener("input", () => {
+    setRunning(false);
+    optimizer.reset();
+    studio.pendingTorsion = Number(controls.torsion.value);
+    controls.torsionValue.textContent = `${studio.pendingTorsion.toFixed(4)} rad`;
+    element("editState").textContent = "Solving…";
+  });
+  controls.torsion.addEventListener("change", () => { torsionReleased = true; });
+  controls.resetShape.addEventListener("click", resetShape);
+  controls.setInitial.addEventListener("click", () => {
+    if (!studio.model) return;
+    optimizer.reset();
+    studio.model.initialState = studio.model.snapshot();
+    studio.initialPoseEdit = studio.poseEdit;
+    studio.model.flowTime = 0;
+    studio.model.flowTimes = {};
+    updateDiagnostics();
+    toast("The current shape is now the initial configuration.");
+  });
+  controls.phase.addEventListener("input", () => {
+    if (!studio.currentCircle || studio.poseEdit) return;
+    setRunning(false);
+    optimizer.reset();
+    studio.pendingPhase = Number(controls.phase.value);
+  });
+  controls.phase.addEventListener("change", () => studio.writeHash());
+
+  Object.assign(studio, { setRunning, selectedFlow, flowSymbol, flowLabel, populateFlows,
+    stepSelectedFlow, updateFlowControls, updateFlowHint, updatePhaseControl, circleMotion,
+    moveOnCircle, stepFlow, reverseFlow, resetShape, stepFrame, changeContactFlow });
+})(window.KaleidocycleStudio);

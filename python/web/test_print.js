@@ -146,14 +146,14 @@ function checkPlacements(trace, cfg) {
 async function clearance(builder, data, overrides) {
   const model = new Model(data);
   model.flowTime = 0.75;
-  const trace = Print.traceCycle(model, "hierarchy", 2);
+  const trace = Print.traceCycle(model, 2);
   assert.ok(trace.periodic, "the flow returns to its start");
   assert.equal(trace.states[0].flowTime, 0.75);
   assert.ok(trace.states[1].flowTime > trace.states[0].flowTime);
   // Tracing in slices, as the studio does, gives the same poses.
   const sliced = new Model(data);
   sliced.flowTime = 0.75;
-  const tracer = Print.cycleTracer(sliced, "hierarchy", 2);
+  const tracer = Print.cycleTracer(sliced, 2);
   let slices = 0;
   while (!tracer.run(-Infinity)) slices += 1;
   assert.equal(slices, trace.states.length - 1);
@@ -162,9 +162,9 @@ async function clearance(builder, data, overrides) {
   assert.deepEqual(tracer.states.at(-1).points, trace.states.at(-1).points);
   // A caller may supply its own step, for instance along an exact orbit.
   const stepped = new Model(data);
-  const own = Print.traceCycle(stepped, "hierarchy", 2, {
+  const own = Print.traceCycle(stepped, 2, {
     maxSteps: 5,
-    advance: (ring) => ring.advanceFlow("hierarchy", 1, 0.004),
+    advance: (ring) => ring.advanceFlow(1, 0.004),
   });
   assert.equal(own.states.length, 6);
   assert.equal(own.periodic, false);
@@ -184,7 +184,7 @@ async function clearance(builder, data, overrides) {
     const { stateIndex, i, j, gap } = result.closest;
     model.restore(trace.states[stateIndex].state);
     const displayed = Print.linkPlacements(
-      model.displayVertices().map(point => point.map(x => x * cfg.edge_length)), model.hinges(),
+      model.displayVertices().map(point => point.map(x => x * cfg.edge_length)), model.binormals,
     );
     const matrix = link => Print.placementMatrix(displayed[link], 1, cfg.zBottomHinge);
     const adjacent = (i + 1) % model.n === j;

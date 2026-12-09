@@ -9,6 +9,7 @@ const path = require("node:path");
 
 require("./sim.js");
 require("./families.js");
+require("./studio-format.js");
 require("./stationary.js");
 require("./axial-lab.js");
 
@@ -22,9 +23,9 @@ const near = (actual, expected, tolerance, label = "") =>
     Math.abs(actual - expected) <= tolerance,
     `${label} ${actual} != ${expected} (tolerance ${tolerance})`,
   );
-const modelOf = (circle, phase) => new K.Model({
+const modelOf = (circle, turns) => new K.Model({
   n: circle.n,
-  hinges: circle.hingesAt(phase),
+  hinges: circle.binormals(turns),
   metadata: { oriented: circle.sign === 1 },
 });
 
@@ -79,11 +80,10 @@ for (const n of [6, 7, 8, 10, 11, 12, 17]) {
   const circles = F.criticalCircles(n);
   for (const entry of circles) {
     // Each entry is the circle that criticalCircle builds, and it is closed.
-    const circle = F.criticalCircle(n, entry.base, entry.level, { mirror: entry.mirror });
-    assert.equal(circle.winding, entry.winding);
+    const circle = F.criticalCircle(n, entry.winding, entry.level);
     assert.equal(circle.sign, entry.sign);
     near(circle.torsionAngle, entry.torsionAngle, 1e-12);
-    const model = modelOf(circle, 0.37);
+    const model = modelOf(circle, 0.05);
     assert.equal(model.sign, entry.sign);
     const diagnostics = model.diagnostics();
     assert.ok(diagnostics.closure < 1e-9 && diagnostics.monodromy < 1e-9, "closed");
@@ -93,9 +93,8 @@ for (const n of [6, 7, 8, 10, 11, 12, 17]) {
       other.winding === n - entry.winding && other.level === entry.level);
     near(dual.torsionAngle, Math.PI - entry.torsionAngle, 1e-12, "mirror");
     // The level is the number of turns about the axis.
-    if (!entry.mirror) {
-      const family = F.ellipticFamily(n, entry.base, entry.modulus);
-      near(-F.closingAngleLift(family) / (2 * Math.PI), entry.level, 1e-9, "turns");
+    if (2 * entry.winding <= n) {
+      near(-F.closingAngleLift(entry.family) / (2 * Math.PI), entry.level, 1e-9, "turns");
     }
   }
   const angles = circles.map((entry) => entry.torsionAngle);
@@ -105,8 +104,8 @@ for (const n of [6, 7, 8, 10, 11, 12, 17]) {
 
 // --- Flow constants --------------------------------------------------------
 const principal = F.criticalCircle(9, 3, 1);
-const phase = 0.4;
-const kappa9 = principal.family.curvatures(phase);
+const phase = 0.4 / principal.family.phasePeriod; // ω = 0.4
+const kappa9 = principal.curvatures(phase);
 const lambda9 = principal.family.multiplier;
 near(lambda9, 1.5112203335723147, 1e-12, "multiplier");
 const invariant9 = S.stationaryInvariant(kappa9, lambda9, -1);
@@ -130,24 +129,17 @@ for (const angle of [0, 0.4, principal.torsionAngle, 2.2]) {
 }
 
 // Every flow is the predicted multiple of X(1), for both signs and mirrors.
-for (const [n, m, j, mirror] of [
-  [9, 3, 1, false], [11, 5, 2, false], [11, 5, 2, true], [10, 4, 1, false],
-  [12, 5, 1, true], [8, 4, 1, false], [6, 3, 1, false],
-]) {
-  const circle = F.criticalCircle(n, m, j, { mirror });
-  const model = modelOf(circle, 0.83);
+for (const [n, m, j] of [[9, 3, 1], [11, 5, 2], [11, 6, 2], [10, 4, 1], [12, 7, 1], [8, 4, 1], [6, 3, 1]]) {
+  const circle = F.criticalCircle(n, m, j);
+  const model = modelOf(circle, 0.11);
   const constants = S.flowConstants(model.curvatures, model.torsionAngle, model.sign, 6);
   assert.ok(constants.residual < 1e-8, "critical");
+  assert.deepEqual(constants.rows.map((row) => row.flow),
+    model.sign === -1 ? [1, 2, 3, 4, 5, 6, -1] : [1, 2, 3, 4, 5, 6]);
   for (const row of constants.rows) {
     const scale = Math.max(1, Math.abs(row.predicted));
-    near(row.ratio, row.predicted, 1e-7 * scale, `X(${row.order}) on N=${n}, m=${m}`);
+    near(row.ratio, row.predicted, 1e-7 * scale, `X(${row.flow}) on N=${n}, m=${m}`);
     assert.ok(row.transverse < 1e-7 || Math.abs(row.predicted) < 1e-6, "parallel");
-  }
-  if (model.sign === -1) {
-    near(constants.sineGordon.ratio, constants.sineGordon.predicted, 1e-8, "sine–Gordon");
-    assert.ok(constants.sineGordon.transverse < 1e-8);
-  } else {
-    assert.equal(constants.sineGordon, null);
   }
 }
 
@@ -180,15 +172,15 @@ for (const angle of [0.3, 1.1, 2.5]) {
   near(S.closingDefect(ring.curvatures, -1, angle), 3 - (frame[0] - frame[4] - frame[8]), 1e-12);
 }
 // A chain whose frame closes but whose centre line does not has a double zero.
-const open = F.ellipticFamily(9, 3, 0.5);
+const open = F.ellipticFamily(9, 3, 0.5); // a cn family off its closing moduli
 const openMu = Math.acos(open.torsionCosine);
 assert.ok(S.closingDefect(open.curvatures(0), -1, openMu) > 1e-3);
 
 // Every flow preserves the whole curve; an edit does not.
 const before = S.closingDefectCurve(generic.curvatures, -1, 61).values;
-for (const [kind, order] of [["hierarchy", 1], ["hierarchy", 2], ["hierarchy", 3], ["negative", 1]]) {
+for (const flow of [1, 2, 3, -1]) {
   let time = 0;
-  while (time < 0.05) time += generic.advanceFlow(kind, order, 0.002);
+  while (time < 0.05) time += generic.advanceFlow(flow, 0.002);
 }
 const after = S.closingDefectCurve(generic.curvatures, -1, 61).values;
 assert.ok(Math.max(...after.map((value, index) => Math.abs(value - before[index]))) < 1e-7,
@@ -200,9 +192,9 @@ assert.ok(Math.max(...edited.map((value, index) => Math.abs(value - before[index
 assert.ok(S.closingDefect(generic.curvatures, -1, generic.torsionAngle) < 1e-12);
 
 // --- The axis vector -------------------------------------------------------
-for (const [n, m, j, mirror] of [[9, 3, 1, false], [11, 5, 2, true], [10, 5, 2, false], [6, 3, 1, false]]) {
-  const circle = F.criticalCircle(n, m, j, { mirror });
-  const model = modelOf(circle, 0.6);
+for (const [n, m, j] of [[9, 3, 1], [11, 6, 2], [10, 5, 2], [6, 3, 1]]) {
+  const circle = F.criticalCircle(n, m, j);
+  const model = modelOf(circle, 0.08);
   const geometry = A.axisGeometry(circle, model);
   near(geometry.pairing, n, 1e-7, `⟨V, A⟩ = N for N=${n}, m=${circle.winding}`);
   assert.ok(geometry.heightError < 1e-8, "⟨V, B[n]⟩ = kappa[n]");
