@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this software in academic work, please cite the paper below."
+type: software
+title: "Kaleidocycle"
+authors:
+  - family-names: Kaji
+    given-names: Shizuo
+    orcid: "https://orcid.org/0000-0002-7856-6536"
+license: MIT
+repository-code: "https://github.com/shizuo-kaji/Kaleidocycle"
+url: "https://shizuo-kaji.github.io/Kaleidocycle/"
+preferred-citation:
+  type: article
+  title: "An explicit construction of Kaleidocycles by elliptic theta functions"
+  authors:
+    - family-names: Kaji
+      given-names: Shizuo
+      orcid: "https://orcid.org/0000-0002-7856-6536"
+    - family-names: Kajiwara
+      given-names: Kenji
+    - family-names: Shigetomi
+      given-names: Shota
+  journal: "Studies in Applied Mathematics"
+  volume: 156
+  issue: 5
+  start: "e70224"
+  year: 2026
+  doi: "10.1111/sapm.70224"
