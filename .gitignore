@@ -40,3 +40,11 @@ lerna-debug.log*
 python/notebooks/output/*.stl
 python/notebooks/output/*.step
 python/notebooks/output/*.3mf
+
+# Local research notes, agent config, and OS metadata
+/research/
+/.claude/
+AGENTS.md
+agents.md
+HANDOFF.md
+desktop.ini

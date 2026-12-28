@@ -592,7 +592,7 @@ printed position.
 - `pytest` runs the suite. Tests that need build123d are marked `cad`;
   deselect them with `pytest -m "not cad"`.
 - `ruff format` and `ruff check` keep the code to PEP 8 with 88-character
-  lines. [`AGENTS.md`](AGENTS.md) records the remaining conventions.
+  lines.
 - `node web/test_sim.js` checks the studio's mathematics against the Python
   package, and `node web/test_print.js` its 3D-print links against build123d.
   The other `web/test_*.js` files check the analysis tools; among them

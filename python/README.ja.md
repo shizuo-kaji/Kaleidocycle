@@ -533,8 +533,7 @@ Bambu Studio 02.08.02 は，Bambu のプロジェクト設定を持たない 3MF
 
 - `pytest` でテストを実行します．build123d が必要なテストには `cad` のマーカーが付いており，
   `pytest -m "not cad"` で除外できます．
-- `ruff format` と `ruff check` で，1 行 88 文字の PEP 8 に揃えます．その他の規約は
-  [`AGENTS.md`](AGENTS.md)（英語）にあります．
+- `ruff format` と `ruff check` で，1 行 88 文字の PEP 8 に揃えます．
 - `node web/test_sim.js` はスタジオの数値計算を Python パッケージと，`node web/test_print.js`
   は 3D print のリンクを build123d と照合します．ほかの `web/test_*.js` は解析ツールを検査し，
   `test_stationary.js` は閉じ角，臨界円の一覧，流の比例定数，閉じ欠損を扱います．
