@@ -43,7 +43,10 @@ python/notebooks/output/*.3mf
 
 # Local research notes, agent config, and OS metadata
 /research/
-/.claude/
+.claude/
+/.codex/
+/.serena/
+**/.codex_work/
 AGENTS.md
 agents.md
 HANDOFF.md
