@@ -23,6 +23,41 @@
         </div>
       </div>
 
+      <div class="flow-bar" role="group" aria-label="Flow controls">
+        <button type="button" id="reverseFlow" aria-label="Reverse direction" aria-pressed="false"
+                aria-keyshortcuts="B" title="Reverse direction (B)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h16l-4-4M20 17H4l4 4"/>
+          </svg>
+        </button>
+        <button type="button" id="playFlow" aria-label="Run flow" aria-keyshortcuts="Space" title="Run flow (Space)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+            <path class="play-icon" d="M6 3.6a1 1 0 0 1 1.5-.86l14 8.4a1 1 0 0 1 0 1.72l-14 8.4A1 1 0 0 1 6 20.4Z"/>
+            <path class="pause-icon" d="M5 4h5v16H5zm9 0h5v16h-5z"/>
+          </svg>
+        </button>
+        <button type="button" id="stepFlow" aria-label="Single step" aria-keyshortcuts="." title="Single step (.)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+            <path d="M5 4v16l12-8zM18 4h2.5v16H18z"/>
+          </svg>
+        </button>
+        <label class="flow-choice">
+          <span>Flow</span>
+          <select id="flow" aria-label="Flow X(j)" title="Choose flow X(j) ([ or ])"><option value="1">X(1)</option></select>
+        </label>
+        <input id="flowRate" type="range" min="-7" max="5" step="0.25" value="0"
+               aria-label="Animation rate" aria-valuetext="1×" title="Animation rate from 1/128× to 32×" list="flowRateMarks">
+        <datalist id="flowRateMarks"><option value="0"></option></datalist>
+        <button type="button" id="flowRateValue" aria-label="Reset speed to 1×" title="Reset speed to 1×">1×</button>
+        <button type="button" id="flowInfo" aria-label="Flow details" aria-describedby="flowHint" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>
+          </svg>
+        </button>
+        <div id="flowHint" role="tooltip" hidden></div>
+        <span id="flowStatus" class="sr-only" role="status"></span>
+      </div>
+
       <div class="view-tools" aria-label="View tools">
         <button class="icon-button" id="resetView" title="Reset the camera (V)" aria-label="Reset the camera">⌂</button>
         <button class="icon-button" id="autoRotate" title="Turntable rotation (A)" aria-label="Turntable rotation" aria-pressed="false">↻</button>
@@ -38,15 +73,20 @@
           <dt>.</dt><dd>Single flow step</dd>
           <dt>B</dt><dd>Reverse the flow direction</dd>
           <dt>[ ]</dt><dd>Previous or next flow X(j)</dd>
-          <dt>R</dt><dd>Reset the shape</dd>
+          <dt>R</dt><dd>Return to the start pose</dd>
+          <dt>Set start</dt><dd>Use the current pose at t = 0</dd>
+          <dt>Speed</dt><dd>Press the rate to return to 1×</dd>
           <dt>M</dt><dd>Mirror dual</dd>
           <dt>V</dt><dd>Reset the camera</dd>
           <dt>A</dt><dd>Turntable rotation</dd>
           <dt>P</dt><dd>Show or hide the printable links</dd>
           <dt>?</dt><dd>Show or hide this list</dd>
+          <dt>Drag</dt><dd>Orbit the view or move a white vertex</dd>
+          <dt>Scroll</dt><dd>Zoom in or out</dd>
         </dl>
       </div>
 
+      <span id="profileVertex" aria-hidden="true" hidden></span>
       <div id="printContactOverlay" hidden>
         <svg id="printContactMarkers" aria-hidden="true">
           <g class="link-a"><line/><circle r="3"/><g><circle r="14"/><text y="4.5"></text></g></g>
@@ -76,6 +116,7 @@
             <h2 id="configurationSummary"></h2>
             <label id="configurationSheetControl" hidden>Sheet <select id="configurationSheet"></select></label>
             <svg id="configurationPlot" viewBox="0 0 220 124" role="group" aria-labelledby="configurationSummary" aria-describedby="configurationInstructions configurationDescription" hidden>
+              <title></title>
               <g id="configurationAxes"></g>
               <path id="configurationTrail"></path>
               <circle id="configurationMarker" r="4.5" visibility="hidden"></circle>
@@ -85,7 +126,7 @@
               <button type="button" class="ghost-button" id="configurationRecentre" hidden>Recentre here</button>
             </div>
             <p id="configurationDescription" class="hint"></p>
-            <p id="configurationInstructions" class="hint" hidden>Select a point or use the arrow keys.</p>
+            <p id="configurationInstructions" class="sr-only" hidden>Select a point or use the arrow keys.</p>
             <p id="configurationFeedback" role="status"></p>
             <details id="mobilityDetails">
               <summary>Measurement details</summary>
@@ -100,25 +141,33 @@
         <div class="status-rack">
           <div class="pill"><span class="signal"></span><strong id="cycleStatus" role="status">Loading</strong></div>
           <div class="pill" id="closurePill">Closure <strong id="closureStatus">—</strong></div>
-          <div class="pill" id="flowPill">Flow <strong id="flowStatus" role="status">Paused</strong></div>
+          <div class="pill" id="flowPill"><strong id="flowTime" title="Flow time">t = 0</strong></div>
         </div>
       </div>
-      <div class="gesture-hint" id="gestureHint">Drag a vertex to sculpt · drag the background to orbit · scroll to zoom</div>
+      <div id="editState" role="status"></div>
       <div id="dropZone">Drop a kaleidocycle JSON file here</div>
       <div id="fatalError"></div>
     </main>
 
     <aside class="panel" aria-label="Kaleidocycle controls">
       <div class="studio-header">
-        <div class="label-line"><span>Current model</span><strong id="flowTime" title="Flow time">t = 0</strong></div>
-        <button type="button" class="library-launch" id="browseExamples" aria-haspopup="dialog"
-                aria-controls="exampleLibrary" disabled>
-          <span id="selectedExample">Loading…</span><span class="browse-label">Browse examples ›</span>
-        </button>
-        <div class="button-grid three control">
-          <button class="primary-button" id="playFlow" disabled>Run flow</button>
-          <button class="ghost-button" id="reverseFlow" disabled>Reverse</button>
-          <button class="ghost-button" id="stepFlow" disabled>Single step</button>
+        <div class="model-title">
+          <strong id="selectedExample">Loading…</strong>
+        </div>
+        <div class="model-actions" role="group" aria-label="Choose model">
+          <button type="button" id="browseExamples" aria-haspopup="dialog" aria-controls="exampleLibrary" disabled>
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2" y="2" width="6" height="6" rx="1"/><rect x="12" y="2" width="6" height="6" rx="1"/>
+              <rect x="2" y="12" width="6" height="6" rx="1"/><rect x="12" y="12" width="6" height="6" rx="1"/>
+            </svg>
+            Browse examples
+          </button>
+          <button type="button" id="openLab" aria-haspopup="dialog" aria-controls="exampleLibrary" disabled>
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.5"/><circle cx="12.5" cy="14" r="2.5"/>
+            </svg>
+            Model lab
+          </button>
         </div>
         <div class="studio-tabs" id="studioTabs" role="tablist" aria-label="Studio tools">
           <button type="button" id="motionTab" role="tab" aria-selected="true" aria-controls="motionPanel" tabindex="0">Motion</button>
@@ -128,25 +177,38 @@
       </div>
 
       <div id="motionPanel" role="tabpanel" aria-labelledby="motionTab" tabindex="0">
-        <section class="card">
-          <div class="card-title"><h3>Integrable flow</h3></div>
+        <section class="card geometry" aria-labelledby="geometryTitle">
+          <div class="card-title">
+            <h3 id="geometryTitle">Interactive geometry</h3>
+            <button class="ghost-button" id="mirrorShape" title="Mirror the ring (M) · μ ↦ π − μ, σ ↦ (−1)ᴺσ, SL ↦ N/2 − SL">
+              <svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-linejoin="round" stroke-width="1.4" fill="none">
+                <path d="M7 4v12H1zM13 4v12h6z"/><path stroke-dasharray="2 2" d="M10 1v18"/>
+              </svg>
+              Mirror
+            </button>
+          </div>
           <label class="control">
-            <span class="label-line"><span>Flow X(j)</span></span>
-            <select id="flow"><option value="1">X(1)</option></select>
+            <span class="label-line"><span>Torsion angle μ</span><strong id="torsionValue">—</strong></span>
+            <input id="torsion" type="range" min="0.2" max="2.94" step="0.002" aria-describedby="torsionNote">
           </label>
-          <label class="control">
-            <span class="label-line"><span>Animation rate</span><strong id="flowRateValue">1.00×</strong></span>
-            <input id="flowRate" type="range" min="-7" max="5" step="0.25" value="0"
-                   aria-label="Animation rate" aria-valuetext="1.00×" list="flowRateMarks">
-            <datalist id="flowRateMarks"><option value="0"></option></datalist>
-            <span class="rate-limits" aria-hidden="true"><span>1/128×</span><span>32×</span></span>
-          </label>
-
-          <label class="control" id="phaseControl" hidden>
+          <p class="hint" id="torsionNote" hidden>Anti-oriented K6 closes only at μ = π/2.</p>
+          <label class="control" id="phaseControl" title="Move along the critical circle without changing torsion" hidden>
             <span class="label-line"><span>Phase on the critical circle</span><strong id="phaseValue">—</strong></span>
             <input id="phase" type="range" min="0" max="1" step="0.0005" value="0" disabled>
           </label>
-          <p class="hint" id="flowHint"></p>
+          <label class="handle-toggle" title="Show white handles and drag them to edit the shape at fixed torsion">
+            <input id="showHandles" type="checkbox" checked>Drag vertices
+          </label>
+          <div class="start-pose">
+            <div class="label-line">
+              <span>Start pose</span><strong id="startSource">Loaded model</strong>
+              <button id="undoStart" type="button" title="Restore the previous start point without moving the ring" hidden>Undo</button>
+            </div>
+            <div class="button-grid">
+              <button class="ghost-button" id="setInitial" title="Pause and use this pose as the start of the current model. Flow time returns to zero.">Set start here</button>
+              <button class="ghost-button" id="resetShape" title="Pause and return to the start pose at t = 0 (R)">Return to start</button>
+            </div>
+          </div>
         </section>
 
         <details class="motion-options">
@@ -168,52 +230,6 @@
         </details>
 
         <details class="motion-options">
-          <summary>Model lab</summary>
-          <div class="segmented" role="group" aria-label="Family">
-            <button id="labCriticalTab" class="active" aria-pressed="true">Critical circle</button>
-            <button id="labKnotTab" aria-pressed="false">Torus knot</button>
-          </div>
-          <div id="labCritical">
-            <label class="control">
-              <span class="label-line"><span>Hinges N</span><strong id="labNValue">9</strong></span>
-              <input id="labN" type="range" min="6" max="60" step="1" value="9">
-            </label>
-            <div class="field-grid control">
-              <label><span class="label-line"><span>Winding m</span></span><select id="labWinding" aria-label="Winding m"></select></label>
-              <label><span class="label-line"><span>Closing index j</span></span><select id="labLevel" aria-label="Closing index j"></select></label>
-            </div>
-          </div>
-          <div id="labKnot" hidden>
-            <div class="field-grid control">
-              <label><span class="label-line"><span>Cells M (N = 3M)</span></span><select id="labCells" aria-label="Cells M"></select></label>
-              <label><span class="label-line"><span>Turns</span></span><select id="labTurns" aria-label="Turns"></select></label>
-            </div>
-            <label class="switch-row control"><span>Mirror dual</span><input id="labKnotMirror" type="checkbox"></label>
-          </div>
-          <p class="lab-info" id="labInfo"></p>
-          <div class="button-grid control">
-            <button class="primary-button" id="labGenerate">Generate</button>
-            <button class="ghost-button" id="labPrincipal" title="The global torsion minimum for this N">Principal family</button>
-          </div>
-
-          <p class="hint">cn families κₙ = A cn(ω + nδ; k) close at the moduli where the closing angle Θ(k) = −2πj. The phase ω moves exactly along the critical circle. <strong>Analysis → Critical circles</strong> charts every such circle.</p>
-        </details>
-
-        <details class="motion-options">
-          <summary>Interactive geometry <small id="editState">Ready</small></summary>
-          <label class="control">
-            <span class="label-line"><span>Torsion angle μ</span><strong id="torsionValue">—</strong></span>
-            <input id="torsion" type="range" min="0.2" max="2.94" step="0.002">
-          </label>
-          <div class="button-grid three control">
-            <button class="ghost-button" id="resetShape">Reset shape</button>
-            <button class="ghost-button" id="setInitial">Use as initial</button>
-            <button class="ghost-button" id="mirrorShape" title="Mirror duality B[n] ↦ (−1)ⁿ B[n] (M)">Mirror</button>
-          </div>
-          <p class="hint">Pull a highlighted centre-line vertex to move the shape. <em>Mirror</em> applies B[n] ↦ (−1)ⁿB[n]: μ ↦ π − μ, σ ↦ (−1)ᴺσ and SL ↦ N/2 − SL.</p>
-        </details>
-
-        <details class="motion-options">
           <summary>Appearance</summary>
           <label class="control">
             <span class="label-line"><span>Colouring</span></span>
@@ -226,8 +242,8 @@
           </label>
           <label class="control">
             <span class="label-line"><span>Ribbon half-width</span><strong id="widthValue">0.70</strong></span>
-            <input id="ribbonWidth" type="range" min="0.2" max="1.15" step="0.01" value="0.7">
-            <span class="hint" id="ribbonWidthHint" hidden></span>
+            <input id="ribbonWidth" aria-describedby="ribbonWidthHint" type="range" min="0.2" max="1.15" step="0.01" value="0.7">
+            <span class="sr-only" id="ribbonWidthHint" hidden></span>
           </label>
           <label class="control">
             <span class="label-line"><span>Surface opacity</span><strong id="opacityValue">0.86</strong></span>
@@ -235,25 +251,23 @@
           </label>
           <label class="switch-row control"><span>Show centre-line</span><input id="showCentreline" type="checkbox" checked></label>
           <label class="switch-row"><span>Show hinge axes</span><input id="showHinges" type="checkbox" checked></label>
-          <label class="switch-row"><span>Show editing handles</span><input id="showHandles" type="checkbox" checked></label>
           <label class="switch-row" title="Display each frame by the rotation closest to the previous one, so a motion is shown without its rigid drift"><span>Remove rigid drift</span><input id="stabilise" type="checkbox" checked></label>
         </details>
       </div>
 
       <div id="analysisPanel" role="tabpanel" aria-labelledby="analysisTab" tabindex="0" hidden>
         <div id="analysisWorkspace">
-          <div class="analysis-toolbar">
-            <label><span class="label-line">Analysis view</span>
-              <select id="analysisView">
-                <option value="overview">Overview</option>
-                <option value="optimisation">Shape optimisation</option>
-                <option value="census">Critical circles</option>
-                <option value="hessian">Hessian modes</option>
-                <option value="axis">Axis &amp; braid</option>
-                <option value="continuum">Continuum limit</option>
-                <option value="flows">Commuting flows</option>
-              </select>
-            </label>
+          <div class="analysis-toolbar" role="group" aria-label="Analysis tools">
+            <label for="analysisView" class="label-line">Analysis view</label>
+            <select id="analysisView">
+              <option value="overview">Overview</option>
+              <option value="optimisation">Shape optimisation</option>
+              <option value="census">Critical circles</option>
+              <option value="hessian">Hessian modes</option>
+              <option value="axis">Axis &amp; braid</option>
+              <option value="continuum">Continuum limit</option>
+              <option value="flows">Commuting flows</option>
+            </select>
             <label class="theory-switch"><input type="checkbox" id="analysisTheory">Theory notes</label>
           </div>
           <section class="card" data-analysis-view="optimisation" aria-labelledby="optimizerTitle" hidden>
@@ -293,33 +307,35 @@
             <canvas id="optimizerHistory" role="img" aria-label="Objective history by step" hidden></canvas>
             <p class="hint" id="optimizerNote" hidden></p>
           </section>
-          <section class="card" data-analysis-view="overview">
-            <div class="card-title"><h3>Plots</h3><span id="analysisTag">Live</span></div>
+          <section class="card" data-analysis-view="overview" aria-label="Plots">
             <div class="segmented four" role="group" aria-label="Plot">
               <button id="analysisProfile" class="active" aria-pressed="true">Curvature</button>
               <button id="analysisPortrait" aria-pressed="false">Phase plane</button>
               <button id="analysisClosing" aria-pressed="false">Closing Θ(k)</button>
               <button id="analysisSpectrum" aria-pressed="false" title="Closing defect at every spectral angle">Spectrum</button>
             </div>
-            <label id="closingSourceControl" class="control" hidden><span class="label-line">Branch</span>
-              <select id="closingSource"><option value="current">Current model</option><option value="lab">Model lab preview</option></select>
-            </label>
-            <canvas id="analysisCanvas" aria-label="Analysis plot"></canvas>
+            <div id="closingSourceControl" class="control" hidden>
+              <label><span class="label-line">Branch</span>
+                <select id="closingSource"><option value="current">Current model</option><option value="lab">Model lab preview</option></select>
+              </label>
+              <div id="closingParameters" hidden></div>
+            </div>
+            <canvas id="analysisCanvas" role="img" aria-describedby="analysisHint" aria-label="Curvature plot"></canvas>
             <p class="hint" id="analysisHint"></p>
             <details class="theory-note"><summary>About this plot</summary><p id="plotTheory"></p></details>
           </section>
 
           <section class="card" data-analysis-view="overview">
-            <div class="card-title"><h3>Diagnostics</h3><span>Live</span></div>
+            <div class="card-title"><h3>Diagnostics</h3><span id="analysisTag">—</span></div>
             <div class="metrics">
-              <div class="metric"><span>Closure error</span><strong id="metricClosure">—</strong></div>
-              <div class="metric"><span>Monodromy error</span><strong id="metricMonodromy">—</strong></div>
+              <div class="metric" title="Torsion angle as a multiple of π"><span>Torsion μ / π</span><strong id="metricTorsion">—</strong></div>
+              <div class="metric"><span>Criticality residual</span><strong id="metricCritical">—</strong></div>
               <div class="metric"><span>Hamiltonian E₁</span><strong id="metricE1">—</strong></div>
               <div class="metric"><span>Hamiltonian E₂</span><strong id="metricE2">—</strong></div>
-              <div class="metric" title="Gauss writhe; undefined at self-contact"><span class="math-label">Wr</span><strong id="metricWr">—</strong></div>
-              <div class="metric"><span class="math-label">Self-linking SL</span><strong id="metricLk">—</strong></div>
-              <div class="metric" title="Torsion angle as a multiple of π"><span class="math-label">μ / π</span><strong id="metricTorsion">—</strong></div>
-              <div class="metric"><span>Criticality residual</span><strong id="metricCritical">—</strong></div>
+              <div class="metric" title="Gauss writhe is undefined at self-contact"><span>Writhe Wr</span><strong id="metricWr">—</strong></div>
+              <div class="metric"><span>Self-linking SL</span><strong id="metricLk">—</strong></div>
+              <div class="metric"><span>Closure error</span><strong id="metricClosure">—</strong></div>
+              <div class="metric"><span>Monodromy error</span><strong id="metricMonodromy">—</strong></div>
             </div>
             <details class="theory-note"><summary>Invariants and criticality</summary>
               <p>The hierarchy conserves E₁, E₂ and μ. The criticality residual tests the stationary curvature recurrence. Self-linking is SL = Wr + Nμ/(2π) for a ribbon with disjoint centre-line strands.</p>
@@ -363,10 +379,12 @@
           <section class="card" data-analysis-view="flows" id="flowConstantsSection" aria-labelledby="flowConstantsTitle" hidden>
             <div class="card-title"><h3 id="flowConstantsTitle">Flow constants</h3><span id="flowConstantsTag">—</span></div>
             <p class="hint" id="flowConstantsStatus" role="status"></p>
-            <table class="flow-constants" id="flowConstantsTable" hidden>
-              <thead><tr><th scope="col">Flow</th><th scope="col">Predicted</th><th scope="col">Along X(1)</th><th scope="col">Transverse</th></tr></thead>
-              <tbody></tbody>
-            </table>
+            <div class="flow-constants-scroll">
+              <table class="flow-constants" id="flowConstantsTable" aria-labelledby="flowConstantsTitle" hidden>
+                <thead><tr><th scope="col">Flow</th><th scope="col">Predicted</th><th scope="col">Along X(1)</th><th scope="col">Transverse</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
             <details class="theory-note"><summary>Every flow is the same motion</summary>
               <p>On a torsion-critical ring every flow of the hierarchy is a constant multiple of the first, X(j) = β(j) X(1), with β(1) = 1, β(2) = λ and β(3) = λ² − 2(J − 1). The generating function is Σ β(j) t^(j−1) = (1 − 2λt + w²t²)^(−1/2) with w² = λ² + 4(J − 1); equivalently β(j) = w^(j−1) P(λ/w) for the Legendre polynomial P of degree j − 1, so X(j) rests on the circle exactly when λ/w is a zero of that polynomial.</p>
               <p>On an anti-oriented ring the sine–Gordon flow is −(1 − cos μ)/χ times X(1), with χ² = (1 − λ/2)² + J − 1. Away from the critical circles the fields are independent: the last column is the fraction of each field transverse to X(1).</p>
@@ -376,59 +394,214 @@
       </div>
 
       <div id="printPanel" role="tabpanel" aria-labelledby="printTab" tabindex="0" hidden>
-        <section class="card" id="printCard">
-          <div class="card-title"><h3>Printable links</h3><span id="printTag">Off</span></div>
-          <label class="switch-row control" title="Preview the printable links on the current ring (P)"><span>Show printable links</span><input id="printShow" type="checkbox"></label>
-          <div class="field-grid print-grid control">
-            <label><span class="label-line"><span>Ribbon width (mm)</span></span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
-            <label><span class="label-line"><span>Edge length (mm)</span></span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
-            <label><span class="label-line"><span>Plate thickness (mm)</span></span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
-            <label><span class="label-line"><span>Hinges</span></span><select id="printHinge" aria-label="Hinges"><option value="pin">Pins</option><option value="cone">Snap-in cones</option></select></label>
-          </div>
-          <label class="switch-row control"><span>Captive print-in-place ring</span><input id="printRing" type="checkbox"></label>
-          <fieldset class="print-fit">
-            <legend>Clearances &amp; gaps (mm)</legend>
-            <div class="field-grid print-grid">
-              <label title="PIN_FIT_CLEARANCE · Radial clearance between the pin and the knuckles that hold it."><span class="label-line">Pin hold clearance</span><input id="printPinFit" type="number" step="0.01"></label>
-              <label title="PIN_CLEARANCE · Radial clearance between the pin and the knuckles that turn on it."><span class="label-line">Pin turn clearance</span><input id="printPinTurn" type="number" min="0" step="0.01"></label>
-              <label title="HINGE_GAP · Axial spacing between adjoining knuckles. Clear the field to use the hinge default."><span class="label-line">Knuckle gap</span><input id="printKnuckleGap" type="number" min="0" step="0.01"></label>
-              <label title="GAP · Clearance between a knuckle and the plate edge that passes over it."><span class="label-line">Plate-edge gap</span><input id="printEdgeGap" type="number" min="0" step="0.01"></label>
-              <label hidden title="SNAP_GAP · Axial relief behind the socketed knuckle so it can flex over the cone tip."><span class="label-line">Snap gap</span><input id="printSnapGap" type="number" min="0" step="0.01"></label>
-              <label hidden title="RING_GAP · Clearance around the captive ring in the plate slits."><span class="label-line">Ring gap</span><input id="printRingGap" type="number" min="0" step="0.01"></label>
+        <div class="print-methods" id="printProcess" role="radiogroup" aria-label="Print process">
+          <label title="Separate parts or a powder-bed assembly"><input type="radio" name="process" value="standard" checked>Parts / SLS</label>
+          <label title="Find a build direction and adapt each hinge to its inclination"><input type="radio" name="process" value="fdm">FDM · print in place</label>
+        </div>
+        <div id="fdmPanel" hidden>
+          <section class="card" aria-labelledby="fdmTitle">
+            <div class="card-title"><h3 id="fdmTitle">Link design</h3><span title="Designed for PLA with a 0.4 mm nozzle and 0.2 mm layers. Physical fit is untested.">Prototype</span></div>
+            <div id="fdmDesign" class="print-methods segmented" role="radiogroup" aria-labelledby="fdmTitle" aria-describedby="fdmSupportHint">
+              <label title="Twisted links with removable supports on the build plate"><input id="fdmRibbon" type="radio" name="fdmDesign" value="ribbon" checked>Ribbon</label>
+              <label title="Self-supporting links with no added supports or brims"><input id="fdmSupportFree" type="radio" name="fdmDesign" value="support-free">Support-free</label>
             </div>
-          </fieldset>
-          <p class="lab-info" id="printInfo" hidden></p>
-          <div class="button-grid three control">
-            <button class="primary-button" id="printPlate" title="All links and their pins laid out around the centre of a 256 mm bed, as 3MF">Print plate</button>
-            <button class="ghost-button" id="printLink" title="One link as STL">Link STL</button>
-            <button class="ghost-button" id="printAssembly" title="The assembled ring in its current pose, as STL">Assembly</button>
-          </div>
-          <label class="print-contact-limit control" title="Minimum required distance between links away from their shared hinge, used by Check contacts."><span>Minimum clearance (mm)</span><input id="printMinClearance" type="number" min="0" step="any" required></label>
-          <div class="button-grid control">
-            <button class="ghost-button" id="printCheck" title="Measure the separation of the links over one cycle of the selected flow">Check contacts</button>
-            <button class="ghost-button" id="printClosest" disabled title="Move the ring to the pose of the closest approach found by the check">Closest pose</button>
-          </div>
-          <p class="hint" id="printStatus" role="status"></p>
-        </section>
+            <details id="fdmSlicer">
+              <summary id="fdmSupportHint"></summary>
+              <p class="hint" id="fdmAdvice"></p>
+            </details>
+            <div class="button-grid" id="fdmExamples" aria-label="Load an example critical circle">
+              <button class="ghost-button" type="button" data-n="6" title="Load the classic six-link ring">K6</button>
+              <button class="ghost-button" type="button" data-n="7" title="Load K7 on the principal circle">K7</button>
+              <button class="ghost-button" type="button" data-n="8" title="Load K8 on the principal circle">K8</button>
+              <button class="ghost-button" type="button" data-n="9" title="Load K9 on the principal circle">K9</button>
+              <button class="ghost-button" type="button" data-n="10" title="Load K10 on the principal circle">K10</button>
+              <button class="ghost-button" type="button" data-n="12" title="Load K12 on the principal circle">K12</button>
+            </div>
+            <p class="hint" id="fdmUnavailable" role="status"></p>
+            <div id="fdmSettings" hidden>
+              <div class="print-line"><span>Dimensions (mm)</span><button type="button" id="fdmDefaults">Defaults</button></div>
+              <div class="print-size">
+                <label title="Distance between hinge axes, 29–60 mm"><span>Edge length</span><input id="fdmEdge" type="number" min="29" max="60" step="0.5" required></label>
+                <label><span>Joint gap</span><input id="fdmGap" type="number" min="0.30" max="0.55" step="0.05" required></label>
+                <label title="Usable side of a square bed, excluding clips and margins"><span>Bed side</span><input id="fdmBed" type="number" min="60" max="2000" step="1" required></label>
+              </div>
+            </div>
+          </section>
+          <section class="card" id="fdmResult" aria-labelledby="fdmPoseTitle" hidden>
+            <div class="card-title"><h3 id="fdmPoseTitle">Auto print pose</h3><span id="fdmModel"></span></div>
+            <div class="fdm-plan">
+              <canvas id="fdmMap" width="300" height="300" role="img" aria-label="Top view of the assembly" title="Export orientation, viewed from above. The grid spacing is 10 mm."></canvas>
+              <div>
+                <strong id="fdmSize" title="Width × depth × height of the assembled model, excluding supports and brim"></strong>
+                <span id="fdmPhase" title="Chosen position in turns around the critical circle"></span>
+                <span id="fdmAngle" title="Rotation around the bed normal to minimise the square footprint"></span>
+                <span id="fdmFit" title="Model footprint only. Allow extra space for supports, brims and bed margins."></span>
+              </div>
+            </div>
+            <div class="button-grid control">
+              <button class="ghost-button" id="fdmPreview" title="Pause at the print phase and align the model with the bed. Export always uses this orientation.">Bed view</button>
+              <button class="ghost-button" id="fdmPlan" title="Search again, including the current pose">Recalculate</button>
+            </div>
+          </section>
+          <section class="card" id="fdmExport" aria-labelledby="fdmExportTitle" hidden>
+            <div class="card-title"><h3 id="fdmExportTitle">Export</h3><span id="fdmProfile">PLA · 0.4 / 0.2 mm</span></div>
+            <div class="button-grid print-exports">
+              <button class="primary-button" id="fdm3mf" title="One assembled ring, centred on the selected bed">Assembled ring · 3MF</button>
+              <button class="ghost-button" id="fdmTrial" title="Two short samples cut from this ring. Check that each hinge turns freely and stays captive.">Test joints · 3MF</button>
+              <button class="ghost-button" id="fdmStl" title="The same assembled print pose, in millimetres">Ring · STL</button>
+            </div>
+            <p class="hint" id="fdmChecks"></p>
+            <p class="hint" id="fdmStatus" role="status"></p>
+          </section>
+        </div>
+        <div id="standardPrint">
+          <section class="card" id="printCard" aria-labelledby="designTitle">
+            <div class="card-title"><h3 id="designTitle">Link design</h3><span id="printTag">Off</span></div>
+            <div class="print-designs" role="radiogroup" aria-labelledby="designTitle" id="printDesign">
+              <label title="Continuous twisted plate">
+                <input type="radio" name="design" value="plate" checked>
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path d="M4 7h36v22H4z"/></svg>
+                Solid plate
+              </label>
+              <label title="A large opening with a continuous outer frame">
+                <input type="radio" name="design" value="frame">
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path fill-rule="evenodd" d="M4 7h36v22H4zM8 11v14h28V11z"/></svg>
+                Open frame
+              </label>
+              <label title="Three tapered cut-outs through the twisted plate">
+                <input type="radio" name="design" value="diamond">
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path fill-rule="evenodd" d="M4 7h36v22H4zM11 9l-5 9 5 9 5-9zM22 9l-5 9 5 9 5-9zM33 9l-5 9 5 9 5-9z"/></svg>
+                Diamonds
+              </label>
+              <label title="A loose ring captured in the slots of each plate">
+                <input type="radio" name="design" value="ring">
+                <svg viewBox="0 0 44 36" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M4 7h36v22H4zM11 10v16h4V10zM29 10v16h4V10z"/>
+                  <path d="M13 16c0 9 18 9 18 0" fill="none" stroke="#111814" stroke-width="5"/>
+                  <path d="M13 16c0 9 18 9 18 0" fill="none" stroke="currentColor" stroke-width="2.5"/>
+                </svg>
+                Captive ring
+              </label>
+            </div>
+            <div class="print-line"><span id="hingeTitle">Assembly</span><span id="printMethod"></span></div>
+            <div class="print-methods" role="radiogroup" aria-labelledby="hingeTitle" id="printHinge">
+              <label title="Insert the separate pins after printing"><input type="radio" name="hinge" value="pin" checked>Pins</label>
+              <label title="Snap the conical tips into their sockets"><input type="radio" name="hinge" value="cone">Snap-in</label>
+              <label title="Print the whole ring with captive axles in a powder bed. Allow for powder removal."><input type="radio" name="hinge" value="integral">Print in place</label>
+            </div>
+            <div class="print-line"><span>Dimensions (mm)</span><button id="printDefaults" type="button" title="Restore the default dimensions and gaps for this design">Defaults</button></div>
+            <div class="print-size">
+              <label title="Width along the hinge"><span>Width</span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
+              <label title="Distance between hinge axes"><span>Edge length</span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
+              <label title="Plate thickness"><span>Thickness</span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
+            </div>
+            <label hidden id="printAxleRow" class="print-contact-limit control" title="Radial and axial play. Tune for your printer and remove all loose powder through the sleeve outlets.">
+              <span>Joint clearance (mm)</span><input id="printAxle" type="number" min="0.1" max="1.19" step="0.05">
+            </label>
+            <details id="printFit" class="print-fit">
+              <summary>Clearances &amp; gaps (mm)</summary>
+              <div class="field-grid print-grid">
+                <label title="Radial clearance at the knuckles that hold the pin"><span class="label-line">Pin hold</span><input id="printPinFit" type="number" step="0.01"></label>
+                <label title="Radial clearance at the knuckles turning on the pin"><span class="label-line">Pin turn</span><input id="printPinTurn" type="number" min="0" step="0.01"></label>
+                <label title="Axial spacing between knuckles. Clear to use the hinge default."><span class="label-line">Knuckle gap</span><input id="printKnuckleGap" type="number" min="0" step="0.01"></label>
+                <label title="Clearance between a knuckle and the passing plate edge"><span class="label-line">Plate-edge gap</span><input id="printEdgeGap" type="number" min="0" step="0.01"></label>
+                <label hidden title="Relief behind the socket to allow the sleeve to flex during assembly"><span class="label-line">Snap gap</span><input id="printSnapGap" type="number" min="0" step="0.01"></label>
+                <label hidden title="Clearance around the captive ring in the plate slots"><span class="label-line">Ring gap</span><input id="printRingGap" type="number" min="0" step="0.01"></label>
+              </div>
+            </details>
+            <p class="hint" id="printInfo" hidden></p>
+            <p class="hint error" id="printSettingsError" role="alert" hidden></p>
+          </section>
+          <section class="card" aria-labelledby="printExportTitle">
+            <div class="card-title"><h3 id="printExportTitle">Export</h3><span id="printParts"></span></div>
+            <div class="button-grid print-exports">
+              <button class="primary-button" id="printPlate">Parts · 3MF</button>
+              <button class="ghost-button" id="printLink" title="One link in its printing orientation">Link · STL</button>
+              <button class="ghost-button" id="printAssembly" title="All links in the current pose">Assembly · STL</button>
+            </div>
+            <p class="hint" id="printStatus" role="status"></p>
+          </section>
+          <section class="card" aria-labelledby="printCheckTitle">
+            <div class="card-title"><h3 id="printCheckTitle">Motion clearance</h3></div>
+            <label class="print-contact-limit" title="Minimum separation between links away from their shared hinge during the selected flow">
+              <span>Minimum clearance (mm)</span><input id="printMinClearance" type="number" min="0" step="any" required>
+            </label>
+            <div class="button-grid control">
+              <button class="ghost-button" id="printCheck" title="Sample one cycle of the selected flow, excluding the shared hinge">Check contacts</button>
+              <button class="ghost-button" id="printClosest" disabled title="Show the closest measured pair">Closest pose</button>
+            </div>
+            <p class="hint" id="printMotionStatus" role="status"></p>
+          </section>
+        </div>
       </div>
     </aside>
   </div>
 
   <dialog id="exampleLibrary" class="example-library" aria-labelledby="exampleLibraryTitle" closedby="any">
     <div class="library-head">
-      <div class="library-title">
-        <h2 id="exampleLibraryTitle">Example library</h2>
-        <button type="button" class="icon-button" id="closeLibrary" aria-label="Close example library">×</button>
+      <h2 id="exampleLibraryTitle">Choose model</h2>
+      <div class="studio-tabs" id="sourceTabs" role="tablist" aria-label="Model source">
+        <button type="button" id="examplesTab" role="tab" aria-selected="true" aria-controls="examplesPanel">Example library</button>
+        <button type="button" id="labTab" role="tab" aria-selected="false" aria-controls="labPanel" tabindex="-1">Model lab</button>
       </div>
-      <input id="exampleSearch" type="search" class="library-search" aria-label="Search all examples"
-             placeholder="Search by name, hinge count or knot type">
+      <button type="button" class="icon-button" id="closeLibrary" aria-label="Close model chooser">×</button>
     </div>
-    <div class="library-body">
+    <div class="library-body" id="examplesPanel" role="tabpanel" aria-labelledby="examplesTab">
       <nav class="library-topics" id="exampleTopics" aria-label="Example topics"></nav>
-      <div class="library-results" id="exampleResults">
-        <p class="library-summary" id="exampleCount" role="status"></p>
-        <div id="exampleList"></div>
+      <div class="example-browser">
+        <input id="exampleSearch" type="search" class="library-search" aria-label="Search all examples"
+               placeholder="Search by name, hinge count or knot type">
+        <div class="library-results" id="exampleResults">
+          <p class="library-summary" id="exampleCount" role="status"></p>
+          <div id="exampleList"></div>
+        </div>
       </div>
+    </div>
+    <div class="library-body" id="labPanel" role="tabpanel" aria-labelledby="labTab" hidden>
+      <div class="lab-form">
+        <h3>Family</h3>
+        <div class="segmented" role="group" aria-label="Family">
+          <button id="labCriticalTab" title="Generate a critical circle and adjust its phase in Motion" class="active" aria-pressed="true">Critical circle</button>
+          <button id="labKnotTab" title="Three hinges per cell. One turn gives an unknot." aria-pressed="false">Torus knot</button>
+        </div>
+        <div id="labCriticalHost">
+          <div id="labCritical" class="branch-sliders">
+            <div class="branch-field">
+              <label for="labN">Hinges N</label>
+              <output for="labN" id="labNValue">9</output>
+              <button type="button" data-step="-1" aria-label="Decrease Hinges N">−</button>
+              <input id="labN" type="range" min="6" max="60" step="1" value="9" aria-label="Hinges N">
+              <button type="button" data-step="1" aria-label="Increase Hinges N">+</button>
+            </div>
+            <div class="branch-field">
+              <label for="labWinding">Winding m</label>
+              <output for="labWinding" id="labWindingValue">3</output>
+              <button type="button" data-step="-1" aria-label="Decrease Winding m">−</button>
+              <input id="labWinding" type="range" min="3" max="6" step="1" value="3" aria-label="Winding m">
+              <button type="button" data-step="1" aria-label="Increase Winding m">+</button>
+            </div>
+            <div class="branch-field">
+              <label for="labLevel">Closing index j</label>
+              <output for="labLevel" id="labLevelValue">1</output>
+              <button type="button" data-step="-1" aria-label="Decrease Closing index j">−</button>
+              <input id="labLevel" type="range" min="1" max="1" step="1" value="1" aria-label="Closing index j">
+              <button type="button" data-step="1" aria-label="Increase Closing index j">+</button>
+            </div>
+          </div>
+        </div>
+        <div id="labKnot" class="control" hidden>
+          <div class="field-grid control">
+            <label><span class="label-line"><span>Cells M (N = 3M)</span></span><select id="labCells" aria-label="Cells M"></select></label>
+            <label><span class="label-line"><span>Turns</span></span><select id="labTurns" aria-label="Turns"></select></label>
+          </div>
+        </div>
+        <button class="primary-button" id="labGenerate">Generate model</button>
+      </div>
+      <figure class="lab-preview">
+        <h3>Centre-line preview</h3>
+        <div id="labPreview"></div>
+        <figcaption id="labInfo" class="lab-info" role="status"></figcaption>
+      </figure>
     </div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -438,6 +611,13 @@
   <script src="families.js"></script>
   <script src="stationary.js"></script>
   <script src="printmodel.js"></script>
+  <script src="fdm.js"></script>
+  <script src="fdm-pose.js"></script>
+  <script src="fdm-trials.js"></script>
+  <script src="fdm-search.js"></script>
+  <script src="fdm-adaptive.js"></script>
+  <script src="fdm-compact.js"></script>
+  <script src="fdm-planner.js"></script>
   <script src="vendor/katex.min.js"></script>
   <script src="vendor/katex-auto-render.min.js"></script>
   <script src="studio-format.js"></script>
@@ -459,6 +639,7 @@
   <script src="studio-sources.js"></script>
   <script src="studio-permalink.js"></script>
   <script src="studio-io.js"></script>
+  <script src="studio-fdm.js"></script>
   <script src="studio-main.js"></script>
 </body>
 </html>

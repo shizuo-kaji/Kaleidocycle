@@ -1,0 +1,198 @@
+/* A swept ribbon between two short, captive FDM bearings.
+ * The outer surfaces can rest on removable build-plate supports. The
+ * enclosed mating faces must grow from their own walls. All lengths in mm.
+ */
+(function initialiseCompact(root) {
+  "use strict";
+
+  const Print = root.KaleidocyclePrint;
+  const add = (a, b) => a.map((v, i) => v + b[i]);
+  const sub = (a, b) => a.map((v, i) => v - b[i]);
+  const mul = (a, t) => a.map(v => v * t);
+  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+  const unit = a => mul(a, 1 / Math.hypot(...a));
+  const cross = (a, b) => a.map((_, i) =>
+    a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
+  const rad = Math.PI / 180;
+  const half = 8.4, radius = 5, socket = 4.5;
+  const start = 5.8, thickness = 2.7;
+
+  function bearing(angle, gap) {
+    const common = { radius, half, gap };
+    // Opposed cones on the shallower axes. Measure capture after taking
+    // up all axial play. Keep both contact surfaces open to the outside.
+    if (angle <= 35) {
+      const tip = 3.78, inset = 0.08;
+      const beta = Math.max(49, angle + 40.5) * rad;
+      const depth = tip / Math.tan(beta);
+      if (depth - inset - 2 * gap < 0.16) return null;
+      return { ...common, steep: false, socket, tip, beta, depth, inset };
+    }
+    if (angle < 55) return null;
+    // One continuous spindle inside a double taper. The lower end is
+    // flush with the exposed annulus, leaving no trapped support shelf.
+    const slope = Math.min(30, angle - 40.5) * rad;
+    const neck = 1.94, head = 3.06, flare = 1.68;
+    const length = (head - neck) / Math.tan(slope);
+    const rise = flare / Math.tan(slope);
+    const top = half - 1.95 - rise - gap - 0.16;
+    const waist = (top - half) / 2;
+    if (top + half < 2 * length + 0.65) return null;
+    return { ...common, steep: true, top, waist, length, neck, head, slope, rise, flare };
+  }
+
+  function layout(candidate, cfg) {
+    const hinges = candidate.angles.map(a => bearing(a, cfg.clearance));
+    if (hinges.some(h => !h)) return null;
+    const axes = candidate.binormals.slice(0, -1).map(a => mul(a, a[2] < 0 ? -1 : 1));
+    // When a spindle is upright in a flat build the adjacent rounded
+    // ribbon can start just above the first layer. Plane the whole base
+    // together and retain a chamfer at the mouth of each moving sleeve.
+    const trim = candidate.spread < 1e-7 && axes.some(a => a[2] > 1 - 1e-8) ? 0.3 : 0;
+    return { candidate, axes, hinges, cfg, trim, n: axes.length,
+      p: candidate.points.map(a => mul(a, cfg.edge_length)) };
+  }
+
+  // A lightly waisted rounded rectangle. Use the signed axes from the
+  // model for the sweep, even if a bearing had to be reversed for printing.
+  function ribbon({ Mesh, Manifold }, state, i) {
+    const { p, cfg, candidate } = state;
+    const x = unit(sub(p[i + 1], p[i]));
+    const u = candidate.binormals[i], v = cross(x, u), end = candidate.binormals[i + 1];
+    const twist = Math.atan2(dot(v, end), dot(u, end));
+    const length = cfg.edge_length - 2 * start;
+    const steps = Math.max(18, Math.ceil(Math.abs(twist) / (3 * rad)), Math.ceil(length / 0.9));
+    const points = [], triangles = [];
+    const round = 0.85, a = thickness / 2 - round;
+    let count;
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps, angle = twist * (t - Math.sin(2 * Math.PI * t) / (4 * Math.PI));
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const width = half - 0.1 - 1.35 * Math.sin(Math.PI * t) ** 2;
+      const origin = add(p[i], mul(x, start + t * length));
+      function vertex(q, y) {
+        const dir = add(mul(u, q * c - y * s), mul(v, q * s + y * c));
+        points.push(...add(origin, dir));
+      }
+      for (let corner = 0; corner < 4; ++corner) {
+        const right = corner === 0 || corner === 3 ? 1 : -1;
+        const top = corner < 2 ? 1 : -1;
+        for (let j = 0; j <= 3; j++) {
+          const theta = (corner + j / 3) * Math.PI / 2;
+          vertex(right * (width - round) + round * Math.cos(theta), top * a + round * Math.sin(theta));
+        }
+        if (corner % 2 === 0) {
+          for (let j = 1; j < 10; j++) vertex(right * (width - round) * (1 - j / 5), top * (a + round));
+        }
+      }
+      if (!k) count = points.length / 3;
+      if (k) {
+        const base = (k - 1) * count;
+        for (let j = 0; j < count; j++) {
+          const left = base + j, right = base + (j + 1) % count;
+          triangles.push(left, right, right + count, left, right + count, left + count);
+        }
+      }
+    }
+    const back = count * steps;
+    for (let j = 1; j < count - 1; j++) {
+      triangles.push(0, j + 1, j, back, back + j, back + j + 1);
+    }
+    return new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(points),
+      triVerts: new Uint32Array(triangles) }));
+  }
+
+  function link(builder, state, index, first, last) {
+    const { Manifold, CrossSection } = builder;
+    const { p, axes, hinges, n, trim } = state;
+    const owned = [], pieces = [], cuts = [];
+    function keep(s) { owned.push(s); return s; }
+    const hull = points => keep(Manifold.hull(points));
+
+    function end(i, other, male) {
+      const o = p[i], axis = axes[i], x = unit(sub(p[other], o)), y = cross(axis, x);
+      const m = Print.affine([x, y, axis], o);
+      const at = (u, v, q) => Print.transformPoint(m, [u, v, q]);
+      const section = (u, v, q) => [at(u, -v, q), at(u, v, q)];
+      const { gap } = hinges[i];
+      const revolve = profile => {
+        const local = keep(Manifold.revolve(keep(new CrossSection([profile])), 48));
+        return keep(local.transform(m));
+      };
+      function drum(lo, hi, bevelLo = 0.11, bevelHi = 0.11) {
+        pieces.push(revolve([[0, lo], [radius - bevelLo, lo], [radius, lo + bevelLo],
+          [radius, hi - bevelHi], [radius - bevelHi, hi], [0, hi]]));
+      }
+      // Tabs overlap the ribbon by 0.65 mm. Keep the full axial gap all
+      // the way out to the rim so the neighbouring cheek can pass.
+      function tab(lo, hi, inner = 4.0) {
+        pieces.push(hull([lo, hi].flatMap(q => [
+          ...section(inner, 1.56, q), ...section(start + 0.65, 1.24, q),
+        ])));
+      }
+      if (!hinges[i].steep) {
+        const { beta, tip, inset } = hinges[i];
+        const shoulder = socket + gap;
+        if (male) {
+          drum(-half, -shoulder, 0.55);
+          drum(shoulder, half, 0.11, 0.55);
+          tab(-half + 0.32, -shoulder);
+          tab(shoulder, half - 0.32);
+        } else {
+          drum(-socket, socket);
+          tab(-socket, socket);
+        }
+        const r = tip + (male ? 0 : gap / Math.cos(beta) + 0.035);
+        const depth = r / Math.tan(beta);
+        for (const sign of [-1, 1]) {
+          const cone = keep(Manifold.cylinder(depth, 0, r, 48));
+          const transform = Print.affine([x, mul(y, sign), mul(axis, sign)],
+            at(0, 0, sign * (shoulder + inset - depth)));
+          (male ? pieces : cuts).push(keep(cone.transform(transform)));
+        }
+      } else {
+        const { neck, head, slope, waist, top, length, rise, flare } = hinges[i];
+        const lo = waist - length, hi = waist + length;
+        if (male) {
+          const from = top + gap + 0.16, to = from + rise;
+          const outer = head + flare;
+          pieces.push(revolve([[0, -half], [head - 0.3 - trim, -half], [head, -half + 0.3 + trim],
+            [head, lo], [neck, waist], [head, hi], [head, from],
+            [outer, to], [outer, half - 0.5], [outer - 0.5, half], [0, half]]));
+          const inner = radius + gap + 0.1;
+          tab(trim ? -half : -half + 0.6, half - 0.55, inner);
+          // Both walls grow towards one another above the moving sleeve.
+          pieces.push(hull([...section(inner, 1.26, from), ...section(start + 0.2, 1.26, from),
+            ...section(inner - flare, 1.26, to), ...section(inner - flare, 1.26, half - 0.3),
+            ...section(start + 0.2, 1.26, half - 0.3)]));
+        } else {
+          drum(-half, top, 0.45 + trim, 0.2);
+          tab(-half + 0.32, top);
+          const offset = gap / Math.cos(slope) + 0.04;
+          cuts.push(revolve([[0, -half - 1], [head + offset, -half - 1],
+            [head + offset, lo], [neck + offset, waist], [head + offset, hi],
+            [head + offset, top + 1], [0, top + 1]]));
+        }
+      }
+    }
+
+    let solid;
+    try {
+      pieces.push(keep(ribbon(builder, state, index)));
+      end(index, (index + 1) % n, first);
+      end((index + 1) % n, index, last);
+      const body = keep(Manifold.union(pieces));
+      const cut = cuts.length ? keep(Manifold.difference([body, ...cuts])) : body;
+      const level = trim ? keep(cut.trimByPlane([0, 0, 1], p[0][2] - half + trim)) : cut;
+      const clean = keep(keep(level.asOriginal()).simplify(0.0001));
+      if (clean.status() !== "NoError" || clean.isEmpty() || clean.decompose().map(keep).length !== 1) {
+        throw new Error("Disconnected ribbon at link " + (index + 1));
+      }
+      solid = clean;
+      return solid;
+    } finally {
+      for (const s of owned) if (s !== solid) s.delete();
+    }
+  }
+  root.KaleidocycleCompact = Object.freeze({ layout, link });
+})(typeof window === "undefined" ? globalThis : window);

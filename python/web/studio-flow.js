@@ -16,15 +16,27 @@
   const maxSolverStep = 0.008;
   let torsionReleased = false;
 
+  function updatePlayback() {
+    const backwards = direction < 0;
+    const action = studio.running ? "Pause flow" : backwards ? "Run flow backwards" : "Run flow";
+    controls.play.setAttribute("aria-label", action);
+    controls.play.title = action + " (Space)";
+    controls.play.classList.toggle("running", studio.running);
+    controls.reverse.setAttribute("aria-pressed", String(backwards));
+    controls.reverse.title = backwards ? "Switch to forwards (B)" : "Reverse direction (B)";
+    const step = backwards ? "Single step backwards" : "Single step";
+    controls.step.setAttribute("aria-label", step);
+    controls.step.title = step + " (.)";
+    element("flowStatus").textContent =
+      `${studio.running ? "Playing" : "Paused"} · ${flowLabel()} · ${backwards ? "backwards" : "forwards"}`;
+    element("flowPill").classList.toggle("active", studio.running);
+  }
+
   function setRunning(next) {
     if (next) optimizer.reset();
     studio.running = Boolean(next);
-    controls.play.textContent = studio.running ? "Pause flow" : "Run flow";
-    controls.play.classList.toggle("running", studio.running);
-    element("flowStatus").textContent = studio.running
-      ? `${direction < 0 ? "−" : "+"} ${flowLabel()}`
-      : "Paused";
-    element("flowPill").classList.toggle("active", studio.running);
+    if (studio.model) updateStartControls();
+    updatePlayback();
   }
 
   // The selected flow X(j), j ≠ 0.
@@ -45,7 +57,8 @@
       const options = document.createElement("optgroup");
       options.label = label;
       for (const flow of flows) {
-        const option = new Option(flow === -1 ? "X(−1) · sine–Gordon" : flowSymbol(flow), String(flow));
+        const option = new Option(flowSymbol(flow), String(flow));
+        option.title = flowLabel(flow);
         option.disabled = flow < 0 && model.sign === 1;
         options.append(option);
       }
@@ -72,16 +85,16 @@
 
   function updateFlowControls() {
     const rate = playbackRate();
+    const digits = rate < 0.01 ? 2 : 3;
     const rateLabel = rate < 1 && Number.isInteger(controls.flowRate.valueAsNumber)
       ? `1/${1 / rate}×`
-      : `${rate < 0.1 ? rate.toPrecision(2) : rate.toFixed(2)}×`;
+      : `${Number(rate.toPrecision(digits))}×`;
     controls.flowRateValue.textContent = rateLabel;
     controls.flowRate.setAttribute("aria-valuetext", rateLabel);
     updateFlowHint();
     if (studio.model && !element("flowConstantsSection").hidden) updateFlowConstants();
-    element("flowStatus").textContent = studio.running
-      ? `${direction < 0 ? "−" : "+"} ${flowLabel()}`
-      : "Paused";
+    controls.flow.title = `${flowLabel()} · Previous [  Next ]`;
+    updatePlayback();
   }
 
   const flowHints = {
@@ -96,6 +109,7 @@
     const { model } = studio;
     const flow = selectedFlow();
     let text = flow > 0 ? flowHints.positive : flowHints.negative;
+    let warning = "";
     // X(j) for j > 1 and X(−1) are closed-form multiples of X(1) on a critical ring.
     const multiple = flow > 1 || flow === -1;
     const critical = model && Stationary && studio.lastDiagnostics &&
@@ -120,8 +134,7 @@
     if (moved) {
       const turns = Math.abs(moved.rate) * flowTimePerSecond * playbackRate();
       if (turns > maxTurnsPerSecond) {
-        text += ` At this animation rate that is ${turns < 100 ? Math.round(turns) : turns.toExponential(0)} turns of the phase` +
-          ` per second: the animation is held at ${maxTurnsPerSecond}, and t advances accordingly.`;
+        warning = `Playback is limited to ${maxTurnsPerSecond} phase turns per second. Flow time advances more slowly.`;
       }
     }
     if (!moved?.closedForm) {
@@ -129,12 +142,18 @@
       const growth = flow < 0
         ? "by a factor of order (N/π)² with each order" : "like 2 to the order";
       if (noise > 0.1) {
-        text += ` At this order the computed field is mostly rounding error, which grows ${growth}: choose a lower order.`;
+        warning = `Rounding error dominates at this order. It grows ${growth}. Choose a lower order.`;
       } else if (noise > 1e-6) {
-        text += ` At this order rounding error is about ${noise.toExponential(0)} of the field.`;
+        warning = `Rounding error is about ${noise.toExponential(0)} of the field at this order.`;
       }
     }
-    if (controls.flowHint.textContent !== text) controls.flowHint.textContent = text;
+    text = [flowLabel(flow), warning, text].filter(Boolean).join("\n");
+    if (controls.flowHint.textContent !== text) {
+      controls.flowHint.textContent = text;
+      const info = element("flowInfo");
+      info.classList.toggle("warn", Boolean(warning));
+      info.setAttribute("aria-label", warning ? "Flow warning. " + warning : "Flow details");
+    }
   }
 
   // The rounding error of the selected field in double precision, relative to
@@ -178,10 +197,10 @@
 
   function updatePhaseControl() {
     const enabled = Boolean(studio.currentCircle) && !studio.poseEdit;
-    element("phaseControl").hidden = !enabled;
+    element("phaseControl").hidden = !studio.currentCircle;
     controls.phase.disabled = !enabled;
     if (!enabled) {
-      controls.phaseValue.textContent = "—";
+      controls.phaseValue.textContent = studio.currentCircle ? "Off circle" : "—";
       return;
     }
     controls.phase.value = String(studio.currentPhase);
@@ -315,18 +334,29 @@
 
   function reverseFlow() {
     direction *= -1;
-    controls.reverse.textContent = direction < 0 ? "Forward" : "Reverse";
-    updateFlowControls();
+    updatePlayback();
+  }
+
+  function updateStartControls() {
+    const { model } = studio;
+    const start = model.initialState;
+    const atStart = model.flowTime === 0 && studio.poseEdit === studio.initialPoseEdit &&
+      Math.abs(start.torsionAngle - model.torsionAngle) < 1e-12 &&
+      model.curvatures.every((v, i) => Math.abs(v - start.curvatures[i]) < 1e-12);
+    controls.setInitial.disabled = atStart;
+    controls.resetShape.disabled = atStart && !studio.running;
   }
 
   function resetShape() {
     if (!studio.model) return;
     setRunning(false);
+    studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
+    studio.setEditState();
     studio.model.restore();
     optimizer.reset();
     showEditedPose(studio.initialPoseEdit);
     studio.writeHash();
-    toast("The initial configuration was restored.");
+    toast("Returned to the start pose at t = 0.");
   }
 
   // Apply the pending edits and advance a running flow by one frame.
@@ -341,7 +371,7 @@
         if (succeeded) invalidatePrintContacts();
         if (model.torsionAngle !== previous) markEdited();
         controls.torsion.value = String(model.torsionAngle);
-        element("editState").textContent = succeeded ? "Constraints restored" : "Limit reached";
+        studio.setEditState(succeeded ? "Constraints restored" : "Limit reached", succeeded ? "" : "warn");
         if (!succeeded) {
           toast(model.n === 6 && model.sign === -1
             ? "An anti-oriented ring with six hinges closes only at μ = π/2."
@@ -361,7 +391,7 @@
           model.setBinormals(studio.currentCircle.binormals(studio.currentPhase));
           controls.torsion.value = String(model.torsionAngle);
           controls.phaseValue.textContent = `ω = ${phaseText(studio.currentPhase)} · 4K`;
-          element("editState").textContent = "On the critical circle";
+          studio.setEditState("On the critical circle");
         } catch (error) {
           console.error(error);
         }
@@ -391,6 +421,7 @@
       console.error(error);
       setRunning(false);
       studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
+      studio.setEditState();
       toast(error instanceof Error ? error.message : String(error));
     }
   }
@@ -407,25 +438,84 @@
   controls.step.addEventListener("click", stepFlow);
   controls.flow.addEventListener("change", changeContactFlow);
   controls.flowRate.addEventListener("input", updateFlowControls);
+  controls.flowRateValue.addEventListener("click", () => {
+    controls.flowRate.value = "0";
+    updateFlowControls();
+  });
+
+  // Keep long explanations off the canvas until requested, including on touch.
+  const info = element("flowInfo");
+  let pinned = false;
+  function showFlowHint(show) {
+    if (!show) pinned = false;
+    if (controls.flowHint.hidden === !show) return;
+    controls.flowHint.hidden = !show;
+    info.setAttribute("aria-expanded", String(show));
+  }
+  info.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "mouse") showFlowHint(true);
+  });
+  info.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && !pinned) showFlowHint(false);
+  });
+  info.addEventListener("focus", () => {
+    if (info.matches(":focus-visible")) showFlowHint(true);
+  });
+  info.addEventListener("blur", () => showFlowHint(false));
+  info.addEventListener("click", () => {
+    pinned = !pinned;
+    showFlowHint(pinned);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!info.contains(event.target)) showFlowHint(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") showFlowHint(false);
+  });
 
   controls.torsion.addEventListener("input", () => {
     setRunning(false);
     optimizer.reset();
     studio.pendingTorsion = Number(controls.torsion.value);
     controls.torsionValue.textContent = `${studio.pendingTorsion.toFixed(4)} rad`;
-    element("editState").textContent = "Solving…";
+    studio.setEditState("Solving…", "busy");
   });
   controls.torsion.addEventListener("change", () => { torsionReleased = true; });
   controls.resetShape.addEventListener("click", resetShape);
   controls.setInitial.addEventListener("click", () => {
     if (!studio.model) return;
+    setRunning(false);
     optimizer.reset();
+    studio.previousStart = {
+      state: studio.model.initialState,
+      flowTime: studio.model.flowTime,
+      flowTimes: studio.model.flowTimes,
+      edit: studio.initialPoseEdit,
+      label: element("startSource").textContent,
+    };
+    element("undoStart").hidden = false;
     studio.model.initialState = studio.model.snapshot();
     studio.initialPoseEdit = studio.poseEdit;
     studio.model.flowTime = 0;
     studio.model.flowTimes = {};
     updateDiagnostics();
-    toast("The current shape is now the initial configuration.");
+    element("startSource").textContent = "Custom pose";
+    studio.writeHash();
+    toast("Start pose set at t = 0.");
+  });
+  element("undoStart").addEventListener("click", () => {
+    const start = studio.previousStart;
+    if (!start) return;
+    studio.model.initialState = start.state;
+    // Keep any steps taken since the new start and restore the earlier elapsed time.
+    studio.model.flowTime += start.flowTime;
+    for (const [flow, time] of Object.entries(start.flowTimes)) studio.model.recordFlow(flow, time);
+    studio.initialPoseEdit = start.edit;
+    studio.previousStart = null;
+    element("startSource").textContent = start.label;
+    element("undoStart").hidden = true;
+    updateDiagnostics();
+    toast("Previous start point restored. Current pose unchanged.");
   });
   controls.phase.addEventListener("input", () => {
     if (!studio.currentCircle || studio.poseEdit) return;
@@ -433,9 +523,12 @@
     optimizer.reset();
     studio.pendingPhase = Number(controls.phase.value);
   });
-  controls.phase.addEventListener("change", () => studio.writeHash());
+  controls.phase.addEventListener("change", () => {
+    // The slider queues the final pose for the next frame.
+    requestAnimationFrame(() => studio.writeHash());
+  });
 
   Object.assign(studio, { setRunning, selectedFlow, flowSymbol, flowLabel, populateFlows,
     stepSelectedFlow, updateFlowControls, updateFlowHint, updatePhaseControl, circleMotion,
-    moveOnCircle, stepFlow, reverseFlow, resetShape, stepFrame, changeContactFlow });
+    moveOnCircle, stepFlow, reverseFlow, resetShape, updateStartControls, stepFrame, changeContactFlow });
 })(window.KaleidocycleStudio);

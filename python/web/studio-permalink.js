@@ -4,7 +4,7 @@
 
   if (!studio) return; // studio-session.js has reported the missing files.
   const { controls, Families, toast, rebuildGeometry, generateCritical, generateKnot, loadSample,
-    mirrorModel, populateKnotControls, setLabMode, showInModelLab, updateLabInfo } = studio;
+    mirrorModel, customiseFamily, showInModelLab } = studio;
 
   // The phase in turns, to four places; a phase that rounds up to one full
   // period is the phase zero.
@@ -53,7 +53,7 @@
         }
         const phase = parameters.has("phase") ? Number(parameters.get("phase")) : NaN;
         if (!generateCritical(n, m, j, Number.isFinite(phase) ? phase : undefined)) return false;
-        showInModelLab(n, m, j);
+        showInModelLab(n, m, j, studio.currentPhase);
         return true;
       }
       if (parameters.has("knot")) {
@@ -64,12 +64,7 @@
           throw new RangeError("The link does not name a torus knot of the Model lab.");
         }
         if (!generateKnot(cells, turns, mirror)) return false;
-        setLabMode("knot");
-        controls.labCells.value = String(cells);
-        populateKnotControls();
-        controls.labTurns.value = String(turns);
-        controls.labKnotMirror.checked = mirror;
-        updateLabInfo();
+        customiseFamily(studio.modelMetadata.family_parameters);
         return true;
       }
       if (parameters.has("sample")) {
@@ -83,7 +78,11 @@
         const phase = parameters.has("phase") ? Number(parameters.get("phase")) : NaN;
         if (Number.isFinite(phase) && studio.currentCircle) {
           studio.currentPhase = phase - Math.floor(phase);
+          const { n, winding, level } = studio.currentCircle;
           studio.model.setBinormals(studio.currentCircle.binormals(studio.currentPhase));
+          // Return to the pose in the link, even when the catalogue stores a different phase.
+          studio.model.initialState = studio.model.snapshot();
+          showInModelLab(n, winding, level, studio.currentPhase);
           rebuildGeometry();
         }
         writeHash();

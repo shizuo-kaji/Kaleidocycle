@@ -6,6 +6,9 @@
   const { controls, element, markEdited, Mathematics, optimizer, ordinaryWidth, THREE,
     updateWidthLabel, viewport } = studio;
 
+  // On touch screens a one-finger drag orbits until editing is requested.
+  if (window.matchMedia("(pointer: coarse)").matches) controls.handles.checked = false;
+
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: true,
@@ -32,10 +35,28 @@
   function requestRender() {
     renderRequested = true;
   }
+  let profileVertex = -1;
+  const marker = element("profileVertex");
+  function pointToVertex(index) {
+    if (index === profileVertex) return;
+    profileVertex = index;
+    requestRender();
+  }
+
   function renderFrame(always = false) {
     if (!renderRequested && !always) return;
     renderRequested = false;
     renderer.render(scene, camera);
+    marker.hidden = true;
+    const point = studio.lastDisplay?.points[profileVertex];
+    if (point && studio.analysisVisible() && !studio.printState.contactWitness) {
+      const p = threeVector(point).project(camera);
+      if (Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) <= 1) {
+        marker.hidden = false;
+        marker.style.left = `${(1 + p.x) * renderer.domElement.clientWidth / 2}px`;
+        marker.style.top = `${(1 - p.y) * renderer.domElement.clientHeight / 2}px`;
+      }
+    }
   }
   // Controls change materials and visibility directly: redraw after any input.
   for (const type of ["input", "change", "click", "keydown", "pointerup"]) {
@@ -224,13 +245,26 @@
     return [colour, colour, colour, colour];
   }
 
+  let printBed = null;
+  let floorHeight = floor.position.y;
+  function positionFloor() {
+    floor.position.y = printBed ? -printBed.height - 0.001 : floorHeight;
+    grid.position.y = floor.position.y + (printBed ? 0.0005 : 0.02);
+    grid.scale.setScalar(printBed ? printBed.grid : 1);
+    floor.material.opacity = printBed ? 0.29 : 0.52;
+  }
+
   function displayGeometry() {
     const { model } = studio;
     const raw = model.displayVertices();
     const rawBinormals = model.configuration.frames.map((frame) => [
       frame[2], frame[5], frame[8],
     ]);
-    if (!controls.stabilise.checked) {
+    printBed = studio.fdm?.active && studio.fdm.bedView(raw, rawBinormals);
+    positionFloor();
+    if (printBed) {
+      displayRotation = printBed.rotation;
+    } else if (!controls.stabilise.checked) {
       displayRotation = IDENTITY.slice();
       displayReference = null;
     } else if (
@@ -270,13 +304,16 @@
     const colours = [];
     const edgePositions = [];
     const hingePositions = [];
+    const fdm = studio.fdm;
+    if (fdm?.active) fdm.sync();
     const display = displayGeometry();
     displayedPoints = display.points;
     studio.lastDisplay = display;
     const points = display.points.map(threeVector);
     const binormals = display.binormals.map(threeVector);
     const width = Number(controls.ribbonWidth.value);
-    const showPrint = printState.enabled && Boolean(printState.unit) && !printState.error;
+    const showPrint = printState.enabled && (fdm?.active
+      ? fdm.ready : Boolean(printState.unit) && !printState.error);
     const showRibbon = studio.geometricSurface === "ribbon" && !showPrint;
     // Root-mean-square curvature: typical values saturate the diverging map.
     const curvatureScale = Math.max(
@@ -389,16 +426,22 @@
     });
     highlightHandles();
     const inspectingContact = showPrint && Boolean(printState.contactWitness);
-    centreline.visible = controls.centreline.checked && !inspectingContact;
-    hingeLines.visible = controls.showHinges.checked && !inspectingContact;
-    handleGroup.visible = controls.handles.checked && !inspectingContact;
+    const designing = showPrint && !element("printPanel").hidden;
+    centreline.visible = controls.centreline.checked && !inspectingContact && !designing;
+    hingeLines.visible = controls.showHinges.checked && !inspectingContact && !designing;
+    handleGroup.visible = controls.handles.checked && !inspectingContact && !designing;
+    controls.handles.disabled = inspectingContact;
     surfaceMaterial.opacity = Number(controls.opacity.value);
     // Give the double-sided ribbon a small depth offset in the shadow map.
     keyLight.shadow.bias = showRibbon ? -0.0003 : 0;
     mesh.visible = !showPrint;
     edges.visible = !showPrint;
-    studio.printGroup.visible = showPrint;
-    if (showPrint) studio.updatePrintInstances(display, curvatureScale);
+    studio.printGroup.visible = showPrint && !fdm?.active;
+    if (fdm) fdm.group.visible = showPrint && fdm.active;
+    if (showPrint) {
+      if (fdm?.active) fdm.update(display, curvatureScale);
+      else studio.updatePrintInstances(display, curvatureScale);
+    }
     studio.updatePrintContactOverlay();
     studio.updateDiagnostics();
   }
@@ -485,8 +528,13 @@
     const halfWidth = Math.max(0.05, camera.aspect) * halfHeight;
     cameraState.distance = Math.max(7.5, radius * 3.65, (radius * 1.35) / halfWidth);
     cameraState.target.set(0, 0, 0);
-    floor.position.y = -Math.max(3.25, radius * 1.08);
-    grid.position.y = floor.position.y + 0.02;
+    floorHeight = -Math.max(3.25, radius * 1.08);
+    if (printBed) {
+      cameraState.yaw = 0;
+      cameraState.pitch = 1.03;
+      cameraState.distance = printBed.span * Math.max(2.23, 0.73 / halfWidth);
+    }
+    positionFloor();
     updateCamera();
   }
 
@@ -526,7 +574,6 @@
 
   renderer.domElement.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !studio.model) return;
-    element("gestureHint").style.opacity = "0";
     const hit = pickHandle(event);
     renderer.domElement.setPointerCapture(event.pointerId);
     pointerState.x = event.clientX;
@@ -539,7 +586,7 @@
       const normal = camera.getWorldDirection(new THREE.Vector3());
       pointerState.plane.setFromNormalAndCoplanarPoint(normal, hit.position);
       renderer.domElement.style.cursor = "grabbing";
-      element("editState").textContent = `Moving vertex ${pointerState.vertex}`;
+      studio.setEditState(`Moving vertex ${pointerState.vertex}`, "busy");
       rebuildGeometry();
     } else {
       pointerState.mode = "orbit";
@@ -589,12 +636,7 @@
       }
       // Run the restoration to convergence: it is only linear at a torsion extremum.
       const restored = studio.model.project(96);
-      element("editState").textContent = restored ? "Constraints restored" : "Closure not restored";
-      setTimeout(() => {
-        if (element("editState").textContent === "Constraints restored") {
-          element("editState").textContent = "Ready";
-        }
-      }, 1300);
+      studio.setEditState(restored ? "Constraints restored" : "Closure not restored", restored ? "" : "warn");
     }
     pointerState.mode = null;
     pointerState.vertex = -1;
@@ -630,23 +672,32 @@
     controls.opacityValue.textContent = Number(controls.opacity.value).toFixed(2);
     surfaceMaterial.opacity = Number(controls.opacity.value);
   });
-  [controls.centreline, controls.showHinges, controls.handles, controls.stabilise].forEach(
+  controls.handles.addEventListener("change", () => {
+    pointerState.hovered = -1;
+    renderer.domElement.style.cursor = "default";
+    studio.setEditState(controls.handles.checked ? "Drag a white vertex to edit" : "Vertex dragging off");
+    rebuildGeometry();
+  });
+  [controls.centreline, controls.showHinges, controls.stabilise].forEach(
     (control) => control.addEventListener("change", rebuildGeometry),
   );
   controls.resetView.addEventListener("click", resetCamera);
 
   function resizeRenderer() {
     const width = viewport.clientWidth;
-    const height = viewport.clientHeight;
+    const height = renderer.domElement.clientHeight;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
     camera.aspect = width / Math.max(1, height);
+    // Leave room for the title and readouts on short screens. The default
+    // view of a large ring occupies about three quarters of the canvas.
+    camera.zoom = THREE.MathUtils.clamp((height - 140) / (0.75 * Math.max(1, height)), 0.75, 1);
     camera.updateProjectionMatrix();
     studio.updatePrintContactOverlay();
     requestRender();
   }
 
-  Object.assign(studio, { renderer, renderFrame, camera, modelGroup, cameraState, pointerState,
-    threeVector, linkColours, resetDisplay, rebuildGeometry, updateConservedAxis, updateCamera,
+  Object.assign(studio, { renderer, renderFrame, pointToVertex, camera, modelGroup, cameraState, pointerState,
+    threeVector, linkColours, onPrintBed: () => !!printBed, resetDisplay, rebuildGeometry, updateConservedAxis, updateCamera,
     resetCamera, resizeRenderer });
 })(window.KaleidocycleStudio);

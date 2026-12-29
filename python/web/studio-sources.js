@@ -13,6 +13,8 @@
     webDirectory,
   );
   let labMode = "critical";
+  const defaultPhase = 0.04;
+  let labPhase = defaultPhase;
 
   async function loadSampleData() {
     if (window.location.protocol !== "file:") {
@@ -79,46 +81,45 @@
   }
 
   function loadSample(key) {
-    if (!studio.samples[key]) return false;
-    return loadData(studio.samples[key], key, key);
+    const sample = studio.samples[key];
+    if (!sample || !loadData(sample, key, key)) return false;
+    const family = sample.metadata?.family_parameters;
+    if (family?.family === "cn" || family?.family === "torus_knot") customiseFamily(family);
+    return true;
   }
 
   // ---------------------------------------------------------------------
   // Model lab
   // ---------------------------------------------------------------------
 
-  function populateWindings() {
-    const n = Number(controls.labN.value);
-    controls.labNValue.textContent = String(n);
-    const previous = Number(controls.labWinding.value) || 3;
-    controls.labWinding.replaceChildren();
-    for (let m = 3; m <= n - 3; m += 1) {
-      const option = document.createElement("option");
-      option.value = String(m);
-      option.textContent = 2 * m === n ? `${m} · right angle`
-        : 2 * m > n ? `${m} · mirror of ${n - m}`
-          : m === 3 ? "3 · principal" : String(m);
-      controls.labWinding.append(option);
-    }
-    controls.labWinding.value = String(Math.min(previous, n - 3));
-    if (!controls.labWinding.value) controls.labWinding.value = "3";
-    populateLevels();
+  function setLabRange(input, max, requested) {
+    const min = Number(input.min);
+    input.max = String(max);
+    input.value = String(Math.max(min, Math.min(requested, max)));
+    input.disabled = min === max;
+    return Number(input.value);
   }
 
-  function populateLevels() {
+  function showLabValue(input, output, note = "") {
+    const text = [input.value, note, input.disabled ? "fixed" : ""].filter(Boolean).join(" · ");
+    output.textContent = text;
+    input.setAttribute("aria-valuetext", text);
+    input.title = input.disabled ? text : `${text} (${input.min}–${input.max})`;
+    const field = input.parentElement;
+    field.querySelector('[data-step="-1"]').disabled = input.valueAsNumber <= Number(input.min);
+    field.querySelector('[data-step="1"]').disabled = input.valueAsNumber >= Number(input.max);
+  }
+
+  // Set each bound before assigning its value. A link can select a larger
+  // winding or closing index than the previously displayed circle allowed.
+  function populateWindings(winding = controls.labWinding.value, level = controls.labLevel.value) {
     const n = Number(controls.labN.value);
-    const m = Number(controls.labWinding.value);
-    const previous = Number(controls.labLevel.value) || 1;
-    const count = Families.closingLevelCount(n, m);
-    controls.labLevel.replaceChildren();
-    for (let level = 1; level <= count; level += 1) {
-      const option = document.createElement("option");
-      option.value = String(level);
-      option.textContent = level === 1 ? "1 · once round" : String(level);
-      controls.labLevel.append(option);
-    }
-    controls.labLevel.value = String(Math.min(previous, count));
-    updateLabInfo();
+    const m = setLabRange(controls.labWinding, n - 3, winding);
+    setLabRange(controls.labLevel, Families.closingLevelCount(n, m), level);
+    showLabValue(controls.labN, controls.labNValue);
+    showLabValue(controls.labWinding, controls.labWindingValue,
+      2 * m === n ? "right angle" : m === 3 ? "principal" : "");
+    showLabValue(controls.labLevel, controls.labLevelValue);
   }
 
   function populateKnotControls() {
@@ -143,52 +144,69 @@
     }
     const values = [...controls.labTurns.options].map((option) => Number(option.value));
     controls.labTurns.value = String(values.includes(previous) ? previous : values.at(-1));
+    controls.labTurns.disabled = values.length === 1;
     updateLabInfo();
   }
 
-  function labCircle() {
-    return Families.criticalCircle(
-      Number(controls.labN.value),
-      Number(controls.labWinding.value),
-      Number(controls.labLevel.value),
-    );
+  // Build a detached model for the centre-line preview. Only Generate
+  // installs a new model, so previewing never changes the pose or its URL.
+  function previewCurve(hinges) {
+    const preview = new studio.Mathematics.Model({ n: hinges.length - 1, hinges });
+    const canvas = window.KaleidocycleExampleLibrary.thumbnail(preview.configuration.vertices, true);
+    element("labPreview").replaceChildren(...(canvas ? [canvas] : []));
   }
 
   function updateLabInfo() {
+    if (studio.analysisMode === "closing") drawAnalysis();
+    if (!element("exampleLibrary").open || element("labPanel").hidden) return;
     controls.labInfo.classList.remove("error");
+    controls.labGenerate.disabled = false;
     try {
       if (labMode === "knot") {
         const cells = Number(controls.labCells.value);
         const turns = Number(controls.labTurns.value);
-        const mirror = controls.labKnotMirror.checked;
-        const selfLinking = signed(mirror ? 1.5 * cells - cells * turns : cells * turns);
-        const sign = mirror && cells % 2 === 1 ? "−1" : "+1";
         const knot = turns === 1 ? "unknot" : `T(${turns},${cells}) torus knot`;
+        previewCurve(Families.torusKnotBinormals(cells, turns));
         controls.labInfo.textContent =
-          `N = ${3 * cells} · σ = ${sign} · ${knot} · SL = ${selfLinking}`;
+          `N = ${3 * cells} · σ = +1 · ${knot} · SL = ${cells * turns}`;
         return;
       }
-      const circle = labCircle();
+      const circle = Families.criticalCircle(
+        Number(controls.labN.value), Number(controls.labWinding.value), Number(controls.labLevel.value),
+      );
+      previewCurve(circle.binormals(labPhase));
       const inertia = circle.inertia
-        ? `inertia (${circle.inertia.join(", ")}): ${inertiaType(circle.inertia)}`
-        : "the whole configuration space of K6";
+        ? `Inertia (${circle.inertia.join(", ")}) · ${inertiaType(circle.inertia)}`
+        : "The whole configuration space of K6";
       controls.labInfo.textContent =
         `k = ${circle.modulus.toFixed(6)} · μ = ${(circle.torsionAngle / Math.PI).toFixed(5)}π · ` +
-        `σ = ${circle.sign === 1 ? "+1" : "−1"} · ${inertia}`;
+        `σ = ${circle.sign === 1 ? "+1" : "−1"}\n${inertia}\n` +
+        `Starting phase ω = ${(labPhase - Math.floor(labPhase)).toFixed(4)} · 4K`;
     } catch (error) {
+      element("labPreview").replaceChildren();
+      controls.labGenerate.disabled = true;
       controls.labInfo.textContent = error instanceof Error ? error.message : String(error);
       controls.labInfo.classList.add("error");
     }
-    if (studio.analysisMode === "closing") drawAnalysis();
   }
 
-  function showInModelLab(n, m, j) {
+  function showInModelLab(n, m, j, phase = defaultPhase) {
+    labPhase = phase;
     controls.labN.value = String(n);
-    populateWindings();
-    controls.labWinding.value = String(m);
-    populateLevels();
-    controls.labLevel.value = String(j);
+    populateWindings(m, j);
     setLabMode("critical");
+  }
+
+  function customiseFamily(family) {
+    if (family.family === "cn") {
+      const turns = family.phase / family.phase_period;
+      showInModelLab(family.N, family.m, family.j, Number.isFinite(turns) ? turns : defaultPhase);
+    } else {
+      controls.labCells.value = String(family.cells);
+      populateKnotControls();
+      controls.labTurns.value = String(family.turns);
+      setLabMode("knot");
+    }
   }
 
   function setLabMode(mode) {
@@ -197,11 +215,9 @@
     controls.labKnotTab.classList.toggle("active", mode === "knot");
     controls.labCriticalTab.setAttribute("aria-pressed", String(mode === "critical"));
     controls.labKnotTab.setAttribute("aria-pressed", String(mode === "knot"));
-    controls.labCritical.hidden = mode !== "critical";
+    element("labCriticalHost").hidden = mode !== "critical";
     controls.labKnot.hidden = mode !== "knot";
-    controls.labPrincipal.hidden = mode !== "critical";
-    if (mode === "knot") populateKnotControls();
-    else updateLabInfo();
+    updateLabInfo();
   }
 
   // The family parameters of a pose on a critical circle, with the phase
@@ -243,7 +259,7 @@
   }
 
   // Γ_{m,j} with N hinges at a phase in turns.
-  function generateCritical(n, m, j, turns = 0.04) {
+  function generateCritical(n, m, j, turns = defaultPhase) {
     const circle = Families.criticalCircle(n, m, j);
     const phase = turns - Math.floor(turns);
     const data = criticalData(circle, phase);
@@ -254,7 +270,12 @@
     });
   }
 
-  function generateKnot(cells, turns, mirror) {
+  function knotLabel(cells, turns, mirror) {
+    const type = turns === 1 ? "unknot" : `T(${turns},${cells})`;
+    return `${mirror ? "Mirror torus" : "Torus"}-knot K${3 * cells} · ${type}`;
+  }
+
+  function generateKnot(cells, turns, mirror = false) {
     const n = 3 * cells;
     const selfLinking = signed(mirror ? 1.5 * cells - cells * turns : cells * turns);
     const knot = turns === 1 ? null : `T(${turns},${cells})`;
@@ -265,7 +286,7 @@
       hinges: mirror ? Families.mirrorBinormals(binormals) : binormals,
       metadata: {
         kind: "knot",
-        label: `${mirror ? "Mirror torus" : "Torus"}-knot K${n} · ${knot || "unknot"}`,
+        label: knotLabel(cells, turns, mirror),
         description:
           `Explicit ring with ${cells}-fold rotational symmetry built from one ` +
           `three-hinge cell (turns = ${turns}). ${mirror
@@ -287,22 +308,15 @@
 
   function generateFromLab() {
     try {
-      if (labMode === "knot") {
-        generateKnot(
-          Number(controls.labCells.value),
-          Number(controls.labTurns.value),
-          controls.labKnotMirror.checked,
-        );
-      } else {
-        generateCritical(
-          Number(controls.labN.value),
-          Number(controls.labWinding.value),
-          Number(controls.labLevel.value),
-        );
-      }
+      const loaded = labMode === "knot"
+        ? generateKnot(Number(controls.labCells.value), Number(controls.labTurns.value))
+        : generateCritical(Number(controls.labN.value), Number(controls.labWinding.value),
+          Number(controls.labLevel.value), labPhase);
+      if (loaded) element("exampleLibrary").close();
+      else throw new Error("Could not load this model. Try different parameters.");
     } catch (error) {
-      console.error(error);
-      toast(error instanceof Error ? error.message : String(error));
+      controls.labInfo.textContent = error instanceof Error ? error.message : String(error);
+      controls.labInfo.classList.add("error");
     }
   }
 
@@ -361,6 +375,7 @@
       : generated.type === "knot" ? { ...generated, mirror: !generated.mirror }
         : { ...generated, m: circle.winding };
     const data = source?.type === "critical" ? criticalData(circle, phase) : mirrorData(circle, phase);
+    if (source?.type === "knot") data.metadata.label = knotLabel(source.cells, source.turns, source.mirror);
     const mirrored = !studio.currentSampleMirror;
     const sampleKey = poseEdit ? "" : studio.currentSampleKey;
     const ok = loadData(
@@ -382,30 +397,34 @@
       }
       studio.writeHash();
     }
-    if (ok) toast("Mirror dual: μ ↦ π − μ, σ ↦ (−1)ᴺσ, SL ↦ N/2 − SL.");
+    if (ok && (source || sampleKey)) {
+      const family = studio.modelMetadata.family_parameters;
+      if (circle) showInModelLab(circle.n, circle.winding, circle.level, phase);
+      else if (family?.family === "torus_knot") customiseFamily(family);
+    }
+    if (ok) toast("Mirrored.");
   }
   controls.mirror.addEventListener("click", mirrorModel);
 
   controls.labCriticalTab.addEventListener("click", () => setLabMode("critical"));
   controls.labKnotTab.addEventListener("click", () => setLabMode("knot"));
-  controls.labN.addEventListener("input", populateWindings);
-  controls.labWinding.addEventListener("change", populateLevels);
-  controls.labLevel.addEventListener("change", updateLabInfo);
+  for (const slider of [controls.labN, controls.labWinding, controls.labLevel]) {
+    for (const button of slider.parentElement.querySelectorAll("[data-step]")) {
+      button.addEventListener("click", () => {
+        slider.stepUp(Number(button.dataset.step));
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    slider.addEventListener("input", () => {
+      populateWindings();
+      updateLabInfo();
+    });
+  }
   controls.labCells.addEventListener("change", populateKnotControls);
   controls.labTurns.addEventListener("change", updateLabInfo);
-  controls.labKnotMirror.addEventListener("change", updateLabInfo);
   controls.labGenerate.addEventListener("click", generateFromLab);
-  controls.labPrincipal.addEventListener("click", () => {
-    if (Number(controls.labN.value) < 7) controls.labN.value = "7";
-    populateWindings();
-    controls.labWinding.value = "3";
-    populateLevels();
-    controls.labLevel.value = "1";
-    updateLabInfo();
-    generateFromLab();
-  });
 
   Object.assign(studio, { loadSampleData, friendlyName, circleFromMetadata, loadSample,
-    populateWindings, populateKnotControls, updateLabInfo, showInModelLab, setLabMode,
+    populateWindings, populateKnotControls, updateLabInfo, showInModelLab, customiseFamily, setLabMode,
     circleParameters, generateCritical, generateKnot, mirrorModel });
 })(window.KaleidocycleStudio);

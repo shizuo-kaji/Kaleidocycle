@@ -113,6 +113,15 @@ the project environment.
 Run `python -m kaleidocycle.web` after installation to open the bundled
 Studio. The examples, mathematical comments and JSON export work offline.
 Studio opens on the minimum-torsion anti-oriented K9 in **Twisted ribbon** view. Both the positive mKdV and negative sine–Gordon flows are available.
+**Browse examples** and **Model lab** open the same chooser. Use **Customise**
+on a supported example to preview parameter changes, then **Generate model**
+to load the result. **Motion → Interactive geometry** groups vertex dragging,
+torsion, phase on a critical circle, mirror duality and the start pose.
+**Set start here** assigns the current pose to `t = 0`. **Return to start**
+restores that pose. **Undo** restores the previous start and elapsed time
+without moving the ring. The 3D viewport keeps playback, flow and speed
+controls available across tabs.
+
 Open **Configuration space** in the 3D viewport to follow the current pose
 during **Run flow**. Click the diagram to pause at a chosen configuration
 with the same torsion, or focus the diagram and move with the arrow keys.
@@ -138,15 +147,32 @@ workspace and settings as the sidebar tab, with **Motion** controls available
 alongside it. **Overview** plots the curvature profile, the QRT phase plane,
 the closing angle Θ(k) and the closing defect D(ν), a curve that no flow
 changes. The closing plot follows the current elliptic
-branch. Select **Model lab preview** to examine another branch. Under
-**Analysis view**, **Critical circles** charts the complete list of
+branch. Select **Model lab preview** to examine another branch. Point at a
+curvature bar or tap it to highlight its vertex and compare the value with
+the start. Choose among seven analysis tools in the sidebar, or use the
+**Analysis view** menu on small screens and in the viewport.
+**Critical circles** charts the complete list of
 torsion-critical circles and loads any of them with a click, and
 **Commuting flows** tabulates the constants β(j) with X(j) = β(j) X(1) on a
 critical ring. **Theory notes**
-reveals the mathematical background. The 3D print tab builds the
-printable twisted-plate links of [`cad.py`](src/kaleidocycle/cad.py) in the
-browser, animates the assembled ring with the flow, saves STL and 3MF print
-plates, and checks the links for contacts through the motion. When it is
+reveals the mathematical background.
+
+**3D print → FDM · print in place** exports an assembled ring. The default
+**Ribbon** follows the centreline with thin twisted links and short captive
+hinges. Use removable supports from the build plate only. **Support-free**
+keeps the integral feet and arches for spatial rings. The planner chooses
+a phase and build direction on the critical circle and checks the gaps
+through a sampled cycle. Start with **K7** or **K9** and **Test joints · 3MF**.
+See the [slicer settings](web/README.md#fdm--print-in-place). Both designs
+are prototypes. They have been sliced but have yet to be printed.
+
+**Parts / SLS** previews solid, open-frame, diamond and captive-ring links.
+Choose pins or snap-in cones for separate parts, or **Print in place** for
+an experimental assembled SLS model. **Joint test · 3MF** exports two
+linked parts for a physical trial. The complete assembly is checked for
+clearance in the export pose. Use **Check contacts** separately to sample
+the motion. See the [Studio print guide](web/README.md#3d-printable-links)
+for the process assumptions and limitations. When it is
 served over HTTP, the built-in menu reads the same canonical JSON files in
 `data/kaleidocycles/` that notebooks load through `load_sample()`.
 

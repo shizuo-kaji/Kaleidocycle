@@ -55,16 +55,21 @@
     return input.valueAsNumber;
   }
 
+  const design = () => controls.printDesign.querySelector(":checked").value;
+  const hingeType = () => controls.printHinge.querySelector(":checked").value;
+  const inPlace = () => hingeType() === "integral";
+
   function printOverrides() {
     const defaults = Print.DEFAULTS;
     return {
       ribbon_width: printNumber(controls.printWidth, defaults.ribbon_width),
       edge_length: printNumber(controls.printEdge, defaults.edge_length),
       body_thickness: printNumber(controls.printThickness, defaults.body_thickness),
-      hinge_type: controls.printHinge.value,
-      with_ring: controls.printRing.checked,
+      hinge_type: hingeType(),
+      design: design(),
       pin_fit_clearance: printNumber(controls.printPinFit, defaults.pin_fit_clearance),
-      pin_clearance: printNumber(controls.printPinTurn, defaults.pin_clearance),
+      pin_clearance: inPlace() ? printNumber(controls.printAxle, Print.IN_PLACE.clearance)
+        : printNumber(controls.printPinTurn, defaults.pin_clearance),
       hinge_gap: printNumber(controls.printKnuckleGap, null),
       gap: printNumber(controls.printEdgeGap, defaults.gap),
       snap_gap: printNumber(controls.printSnapGap, defaults.snap_gap),
@@ -84,10 +89,12 @@
   }
 
   function invalidatePrintContacts() {
+    if (Print) updatePrintLabels();
+    setPrintStatus("");
     printState.contactRevision++;
     if (printState.checking || printState.checked || printState.closestApproach) {
       printState.contactNotice = "Run Check contacts again to update the result.";
-      setPrintStatus(printState.contactNotice);
+      setMotionStatus(printState.contactNotice);
     }
     printState.checked = false;
     printState.contactWitness = null;
@@ -95,34 +102,62 @@
     controls.printClosest.disabled = true;
   }
 
+  function updatePrintLabels() {
+    const assembled = inPlace();
+    const n = studio.model?.n;
+    element("printMethod").textContent = assembled ? "SLS · powder bed" : "After printing";
+    element("printParts").textContent = !n ? "" : assembled ? `${n} links · assembled`
+      : `${n} links` + (hingeType() === "pin" ? ` + ${n} pins` : "");
+    controls.printPlate.textContent = assembled ? "Assembled ring · 3MF" : "Parts on plate · 3MF";
+    controls.printPlate.title = assembled ? "Check and export the current pose as one build item"
+      : "Lay out the separate parts around the centre of a 256 mm bed";
+    controls.printLink.textContent = assembled ? "Joint test · 3MF" : "Link · STL";
+    controls.printLink.title = assembled ? "Two connected links to test the clearance before printing the whole ring"
+      : "One link in its printing orientation";
+    controls.printAssembly.title = assembled ? "Check and export the complete ring for powder-bed printing"
+      : "Reference assembly in the current pose. Use the plate for separate parts.";
+  }
+
   function syncPrintFitFields() {
-    const pins = controls.printHinge.value === "pin";
+    const pins = hingeType() === "pin";
+    const assembled = inPlace();
     for (const [input, active] of [
       [controls.printPinFit, pins], [controls.printPinTurn, pins],
-      [controls.printSnapGap, !pins], [controls.printRingGap, controls.printRing.checked],
+      [controls.printSnapGap, hingeType() === "cone"], [controls.printRingGap, !assembled && design() === "ring"],
+      [controls.printKnuckleGap, !assembled], [controls.printEdgeGap, !assembled],
+      [controls.printAxle, assembled],
     ]) {
       input.closest("label").hidden = !active;
       input.disabled = !active;
     }
-    const gap = Print.CONSTANTS.default_hinge_gap[controls.printHinge.value];
-    controls.printKnuckleGap.placeholder = `Auto (${gap})`;
+    element("printFit").hidden = assembled;
+    const gap = Print.CONSTANTS.default_hinge_gap[hingeType()];
+    controls.printKnuckleGap.placeholder = assembled ? "" : `Auto (${gap})`;
+    updatePrintLabels();
   }
 
   function setPrintTag(text) {
     controls.printTag.textContent = text;
+    controls.printTag.classList.toggle("live", text === "Live");
   }
 
-  function setPrintStatus(text, isError = false) {
-    controls.printStatus.textContent = text;
-    controls.printStatus.classList.toggle("error", isError);
+  function setPrintStatus(text, isError = false, output = controls.printStatus) {
+    output.textContent = text;
+    output.classList.toggle("error", isError);
+  }
+
+  function setMotionStatus(text, isError = false) {
+    setPrintStatus(text, isError, element("printMotionStatus"));
   }
 
   function showPrintSettingsStatus() {
     const validLimit = printContactLimit() !== null;
     controls.printMinClearance.setAttribute("aria-invalid", String(!validLimit));
-    if (printState.error) setPrintStatus(`Cannot build the link: ${printState.error}.`, true);
-    else if (!validLimit) setPrintStatus("Enter a minimum contact clearance greater than 0 mm.", true);
-    else setPrintStatus(printState.contactNotice);
+    const error = element("printSettingsError");
+    error.hidden = !printState.error;
+    error.textContent = printState.error ? `Cannot build the link. ${printState.error}.` : "";
+    if (!validLimit) setMotionStatus("Enter a minimum clearance greater than 0 mm.", true);
+    else setMotionStatus(printState.contactNotice);
   }
 
   function loadPrintEngine() {
@@ -156,7 +191,7 @@
   }
 
   function printKey(overrides, alpha) {
-    return JSON.stringify({ ...overrides, alpha: Math.round(alpha * 1e5) });
+    return JSON.stringify({ ...overrides, alpha: Math.round(alpha * 1e8) });
   }
 
   function disposePrintUnit() {
@@ -256,7 +291,7 @@
     });
     if (plate.instanceColor) plate.instanceColor.needsUpdate = true;
     // The torsion moved (slider, Model lab): rebuild the link.
-    if (Math.abs(placements[0].alpha - unit.alpha) > 2e-4) schedulePrintBuild();
+    if (Math.abs(placements[0].alpha - unit.alpha) > 2e-4 && printState.timer === null) schedulePrintBuild();
   }
 
   function updatePrintContactOverlay() {
@@ -274,7 +309,7 @@
       element("printContactGap").textContent = `Gap ${printGapText(witness.gap, witness.limit)} · minimum ${witness.limit} mm`;
       pairMarkers.forEach((g, i) => { g.querySelector("text").textContent = pair[i] + 1; });
     }
-    const width = viewport.clientWidth, height = viewport.clientHeight;
+    const width = viewport.clientWidth, height = studio.renderer.domElement.clientHeight;
     camera.updateMatrixWorld();
     const anchors = pair.map((i) => {
       const p = threeVector(studio.lastDisplay.points[i]).lerp(threeVector(studio.lastDisplay.points[i + 1]), 0.5).project(camera);
@@ -401,6 +436,7 @@
     const key = printKey(printOverrides(), currentPlacements()[0].alpha);
     if (!printState.error && printState.unit?.key === key) {
       updatePrintInfo();
+      setPrintTag(printState.enabled ? "Live" : "Ready");
       return printState.unit;
     }
     clearTimeout(printState.timer);
@@ -412,22 +448,28 @@
     const unit = printState.unit;
     if (!unit) return;
     const cfg = unit.cfg;
-    const mm = (value) => `${Number(value.toFixed(2))}`;
-    const hinge = cfg.usesPins
-      ? `pin bores ${mm(2 * cfg.fixedBoreRadius)} / ${mm(2 * cfg.freeBoreRadius)} mm`
-      : `${mm(cfg.cone_diameter)} mm snap-in cones`;
+    const mm = (value) => Number(value.toFixed(2));
+    const joint = cfg.inPlace ? `Ø${mm(cfg.pin_diameter)} axle · Ø${mm(2 * cfg.freeBoreRadius)} bore`
+      : cfg.usesPins ? `Ø${mm(2 * cfg.fixedBoreRadius)} / ${mm(2 * cfg.freeBoreRadius)} bores`
+        : `Ø${mm(cfg.cone_diameter)} cones`;
+    const smallGap = cfg.inPlace && cfg.pin_clearance < 0.6;
     controls.printInfo.hidden = false;
-    controls.printInfo.textContent =
-      `μ = ${cfg.torsionDegrees.toFixed(2)}° · link ${mm(cfg.ribbon_width)} × ${mm(cfg.edge_length)} mm, ` +
-      `${mm(cfg.body_thickness)} mm plate · ${hinge}, knuckle gap ${mm(cfg.hingeGap)} mm · ` +
-      `${unit.triangles.toLocaleString("en-GB")} triangles, ${Math.round(unit.millis)} ms`;
+    controls.printInfo.classList.toggle("warn", smallGap);
+    controls.printInfo.textContent = smallGap ? "Below 0.6 mm. Check your printer’s clearance before printing."
+      : `μ = ${cfg.torsionDegrees.toFixed(2)}° · ${joint} (mm)`;
+    controls.printInfo.title = `${mm(cfg.hingeGap)} mm knuckle gap · ${mm(cfg.gap)} mm plate gap · ` +
+      `${unit.triangles.toLocaleString("en-GB")} triangles per link · ${Math.round(unit.millis)} ms`;
+    updatePrintLabels();
   }
 
   function setPrintEnabled(enabled) {
+    if (enabled && studio.fdm?.active && !studio.fdm.compatible) {
+      enabled = false;
+      if (element("printPanel").hidden) toast("Choose a compatible model in 3D print or switch to Parts / SLS.");
+    }
     printState.enabled = enabled;
-    controls.printShow.checked = enabled;
     controls.surfaceStyle.value = enabled ? "print" : studio.geometricSurface;
-    if (enabled) {
+    if (enabled && !studio.fdm?.active) {
       setPrintTag(printState.unit ? "Live" : "Loading…");
       ensurePrintUnit().then((unit) => {
         if (!unit && printState.enabled && !printState.builder) {
@@ -451,21 +493,31 @@
     const name = studio.currentFileName && studio.currentFileName !== "kaleidocycle"
       ? studio.currentFileName
       : `k${studio.model.n}_${orientation}`;
-    return name.replace(/[^\w.-]+/g, "_");
+    const base = name.replace(/[^\w.-]+/g, "_");
+    return inPlace() ? `${base}_${design()}` : `${base}_${design()}_${hingeType()}`;
   }
 
   async function withPrintUnit(label, action) {
     const buttons = [controls.printPlate, controls.printLink, controls.printAssembly, controls.printCheck];
+    const status = printState.checking ? setMotionStatus : setPrintStatus;
+    const revision = printState.contactRevision;
+    const checking = printState.checking;
+    const currentSettings = () => {
+      if (!checking && revision !== printState.contactRevision) {
+        throw new Error("The model or settings changed. Export again.");
+      }
+    };
     buttons.forEach((button) => { button.disabled = true; });
     try {
-      setPrintStatus(`${label}…`);
+      status(`${label}…`);
       await nextTask();
+      currentSettings();
       const unit = await ensurePrintUnit();
-      if (!unit) return;
-      await action(unit);
+      currentSettings();
+      if (!unit) { status(""); return; }
+      await action(unit, currentSettings);
     } catch (error) {
-      console.error(error);
-      setPrintStatus(error instanceof Error ? error.message : String(error), true);
+      status(error instanceof Error ? error.message : String(error), true);
     } finally {
       buttons.forEach((button) => { button.disabled = false; });
     }
@@ -478,7 +530,8 @@
   }
 
   function exportPrintPlate() {
-    return withPrintUnit("Writing the print plate", async (unit) => {
+    return withPrintUnit("Writing the print plate", async (unit, currentSettings) => {
+      if (unit.cfg.inPlace) return writeAssembly(unit, "3mf");
       const parts = unitParts(unit);
       const objects = [{ key: "unit", name: "twisted_plate", parts }];
       const { lo, hi } = Print.bounds(parts.map((part) => part.mesh));
@@ -499,8 +552,9 @@
         ...layout.units.map(([x, y]) => ({ key: "unit", x, y })),
         ...layout.pins.map(([x, y]) => ({ key: "pin", x, y })),
       ];
-      const name = `${printBaseName()}_plate`;
+      const name = `${printBaseName()}_parts`;
       const bytes = await Print.threeMF({ title: name, objects, items });
+      currentSettings();
       studio.download(new Blob([bytes], { type: "model/3mf" }), `${name}.3mf`);
       const halfWidth = 0.5 * Math.max(hi[0] - lo[0], pinLength);
       const halfDepth = 0.5 * Math.max(hi[1] - lo[1], pinWidth);
@@ -519,7 +573,18 @@
   }
 
   function exportPrintLink() {
-    return withPrintUnit("Writing the link", async (unit) => {
+    return withPrintUnit("Writing the link", async (unit, currentSettings) => {
+      if (unit.cfg.inPlace) {
+        const matrices = Print.jointTestMatrices(unit.cfg);
+        const result = await Print.checkAssembly(unit.manifolds, unit.cfg, matrices);
+        if (!result.ok) throw new Error("Test joint has too little clearance. Increase the edge length.");
+        const name = `${printBaseName()}_joint_${unit.cfg.pin_clearance}mm`;
+        const bytes = await Print.assembly3MF({ title: name, mesh: unit.meshes.plate, ring: unit.meshes.ring, matrices });
+        currentSettings();
+        studio.download(new Blob([bytes], { type: "model/3mf" }), `${name}.3mf`);
+        setPrintStatus(`Saved a two-link test joint with ${unit.cfg.pin_clearance} mm clearance.`);
+        return;
+      }
       const name = `${printBaseName()}_unit`;
       const buffer = Print.stl(unitParts(unit).map((part) => part.mesh), name);
       studio.download(new Blob([buffer], { type: "model/stl" }), `${name}.stl`);
@@ -527,26 +592,71 @@
     });
   }
 
-  function exportPrintAssembly() {
-    return withPrintUnit("Writing the assembly", async (unit) => {
-      const E = unit.cfg.edge_length;
-      const zb = unit.cfg.zBottomHinge;
-      const placements = Print.linkPlacements(
-        studio.lastDisplay.points.map((point) => point.map((value) => value * E)),
-        studio.lastDisplay.binormals,
-      );
-      const meshes = [];
-      placements.forEach((placement) => {
-        const matrix = Print.placementMatrix(placement, 1, zb);
-        unitParts(unit).forEach((part) => meshes.push({ ...part.mesh, matrix }));
-        if (unit.meshes.pin) {
-          meshes.push({ ...unit.meshes.pin, matrix: Print.placementMatrix(placement, 1, zb, false) });
-        }
+  // Both assembly formats use the same rigid placements in millimetres.
+  async function writeAssembly(unit, format) {
+    studio.setRunning(false);
+    optimizer.pause();
+    const { model, lastDisplay } = studio;
+    const pose = model.configuration;
+    const cfg = unit.cfg;
+    const placements = Print.linkPlacements(
+      lastDisplay.points.map((point) => point.map((value) => value * cfg.edge_length)),
+      lastDisplay.binormals,
+    );
+    const matrices = placements.map((p) => Print.placementMatrix(p, 1, cfg.zBottomHinge));
+    const name = cfg.inPlace ? `${printBaseName()}_in_place` : `${printBaseName()}_assembly`;
+    const checkCurrent = () => {
+      if (model !== studio.model || model.configuration !== pose || printState.unit !== unit ||
+          printState.error || unit.key !== printKey(printOverrides(), unit.alpha)) {
+        throw new Error("The pose or print settings changed. Export again.");
+      }
+    };
+    if (cfg.inPlace) {
+      const result = await Print.checkAssembly(unit.manifolds, cfg, matrices, async (done, total) => {
+        setPrintStatus(`Checking the assembly and hinges… ${Math.round(100 * done / total)}%`);
+        await nextTask();
+        checkCurrent();
       });
-      const name = `${printBaseName()}_assembly`;
-      studio.download(new Blob([Print.stl(meshes, name)], { type: "model/stl" }), `${name}.stl`);
-      setPrintStatus(`Saved ${name}.stl (the assembled ring in the current pose).`);
+      checkCurrent();
+      if (!result.ok) {
+        const { i, j, gap, limit } = result.closest;
+        printState.contactWitness = { i, j, gap, limit, configuration: pose };
+        setPrintEnabled(true);
+        framePrintContact();
+        setPrintStatus(`Export stopped. Links ${i + 1} and ${j + 1} have ${printGapText(gap, limit)} clearance. ` +
+          `Need ${limit} mm. Reduce the width, increase edge length or change the pose.`, true);
+        return;
+      }
+    }
+    const meshes = [];
+    matrices.forEach((matrix, index) => {
+      unitParts(unit).forEach((part) => meshes.push({ ...part.mesh, matrix }));
+      if (unit.meshes.pin) {
+        meshes.push({ ...unit.meshes.pin, matrix: Print.placementMatrix(placements[index], 1, cfg.zBottomHinge, false) });
+      }
     });
+    const { lo, hi } = Print.bounds(meshes);
+    const extent = hi.map((v, i) => Math.ceil(v - lo[i]));
+    const size = extent.join(" × ");
+    const large = Math.max(...extent) > 256;
+    if (format === "3mf") {
+      const bytes = await Print.assembly3MF({ title: name, mesh: unit.meshes.plate, ring: unit.meshes.ring, matrices });
+      checkCurrent();
+      studio.download(new Blob([bytes], { type: "model/3mf" }), `${name}.3mf`);
+    } else {
+      if (cfg.inPlace) {
+        // A plate and its captive ring share the same placement.
+        for (const matrix of matrices) matrix[14] -= lo[2];
+      }
+      studio.download(new Blob([Print.stl(meshes, name)], { type: "model/stl" }), `${name}.stl`);
+    }
+    setPrintStatus(`Saved ${name}.${format} · ${size} mm. ` + (cfg.inPlace
+      ? "Pose clearance checked." + (large ? " Exceeds 256 mm. Check the build volume." : " Check motion separately.")
+      : "Reference assembly. Print the separate parts from the plate."));
+  }
+
+  function exportPrintAssembly() {
+    return withPrintUnit("Writing the assembly", (unit) => writeAssembly(unit, "stl"));
   }
 
   function checkPrintContacts() {
@@ -571,7 +681,7 @@
     function cancelled() {
       if (current()) return false;
       if (printState.contactRevision === revision) {
-        setPrintStatus("Pose or flow changed. Run Check contacts again.");
+        setMotionStatus("Pose or flow changed. Run Check contacts again.");
       }
       return true;
     }
@@ -603,7 +713,7 @@
       // Trace in slices: an expensive flow would otherwise freeze the page.
       const trace = Print.cycleTracer(copy, flow, { advance });
       while (!trace.run(performance.now() + 12)) {
-        setPrintStatus(`Tracing one cycle of ${studio.flowLabel(flow)}: ${trace.states.length - 1} steps…`);
+        setMotionStatus(`Tracing one cycle of ${studio.flowLabel(flow)}: ${trace.states.length - 1} steps…`);
         await nextTask();
         if (cancelled()) return;
       }
@@ -627,7 +737,7 @@
           angles: angleSets.flat(),
           limit,
           onProgress: async (done, total) => {
-            setPrintStatus(`Measuring the gaps between links: ${Math.round((100 * done) / total)} %…`);
+            setMotionStatus(`Measuring the gaps between links: ${Math.round((100 * done) / total)} %…`);
             await nextTask();
             if (!current()) throw new Error("Contact check interrupted");
           },
@@ -660,13 +770,13 @@
         `other links ${describe(result.nonAdjacent, true)}`;
       if (closest && closest.gap < limit) {
         showClosestPose();
-        setPrintStatus(
+        setMotionStatus(
           `Contact over ${span}. Closest pair: links ${closest.i + 1} and ${closest.j + 1} ` +
             `(${printGapText(closest.gap, limit)}, minimum ${limit} mm).`,
           true,
         );
       } else {
-        setPrintStatus(`OK over ${span}: ${summary} (${limit} mm required).`);
+        setMotionStatus(`OK over ${span}: ${summary} (${limit} mm required).`);
       }
     }).finally(() => { printState.checking = false; });
   }
@@ -705,12 +815,15 @@
       [controls.printPinFit, defaults.pin_fit_clearance], [controls.printPinTurn, defaults.pin_clearance],
       [controls.printSnapGap, defaults.snap_gap], [controls.printRingGap, defaults.ring_gap],
     ];
-    for (const [input, value] of dimensions) {
-      input.value = String(value);
-      input.placeholder = String(value);
+    dimensions.push([controls.printAxle, Print.IN_PLACE.clearance]);
+    function defaultPrintDimensions() {
+      for (const [input, value] of dimensions) {
+        input.value = String(value);
+        input.placeholder = String(value);
+      }
+      controls.printKnuckleGap.value = "";
     }
-    controls.printHinge.value = defaults.hinge_type;
-    controls.printRing.checked = defaults.with_ring;
+    defaultPrintDimensions();
     controls.printMinClearance.value = String(Print.MIN_CLEARANCE);
     syncPrintFitFields();
 
@@ -738,14 +851,21 @@
 
     for (const [input] of dimensions) input.addEventListener("input", applyPrintSettings);
     controls.printKnuckleGap.addEventListener("input", applyPrintSettings);
-    controls.printHinge.addEventListener("change", applyPrintSettings);
-    controls.printRing.addEventListener("change", applyPrintSettings);
+    for (const group of [controls.printDesign, controls.printHinge]) {
+      group.addEventListener("change", () => {
+        applyPrintSettings();
+        if (!printState.enabled && !printState.error) setPrintEnabled(true);
+      });
+    }
+    element("printDefaults").addEventListener("click", () => {
+      defaultPrintDimensions();
+      applyPrintSettings();
+    });
     controls.printMinClearance.addEventListener("input", () => {
       invalidatePrintContacts();
       showPrintSettingsStatus();
       if (printState.enabled) rebuildGeometry();
     });
-    controls.printShow.addEventListener("change", () => setPrintEnabled(controls.printShow.checked));
     controls.printPlate.addEventListener("click", exportPrintPlate);
     controls.printLink.addEventListener("click", exportPrintLink);
     controls.printAssembly.addEventListener("click", exportPrintAssembly);
@@ -758,5 +878,5 @@
   }
 
   Object.assign(studio, { printGroup, printState, invalidatePrintContacts, updatePrintInstances,
-    updatePrintContactOverlay, setPrintEnabled });
+    updatePrintContactOverlay, setPrintEnabled, loadPrintEngine, geometryFromMesh });
 })(window.KaleidocycleStudio);

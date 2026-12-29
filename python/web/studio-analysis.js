@@ -117,7 +117,7 @@
     const phase = studio.currentCircle ? studio.currentCircle.phaseOf(model) : null;
     if (phase !== null) studio.currentPhase = phase;
     showEditedPose(phase !== null ? "" : "edited");
-    element("editState").textContent = "Selected on the configuration space";
+    studio.setEditState("Pose selected");
     studio.writeHash();
     return true;
   }
@@ -157,7 +157,9 @@
     controls.torsionValue.textContent = `${model.torsionAngle.toFixed(4)} rad`;
     const critical = Boolean(exactCircleForPose()) || diagnostics.criticality < 1e-6;
     controls.analysisTag.textContent = critical ? "Critical" : "Not critical";
+    controls.analysisTag.classList.toggle("critical", critical);
     studio.updateFlowHint();
+    studio.updateStartControls();
     drawAnalysis();
     configurationOverlay.update();
     updateResearchPanels();
@@ -240,8 +242,8 @@
     element("flowConstantsStatus").textContent = !(constants.speed > 0)
       ? "X(1) vanishes at this pose."
       : critical
-        ? `λ = ${constantText(constants.multiplier)} · J = ${constantText(constants.invariant)} · every flow is a multiple of X(1).`
-        : "This pose is not torsion-critical: the fields are independent.";
+        ? `λ = ${constantText(constants.multiplier)} · J = ${constantText(constants.invariant)}`
+        : "";
     table.tBodies[0].replaceChildren(...constants.rows.map((row) => {
       const line = document.createElement("tr");
       line.dataset.flow = String(row.flow);
@@ -275,7 +277,7 @@
   const plotColours = {
     axis: "rgba(233, 245, 235, 0.22)",
     grid: "rgba(233, 245, 235, 0.07)",
-    text: "#98a59b",
+    text: "#b2c1b7",
     ink: "#eff5ee",
     lime: "#c9f28c",
     blue: "#75bff2",
@@ -297,15 +299,48 @@
     return { context, width, height };
   }
 
+  // Inspect the live profile without changing the pose.
+  const chart = controls.analysisCanvas;
+  const profileLeft = 30, profileRight = 8;
+  let inspected = -1;
+  function inspectVertex(index) {
+    if (index === inspected || studio.analysisMode !== "profile") return;
+    inspected = index;
+    drawAnalysis();
+  }
+  function inspectAt(event) {
+    if (studio.analysisMode !== "profile" || !studio.model) return;
+    const x = event.offsetX - profileLeft;
+    const span = chart.clientWidth - profileLeft - profileRight;
+    inspectVertex(x < 0 || x >= span ? -1 : Math.floor(studio.model.n * x / span));
+  }
+  chart.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") inspectAt(event);
+  });
+  chart.addEventListener("click", inspectAt);
+  chart.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse") inspectVertex(-1);
+  });
+  chart.addEventListener("blur", () => inspectVertex(-1));
+  chart.addEventListener("keydown", (event) => {
+    if (studio.analysisMode !== "profile" || !studio.model) return;
+    const n = studio.model.n;
+    const next = { ArrowLeft: inspected <= 0 ? n - 1 : inspected - 1,
+      ArrowRight: (inspected + 1) % n, Home: 0, End: n - 1, Escape: -1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    inspectVertex(next);
+  });
+
   function drawProfile() {
     const { model } = studio;
     const { context, width, height } = prepareCanvas();
     const kappa = model.curvatures;
     const initial = model.initialState.curvatures;
     const maximum = Math.max(0.5, ...kappa.map(Math.abs), ...initial.map(Math.abs)) * 1.12;
-    const left = 30;
-    const right = width - 8;
-    const top = 10;
+    const left = profileLeft;
+    const right = width - profileRight;
+    const top = 22;
     const bottom = height - 18;
     const zero = 0.5 * (top + bottom);
     const scaleY = (value) => zero - (value / maximum) * (0.5 * (bottom - top));
@@ -321,13 +356,25 @@
     context.fillText((-maximum).toFixed(1), left - 4, bottom);
     context.fillText("0", left - 4, zero + 3);
     context.textAlign = "left";
-    context.fillText("κₙ", left + 2, top + 8);
+    if (inspected >= model.n) inspected = -1;
+    studio.pointToVertex(inspected);
+    const reading = inspected < 0 ? "κₙ" :
+      `n = ${inspected}  κ = ${kappa[inspected].toFixed(4)}  start ${initial[inspected].toFixed(4)}`;
+    context.fillStyle = inspected < 0 ? plotColours.text : plotColours.lime;
+    context.fillText(reading, 8, 15, width - 16);
+    chart.setAttribute("aria-label", inspected < 0 ? "Curvature plot" : reading);
+    if (inspected >= 0) {
+      context.fillStyle = "rgba(201,242,140,.12)";
+      context.fillRect(left + slot * inspected, top, slot, bottom - top);
+    }
+    context.fillStyle = plotColours.text;
     context.textAlign = "right";
     context.fillText(`n = 0…${model.n - 1}`, right, height - 4);
     kappa.forEach((value, index) => {
       const x = left + slot * (index + 0.15);
       const w = Math.max(1, slot * 0.7);
-      context.fillStyle = value >= 0 ? plotColours.amber : plotColours.blue;
+      context.fillStyle = index === inspected ? plotColours.lime
+        : value >= 0 ? plotColours.amber : plotColours.blue;
       const y = scaleY(value);
       context.fillRect(x, Math.min(y, zero), w, Math.abs(zero - y));
       context.strokeStyle = plotColours.faint;
@@ -337,7 +384,7 @@
       context.lineTo(x + w + 1, y0);
       context.stroke();
     });
-    controls.analysisHint.textContent = "Bars show the current pose. Ticks mark the initial pose.";
+    controls.analysisHint.textContent = "Point, tap or use ← → to inspect a vertex. Ticks mark the start pose.";
     element("plotTheory").textContent = "The signed turning angle φₙ gives the Cayley curvature κₙ = 2 tan(φₙ/2). On an elliptic critical circle the first flow translates this profile in phase.";
   }
 
@@ -646,11 +693,21 @@
   }
 
   function drawAnalysis() {
-    if (!studio.model || !analysisVisible() || element("analysisView").value !== "overview") return;
+    const active = studio.model && analysisVisible() && analysisView.value === "overview";
+    const profile = active && studio.analysisMode === "profile";
+    if (!profile && inspected >= 0) {
+      inspected = -1;
+      studio.pointToVertex(-1);
+    }
+    if (!active) return;
+    chart.tabIndex = profile ? 0 : -1;
     if (studio.analysisMode === "portrait") drawPortrait();
     else if (studio.analysisMode === "closing") drawClosing();
     else if (studio.analysisMode === "spectrum" && Stationary) drawSpectrum();
     else drawProfile();
+    const explanation = studio.analysisMode === "profile" || studio.analysisMode === "portrait";
+    controls.analysisHint.classList.toggle("sr-only", explanation);
+    controls.analysisCanvas.title = explanation && inspected < 0 ? controls.analysisHint.textContent : "";
   }
 
   function setAnalysisMode(mode) {
@@ -660,11 +717,33 @@
       button.classList.toggle("active", key === mode);
       button.setAttribute("aria-pressed", String(key === mode));
     });
+    controls.analysisCanvas.setAttribute("aria-label", controls.analysisButtons[mode].textContent + " plot");
     drawAnalysis();
   }
 
-  element("analysisView").addEventListener("change", () => {
-    const view = element("analysisView").value;
+  // The sidebar shows all tools. The dock uses the native menu, which keeps
+  // the same selection when the workspace moves between the two locations.
+  const analysisView = element("analysisView");
+  const viewChoices = [...analysisView.options].map((option) => {
+    const label = document.createElement("label");
+    label.className = "analysis-choice";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "analysisTool";
+    radio.value = option.value;
+    radio.checked = option.selected;
+    radio.addEventListener("change", () => {
+      analysisView.value = radio.value;
+      selectAnalysisView();
+    });
+    label.append(radio, option.text);
+    analysisView.before(label);
+    return radio;
+  });
+
+  function selectAnalysisView() {
+    const view = analysisView.value;
+    for (const radio of viewChoices) radio.checked = radio.value === view;
     for (const section of analysisWorkspace.querySelectorAll("[data-analysis-view]")) {
       section.hidden = section.dataset.analysisView !== view;
     }
@@ -672,12 +751,26 @@
     else optimizer.resize();
     drawAnalysis();
     updateResearchPanels();
-  });
-  element("closingSource").addEventListener("change", drawAnalysis);
+    showTheoryNotes();
+  }
+  analysisView.addEventListener("change", selectAnalysisView);
+  // Share the exact same branch controls with the chooser. Keep them next to
+  // the plot while previewing, even if the last generated model was a knot.
+  function placeClosingParameters() {
+    const fields = element("closingParameters");
+    fields.hidden = element("closingSource").value !== "lab";
+    if (!fields.hidden) fields.append(controls.labCritical);
+    drawAnalysis();
+  }
+  element("closingSource").addEventListener("change", placeClosingParameters);
+  element("exampleLibrary").addEventListener("close", placeClosingParameters);
   const theoryToggle = element("analysisTheory");
   try { theoryToggle.checked = localStorage.getItem("kaleidocycle.analysis.theory") === "on"; } catch {}
   function showTheoryNotes() {
     analysisWorkspace.classList.toggle("show-theory", theoryToggle.checked);
+    if (theoryToggle.checked) {
+      for (const note of analysisWorkspace.querySelectorAll(".theory-note")) note.open = true;
+    }
   }
   theoryToggle.addEventListener("change", () => {
     showTheoryNotes();

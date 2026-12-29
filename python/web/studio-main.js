@@ -33,8 +33,6 @@
   // Panel controls
   // ---------------------------------------------------------------------
 
-  const studioTabs = Array.from(element("studioTabs").querySelectorAll('[role="tab"]'))
-    .filter((tab) => !tab.hidden);
   let restoreConfiguration = false;
 
   function refreshAnalysisLocation() {
@@ -54,17 +52,48 @@
     if (restoreDock) configurationOverlay.show(restoreConfiguration);
   }
 
-  function selectStudioTab(nextTab) {
-    if (nextTab.id === "analysisTab" && !viewportAnalysis.hidden) returnAnalysisToSidebar(true);
-    for (const tab of studioTabs) {
-      const selected = tab === nextTab;
-      tab.setAttribute("aria-selected", String(selected));
-      tab.tabIndex = selected ? 0 : -1;
-      element(tab.getAttribute("aria-controls")).hidden = !selected;
+  function connectTabs(id, onSelect) {
+    const tabs = [...element(id).querySelectorAll('[role="tab"]')].filter((tab) => !tab.hidden);
+    function select(next) {
+      for (const tab of tabs) {
+        const selected = tab === next;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        element(tab.getAttribute("aria-controls")).hidden = !selected;
+      }
+      onSelect(next);
     }
+
+    for (const [index, tab] of tabs.entries()) {
+      tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (event) => {
+        const count = tabs.length;
+        const targetIndex = {
+          ArrowLeft: (index + count - 1) % count,
+          ArrowRight: (index + 1) % count,
+          Home: 0,
+          End: count - 1,
+        }[event.key];
+        if (targetIndex === undefined) return;
+        event.preventDefault();
+        const next = tabs[targetIndex];
+        next.focus();
+        select(next);
+      });
+    }
+    return select;
+  }
+
+  const selectStudioTab = connectTabs("studioTabs", (nextTab) => {
+    if (nextTab.id === "analysisTab" && !viewportAnalysis.hidden) returnAnalysisToSidebar(true);
+    // A design change should be visible immediately. The viewport selector
+    // and P remain available to switch back to the geometric view.
+    studio.fdm?.syncDock();
+    if (nextTab.id === "printTab" && Print && !printState.enabled) setPrintEnabled(true);
+    else if (printState.enabled) studio.rebuildGeometry();
     nextTab.closest(".panel").scrollTop = 0;
     refreshAnalysisLocation();
-  }
+  });
 
   viewportAnalysisToggle.addEventListener("click", () => {
     if (viewportAnalysis.hidden) {
@@ -88,24 +117,6 @@
       refreshAnalysisLocation();
     }
   });
-
-  for (const [index, tab] of studioTabs.entries()) {
-    tab.addEventListener("click", () => selectStudioTab(tab));
-    tab.addEventListener("keydown", (event) => {
-      const count = studioTabs.length;
-      const targetIndex = {
-        ArrowLeft: (index + count - 1) % count,
-        ArrowRight: (index + 1) % count,
-        Home: 0,
-        End: count - 1,
-      }[event.key];
-      if (targetIndex === undefined) return;
-      event.preventDefault();
-      const next = studioTabs[targetIndex];
-      next.focus();
-      selectStudioTab(next);
-    });
-  }
 
   window.addEventListener("keydown", (event) => {
     if (element("exampleLibrary").open) return;
@@ -150,7 +161,7 @@
     lastFrameTime = now;
 
     stepFrame(elapsed, now);
-    if (autoRotate && pointerState.mode !== "orbit" && elapsed > 0) {
+    if (autoRotate && !pointerState.mode && elapsed > 0) {
       cameraState.yaw += elapsed * 0.32;
       updateCamera();
     }
@@ -162,12 +173,22 @@
     try {
       await loadSampleData();
       resizeRenderer();
+      const selectSource = connectTabs("sourceTabs", (tab) => {
+        if (tab.id === "labTab") {
+          element("labCriticalHost").append(controls.labCritical);
+          studio.updateLabInfo();
+        }
+      });
       const openLibrary = window.KaleidocycleExampleLibrary.create(
         studio.catalogue.samples, studio.samples, friendlyName, loadSample,
+        selectSource, studio.customiseFamily,
       );
-      controls.browse.disabled = false;
-      controls.browse.addEventListener("click",
-        () => openLibrary(studio.currentSampleMirror ? "" : studio.currentSampleKey));
+      for (const button of [controls.browse, element("openLab")]) {
+        button.disabled = false;
+        button.addEventListener("click", () => {
+          openLibrary(studio.currentSampleMirror ? "" : studio.currentSampleKey, button);
+        });
+      }
       populateWindings();
       populateKnotControls();
       setLabMode("critical");

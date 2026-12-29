@@ -13,7 +13,6 @@
     if (metadata.curvature_sign_changes != null) return [contact, "Curvature sign changes"];
     if (metadata.time_from_contact != null) return [contact, "First mKdV flow"];
     if (metadata.embedded === false) return [contact, "Self-intersecting configurations"];
-    if (2 * family.m > entry.n && metadata.knot) return [knots, "Mirror duals"];
     if (metadata.contact_crossing_word) return [knots, "Planar resolutions"];
     if (metadata.knot === "unknot") return [knots, "Unknotted ribbons"];
     if (metadata.knot) {
@@ -43,55 +42,72 @@
     return result;
   }
 
-  function thumbnail(vertices) {
+  function thumbnail(vertices, large = false) {
     if (!Array.isArray(vertices) || vertices.length < 2 ||
         !vertices.every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return null;
-    // Orthographic projection of the saved centre line in an oblique view.
+    // Orthographic projection of the centre line in an oblique view.
     const points = vertices.map(([x, y, z]) => [
       (x - y) / Math.sqrt(2), (x + y - 2 * z) / Math.sqrt(6), x + y + z,
     ]);
     const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
     const left = Math.min(...xs), right = Math.max(...xs);
     const top = Math.min(...ys), bottom = Math.max(...ys);
-    const scale = Math.min(48 / (right - left || 1), 32 / (bottom - top || 1));
-    const canvas = node("canvas", null, "library-thumb");
-    canvas.width = 112;
-    canvas.height = 80;
+    const [width, height, pad] = large ? [320, 220, 20] : [56, 40, 4];
+    const scale = Math.min((width - 2 * pad) / (right - left || 1), (height - 2 * pad) / (bottom - top || 1));
+    const canvas = node("canvas", null, large ? "lab-curve" : "library-thumb");
+    canvas.width = 2 * width;
+    canvas.height = 2 * height;
     canvas.setAttribute("aria-hidden", "true");
     const g = canvas.getContext("2d");
     if (!g) return null;
     g.scale(2, 2);
-    g.translate(28, 20);
+    g.translate(width / 2, height / 2);
     g.scale(scale, scale);
     g.translate(-(left + right) / 2, -(top + bottom) / 2);
-    const edges = points.slice(1).map((p, i) => [points[i], p]);
+    const edges = points.slice(1).map((p, i) => [points[i], p, i]);
     edges.sort(([a, b], [c, d]) => (a[2] + b[2]) - (c[2] + d[2]));
     g.lineCap = "round";
-    for (const [a, b] of edges) {
+    const stroke = large ? 3 : 1.5;
+    for (const [a, b, i] of edges) {
       const dx = b[0] - a[0], dy = b[1] - a[1];
       const pixels = Math.hypot(dx, dy) * scale;
       // Leave neighbouring edges joined at their common vertex. The dark
       // stroke separates near and far strands only inside a projected edge.
-      if (pixels > 5) {
-        const inset = 2.5 / pixels;
+      if (pixels > 2 * (stroke + 1)) {
+        const inset = (stroke + 1) / pixels;
         g.beginPath();
         g.moveTo(a[0] + inset * dx, a[1] + inset * dy);
         g.lineTo(b[0] - inset * dx, b[1] - inset * dy);
-        g.lineWidth = 3.5 / scale; g.strokeStyle = "#101713"; g.stroke();
+        g.lineWidth = (stroke * 2 + 0.5) / scale; g.strokeStyle = "#101713"; g.stroke();
       }
       g.beginPath();
       g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]);
-      g.lineWidth = 1.5 / scale; g.strokeStyle = "#a9dfbb"; g.stroke();
+      g.lineWidth = stroke / scale;
+      g.strokeStyle = large ? `hsl(${90 + 115 * i / edges.length} 66% 70%)` : "#a9dfbb";
+      g.stroke();
+      if (large && edges.length <= 30) {
+        g.fillStyle = "#eff5ee";
+        for (const [x, y] of [a, b]) {
+          g.beginPath();
+          g.arc(x, y, 3.5 / scale, 0, 2 * Math.PI);
+          g.fill();
+        }
+      }
     }
     return canvas;
   }
 
-  function create(catalogue, samples, getTitle, onChoose) {
+  function create(catalogue, samples, getTitle, onChoose, selectSource, customiseFamily) {
     const dialog = element("exampleLibrary");
     const search = element("exampleSearch");
     const nav = element("exampleTopics");
     const list = element("exampleList");
-    const entries = catalogue.filter((entry) => samples[entry.name]).map((entry) => {
+    // Keep the saved duals available to existing links. The Mirror action
+    // already produces these knots from their partners in the library.
+    const entries = catalogue.filter((entry) => {
+      const sample = samples[entry.name];
+      return sample && !sample.metadata?.knot?.startsWith("mirror of ");
+    }).map((entry) => {
       const data = samples[entry.name];
       const metadata = data.metadata || {};
       const [topic, section] = location(entry, metadata);
@@ -107,6 +123,7 @@
 
     let topic = all;
     let activeKey = "";
+    let opener;
     const sizes = new Map([[all, entries.length]]);
     for (const entry of entries) sizes.set(entry.topic, (sizes.get(entry.topic) || 0) + 1);
 
@@ -150,9 +167,23 @@
           button.append(label);
           if (entry.key === activeKey) {
             button.setAttribute("aria-current", "true");
-            button.append(node("span", "Loaded", "loaded"));
+            button.append(node("span", "Reload", "loaded"));
           }
-          section.append(button);
+          const row = node("div", null, "library-row");
+          row.append(button);
+          const family = samples[entry.key].metadata?.family_parameters;
+          if (family?.family === "cn" || family?.family === "torus_knot") {
+            const customise = node("button", "Customise", "customise-example");
+            customise.type = "button";
+            customise.setAttribute("aria-label", "Customise " + entry.title + " in Model lab");
+            customise.addEventListener("click", () => {
+              customiseFamily(family);
+              selectSource(element("labTab"));
+              element("labTab").focus();
+            });
+            row.append(customise);
+          }
+          section.append(row);
         }
         list.append(section);
       }
@@ -208,20 +239,27 @@
         dialog.close();
       }
     });
-    dialog.addEventListener("close", () => element("browseExamples").focus({ preventScroll: true }));
+    dialog.addEventListener("close", () => opener.focus({ preventScroll: true }));
 
-    return function open(key) {
+    return function open(key, button) {
+      opener = button;
       activeKey = key;
       topic = entries.find((entry) => entry.key === key)?.topic || all;
       search.value = "";
       render();
+      const lab = button.id === "openLab";
       dialog.showModal();
+      selectSource(element(lab ? "labTab" : "examplesTab"));
+      if (lab) {
+        element("labTab").focus({ preventScroll: true });
+        return;
+      }
       list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
-      const focusTarget = window.matchMedia("(max-width: 620px)").matches
+      const focusTarget = window.matchMedia("(max-width: 680px)").matches
         ? nav.querySelector('[aria-pressed="true"]') : search;
       focusTarget?.focus({ preventScroll: true });
     };
   }
 
-  window.KaleidocycleExampleLibrary = { create };
+  window.KaleidocycleExampleLibrary = { create, thumbnail };
 })();

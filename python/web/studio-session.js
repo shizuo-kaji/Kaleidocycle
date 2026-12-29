@@ -47,13 +47,13 @@
     labN: element("labN"),
     labNValue: element("labNValue"),
     labWinding: element("labWinding"),
+    labWindingValue: element("labWindingValue"),
     labLevel: element("labLevel"),
+    labLevelValue: element("labLevelValue"),
     labCells: element("labCells"),
     labTurns: element("labTurns"),
-    labKnotMirror: element("labKnotMirror"),
     labInfo: element("labInfo"),
     labGenerate: element("labGenerate"),
-    labPrincipal: element("labPrincipal"),
     phase: element("phase"),
     phaseValue: element("phaseValue"),
     flow: element("flow"),
@@ -96,12 +96,12 @@
     helpOverlay: element("helpOverlay"),
     printCard: element("printCard"),
     printTag: element("printTag"),
-    printShow: element("printShow"),
+    printDesign: element("printDesign"),
     printWidth: element("printWidth"),
     printEdge: element("printEdge"),
     printThickness: element("printThickness"),
     printHinge: element("printHinge"),
-    printRing: element("printRing"),
+    printAxle: element("printAxle"),
     printPinFit: element("printPinFit"),
     printPinTurn: element("printPinTurn"),
     printKnuckleGap: element("printKnuckleGap"),
@@ -141,6 +141,7 @@
     // How the pose differs from its source: "", "edited" or "optimized".
     poseEdit: "",
     initialPoseEdit: "",
+    previousStart: null,
     // The flow and the edits applied at the next frame (studio-flow.js).
     running: false,
     projectionCounter: 0,
@@ -183,6 +184,17 @@
     target.classList.add("visible");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => target.classList.remove("visible"), 2600);
+  }
+
+  let editTimer;
+  function setEditState(message = "", state = "") {
+    clearTimeout(editTimer);
+    const status = element("editState");
+    status.textContent = message;
+    status.classList.toggle("warn", state === "warn");
+    if (message && state !== "busy") {
+      editTimer = setTimeout(() => { status.textContent = ""; }, 2000);
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -256,6 +268,9 @@
 
   function syncTorsionSlider() {
     const angle = studio.model.torsionAngle;
+    const fixed = studio.model.n === 6 && studio.model.sign === -1;
+    controls.torsion.disabled = fixed;
+    element("torsionNote").hidden = !fixed;
     controls.torsion.min = String(Math.min(angle, Math.max(0.08, angle - 0.5)));
     controls.torsion.max = String(Math.max(angle, Math.min(Math.PI - 0.08, angle + 0.5)));
     controls.torsion.value = String(angle);
@@ -323,6 +338,7 @@
         hint.textContent = "The maximum width leaves clearance in the loaded knot.";
       }
     }
+    slider.title = hint.hidden ? "" : hint.textContent;
     if (previousWidth != null) slider.value = previousWidth;
     updateWidthLabel();
   }
@@ -371,6 +387,9 @@
     studio.clearFlowComparison();
     studio.poseEdit = "";
     studio.initialPoseEdit = "";
+    studio.previousStart = null;
+    element("startSource").textContent = "Loaded model";
+    element("undoStart").hidden = true;
     optimizer.reset();
     studio.pendingTorsion = null;
     studio.pendingPhase = null;
@@ -403,7 +422,7 @@
     }`;
     element("cycleStatus").textContent =
       `K${studio.model.n} · ${studio.model.sign === 1 ? "oriented" : "anti-oriented"}`;
-    element("editState").textContent = "Ready";
+    setEditState();
     for (const button of [controls.play, controls.reverse, controls.step]) {
       button.disabled = false;
     }
@@ -423,5 +442,5 @@
   Object.assign(studio, { THREE, Mathematics, Families, Stationary, Print, element, viewport,
     analysisPanel, analysisWorkspace, viewportAnalysis, viewportAnalysisToggle, analysisVisible,
     controls, optimizer, ordinaryWidth, toast, inertiaType, renderComment, updateAbout,
-    updateWidthLabel, syncTorsionSlider, setPoseEdit, markEdited, showEditedPose, loadData });
+    updateWidthLabel, setEditState, syncTorsionSlider, setPoseEdit, markEdited, showEditedPose, loadData });
 })();

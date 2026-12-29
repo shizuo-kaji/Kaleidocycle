@@ -55,7 +55,10 @@
     "default_hinge_diameter": { "pin": 7.0, "cone": 6.0 },
     "default_hinge_gap": { "pin": 0.4, "cone": 0.2 }
   };
-  const HINGE_TYPES = ["pin", "cone"];
+  // Studio extensions. Keep the shared TwistedPlateConfig defaults unchanged.
+  const HINGE_TYPES = ["pin", "cone", "integral"];
+  const DESIGNS = ["plate", "frame", "diamond", "ring"];
+  const IN_PLACE = Object.freeze({ clearance: 0.7, diameter: 8, ventRadius: 1.3 });
   const MIN_CLEARANCE = 0.4;
   const BED_CENTRE = [128, 128];
 
@@ -64,12 +67,25 @@
 
   /** A resolved configuration with the derived quantities of cad.py. */
   function config(overrides = {}) {
-    const raw = { ...DEFAULTS };
+    const inPlace = overrides.hinge_type === "integral";
+    const raw = { ...DEFAULTS, design: overrides.with_ring ? "ring" : "plate" };
+    if (inPlace) {
+      // A single clearance controls both the shaft and the knuckle faces.
+      raw.pin_clearance = IN_PLACE.clearance;
+      raw.hinge_diameter = IN_PLACE.diameter;
+    }
     for (const [key, value] of Object.entries(overrides)) {
-      if (!(key in DEFAULTS)) throw new Error(`unknown print setting ${key}`);
+      if (!Object.hasOwn(raw, key)) throw new Error(`unknown print setting ${key}`);
       if (value !== undefined) raw[key] = value;
     }
     const c = raw;
+    if (!DESIGNS.includes(c.design)) throw new Error("unknown link design");
+    c.with_ring = c.design === "ring";
+    if (inPlace) {
+      c.hinge_gap = c.pin_clearance;
+      c.gap = c.pin_clearance + 0.25;
+      c.ring_gap = c.pin_clearance + 0.3;
+    }
     const hingeDiameter = c.hinge_diameter ?? CONSTANTS.default_hinge_diameter[c.hinge_type] ?? 7.0;
     const hingeGap = c.hinge_gap ?? CONSTANTS.default_hinge_gap[c.hinge_type] ?? 0.4;
     const hingeRadius = 0.5 * hingeDiameter;
@@ -81,7 +97,11 @@
     const zBottomHinge = hingeRadius - CONSTANTS.knuckle_foot_depth;
     const zTopHinge = zBottomHinge + c.edge_length;
     const derived = {
+      inPlace,
       hingeDiameter,
+      // The apothem of the polygonal bore, not its vertex radius, sets the clearance.
+      axleBoreRadius: freeBore / Math.cos(Math.PI / QUALITY.bore),
+      railWidth: Math.max(2.4, 1.2 * c.body_thickness),
       hingeGap,
       hingeRadius,
       usesPins: c.hinge_type === "pin",
@@ -169,7 +189,18 @@
       throw new Error("ribbon width / knuckles must exceed the knuckle gap");
     }
     if (cfg.loft_slices < 5) throw new Error("loft slices must be at least 5");
-    if (cfg.usesPins) {
+    if (cfg.inPlace) {
+      if (cfg.pin_clearance < 0.1 || cfg.pin_diameter <= 0) {
+        throw new Error("use a positive axle diameter and at least 0.1 mm clearance");
+      }
+      if (cfg.hingeRadius - cfg.axleBoreRadius < wall) {
+        throw new Error("reduce the axle clearance to leave enough wall around the bore");
+      }
+      const sleeve = cfg.ribbon_width / cfg.num_knuckles - cfg.hingeGap;
+      if (sleeve < 2 * (IN_PLACE.ventRadius + wall)) {
+        throw new Error("increase the width to leave room for the powder outlets");
+      }
+    } else if (cfg.usesPins) {
       if (cfg.pin_diameter <= 0) throw new Error("pin diameter must be positive");
       if (cfg.pin_clearance < 0) throw new Error("pin clearance must be non-negative");
       if (cfg.fixedBoreRadius <= 0.5 * cfg.pinRadius) {
@@ -217,6 +248,13 @@
         if (x1 - x0 < sockets * cfg.coneHeight + wall) {
           throw new Error("the top knuckles are too short for the cone sockets");
         }
+      }
+    }
+    if (cfg.design === "frame" || cfg.design === "diamond") {
+      const windows = cfg.design === "frame" ? 1 : 3;
+      if (cfg.ribbon_width < (windows + 1) * cfg.railWidth + 2 * windows ||
+          cfg.zPlateTop - cfg.zPlateBottom < 2 * cfg.railWidth + 3) {
+        throw new Error("increase the width or edge length to fit the openings");
       }
     }
     if (cfg.with_ring || cfg.cutSlits) {
@@ -310,11 +348,13 @@
      * z_plate_top (cad._loft_twisted_box), meshed on a fine grid so that the
      * ruled faces stay true to the loft.
      */
-    function twistedBox({ zStart, zEnd, zPlateBottom, zPlateTop, alpha, width, thickness, xOffset = 0 }) {
+    function twistedBox({ zStart, zEnd, zPlateBottom, zPlateTop, alpha, width, thickness,
+      xOffset = 0, diamond = false }) {
       const nx = Math.max(2, Math.ceil(width / QUALITY.grid));
       const twistLevels = Math.ceil((Math.abs(alpha) * (zEnd - zStart)) /
         ((zPlateTop - zPlateBottom) * ((1.5 * Math.PI) / 180)));
-      const nz = Math.max(2, Math.ceil((zEnd - zStart) / QUALITY.grid), twistLevels);
+      const levels = Math.max(2, Math.ceil((zEnd - zStart) / QUALITY.grid), twistLevels);
+      const nz = diamond ? levels + levels % 2 : levels;
       const ring = [];
       for (let i = 0; i <= nx; i += 1) ring.push([xOffset - 0.5 * width + (width * i) / nx, -0.5 * thickness]);
       for (let i = nx; i >= 0; i -= 1) ring.push([xOffset - 0.5 * width + (width * i) / nx, 0.5 * thickness]);
@@ -325,7 +365,10 @@
         const angle = ((z - zPlateBottom) / (zPlateTop - zPlateBottom)) * alpha;
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
-        ring.forEach(([x, y], index) => {
+        // Truncate the tips slightly so the cut has no zero-area end faces.
+        const taper = diamond ? 1 - 0.9 * Math.abs(2 * k / nz - 1) : 1;
+        ring.forEach(([u, y], index) => {
+          const x = diamond ? xOffset + taper * (u - xOffset) : u;
           const offset = 3 * (k * perimeter + index);
           vertices[offset] = x * cos - y * sin;
           vertices[offset + 1] = x * sin + y * cos;
@@ -383,10 +426,12 @@
       const wedge = polygon([
         [-yNeck, zBot + overlap], [-yTan, zTan], [0, z0], [yTan, zTan], [yNeck, zBot + overlap],
       ]);
-      const disc = consume(
-        [circle(0, z0, r, QUALITY.knuckle), rectangle(0, 0.5 * (z0 + r), 2 * r + 2, z0 + r)],
-        (round, aboveBed) => round.intersect(aboveBed),
-      );
+      let disc = circle(0, z0, r, QUALITY.knuckle);
+      // The flat foot is only needed for separately printed links.
+      if (!cfg.inPlace) {
+        disc = consume([disc, rectangle(0, 0.5 * (z0 + r), 2 * r + 2, z0 + r)],
+          (round, aboveBed) => round.intersect(aboveBed));
+      }
       return consume([disc, wedge], (a, b) => a.add(b));
     }
 
@@ -507,6 +552,29 @@
       return consume([outer, core], (a, b) => a.subtract(b));
     }
 
+    // The solid axle is fused into all the lower knuckles. The other link's
+    // sleeves surround it, retained by the two outer knuckles, even at a
+    // closing hinge where the two axis directions are opposite.
+    function integralHinge(cfg, bottom, top, additions, cuts) {
+      const start = (bottom[0][0] + bottom[0][1]) / 2;
+      const shaft = circle(0, cfg.zBottomHinge, cfg.pinRadius, QUALITY.bore);
+      additions.push(consume([shaft], (disc) => extrudeAlongX(disc, start, -2 * start)));
+      const bore = circle(0, cfg.zTopHinge, cfg.axleBoreRadius, QUALITY.bore);
+      const hole = consume([bore], (disc) => extrudeAlongX(disc, -cfg.ribbon_width, 2 * cfg.ribbon_width));
+      cuts.push(consume([hole], (solid) => solid.rotate([0, 0, cfg.torsionDegrees])));
+      // Radial openings on both sides of each sleeve give access to the
+      // annular gap for removing unsintered powder.
+      for (const [lo, hi] of top) {
+        let vent = Manifold.cylinder(2 * cfg.hingeDiameter, IN_PLACE.ventRadius, IN_PLACE.ventRadius, 32, true);
+        // Stagger the two polygonal cylinder seams. Coincident vertices
+        // on their equators otherwise leave zero-length edges in float32.
+        vent = consume([vent], (v) => v.rotate([0, 0, 180 / 32]));
+        vent = consume([vent], (v) => v.rotate([90, 0, 0]));
+        vent = consume([vent], (v) => v.translate([(lo + hi) / 2, 0, cfg.zTopHinge]));
+        cuts.push(consume([vent], (v) => v.rotate([0, 0, cfg.torsionDegrees])));
+      }
+    }
+
     /** Plate (and captive ring) of one link (cad.build_twisted_plate_parts). */
     function unit(cfg) {
       validate(cfg);
@@ -518,6 +586,18 @@
         zStart: zb, zEnd: zt, zPlateBottom: zb, zPlateTop: zt, alpha,
         width: cfg.ribbon_width, thickness: cfg.body_thickness,
       });
+      if (cfg.design === "frame" || cfg.design === "diamond") {
+        const rail = cfg.railWidth;
+        const diamond = cfg.design === "diamond";
+        const count = diamond ? 3 : 1;
+        const step = (cfg.ribbon_width - rail) / count;
+        const windows = Array.from({ length: count }, (_, index) => twistedBox({
+          zStart: zb + rail, zEnd: zt - rail, zPlateBottom: zb, zPlateTop: zt, alpha,
+          width: step - rail, thickness: 3 * cfg.body_thickness, diamond,
+          xOffset: (index - (count - 1) / 2) * step,
+        }));
+        plate = consume([plate, ...windows], (...solids) => Manifold.difference(solids));
+      }
       if (cfg.cutSlits) {
         const rOut = 0.5 * cfg.ringDiameter;
         const uIn = rOut - cfg.ring_width - cfg.ring_gap;
@@ -545,7 +625,9 @@
       bottomProfile.delete();
       topProfile.delete();
       const cuts = [];
-      if (cfg.usesPins) {
+      if (cfg.inPlace) {
+        integralHinge(cfg, bottom, top, additions, cuts);
+      } else if (cfg.usesPins) {
         const length = 2 * cfg.ribbon_width;
         cuts.push(
           bore({ radius: cfg.fixedBoreRadius, flatHeight: cfg.fixedBoreFlatHeight, zAxis: cfg.zBottomHinge, length }),
@@ -567,6 +649,23 @@
       if (cuts.length) {
         plate = consume([plate, ...cuts], (body, ...holes) => Manifold.difference([body, ...holes]));
       }
+      // Collapse sub-micron CSG slivers before placement and float32 STL export.
+      plate = consume([plate], (solid) => solid.asOriginal());
+      plate = consume([plate], (solid) => solid.simplify(1e-4));
+      if (plate.status() !== "NoError" || plate.isEmpty()) {
+        plate.delete();
+        throw new Error("the dimensions did not produce a solid link");
+      }
+      // Coincident faces at a socket can leave a zero-volume shell after a
+      // Boolean cut. Never export disconnected material as part of a link.
+      const shells = consume([plate], (solid) => solid.decompose());
+      const solids = shells.filter((piece) => Math.abs(piece.volume()) > 1e-8);
+      if (solids.length !== 1 || solids[0].volume() <= 0) {
+        shells.forEach((piece) => piece.delete());
+        throw new Error("the link separates into pieces. Increase the edge length or reduce the twist");
+      }
+      plate = solids[0];
+      for (const piece of shells) if (piece !== plate) piece.delete();
       const parts = { plate };
       if (cfg.with_ring) parts.ring = captiveRing(cfg);
       return parts;
@@ -604,7 +703,7 @@
       };
     }
 
-    return { unit, pin, linkBodies, twistedBox, Manifold };
+    return { unit, pin, linkBodies, twistedBox, Manifold, CrossSection, Mesh };
   }
 
   // ---------------------------------------------------------------------------
@@ -661,6 +760,65 @@
   // ---------------------------------------------------------------------------
   // Meshes and file formats
 
+  /**
+   * Check the actual assembly to be printed, including the hinge interiors
+   * that the (separate) motion test deliberately trims away. A gap alone
+   * cannot establish that a shaft actually goes through the next sleeve.
+   * A two-link sample only has one hinge. Longer assemblies must close.
+   */
+  async function checkAssembly(parts, cfg, matrices, onProgress) {
+    if (!cfg.inPlace || matrices.length < 2) throw new Error("Expected a print-in-place assembly.");
+    const n = matrices.length;
+    const half = cfg.ribbon_width / 2;
+    const limit = cfg.pin_clearance;
+    const cap = limit + 0.001;
+    const tolerance = 0.0001; // mm, float32 mesh vertices
+    const hinges = n === 2 ? 1 : n;
+    for (let i = 0; i < hinges; i++) {
+      const j = (i + 1) % n;
+      const tip = (t) => transformPoint(matrices[i],
+        [t * Math.cos(cfg.torsion_angle), t * Math.sin(cfg.torsion_angle), cfg.zTopHinge]);
+      const shaft = (t) => transformPoint(matrices[j], [t, 0, cfg.zBottomHinge]);
+      const offset = (sign) => Math.max(...[-half, half].map((t) =>
+        Math.hypot(...sub(tip(t), shaft(sign * t)))));
+      if (!(Math.min(offset(1), offset(-1)) < tolerance)) {
+        throw new Error(`Hinge between links ${i + 1} and ${j + 1} is misaligned. Restore closure first.`);
+      }
+    }
+    if (parts.ring && parts.plate.minGap(parts.ring, cap) < limit - tolerance) {
+      throw new Error("The captive ring has too little clearance. Use a thinner plate or a wider link.");
+    }
+    const body = parts.ring ? parts.plate.add(parts.ring) : parts.plate;
+    const links = [];
+    let closest = null;
+    try {
+      // Retain the transformed solids across yields in case the user changes a setting.
+      for (const matrix of matrices) links.push(body.transform(matrix));
+      const boxes = links.map((link) => link.boundingBox());
+      for (let i = 0; i < n - 1; i++) {
+        const a = boxes[i];
+        for (let j = i + 1; j < n; j++) {
+          const b = boxes[j];
+          if (a.max.some((v, k) => v + cap < b.min[k] || b.max[k] + cap < a.min[k])) continue;
+          const gap = links[i].minGap(links[j], cap);
+          if (!Number.isFinite(gap)) throw new Error("Unable to measure link clearance.");
+          if (!closest || gap < closest.gap) closest = { i, j, gap, limit };
+        }
+        if (onProgress) await onProgress(i + 1, n - 1);
+      }
+    } finally {
+      for (const link of links) link.delete();
+      if (parts.ring) body.delete();
+    }
+    if (!closest) throw new Error("Unable to locate the assembly hinges.");
+    return { ok: closest.gap >= limit - tolerance, closest };
+  }
+
+  function jointTestMatrices(cfg) {
+    const identity = affine([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0]);
+    return [identity, nextLinkMatrix(cfg, 0)];
+  }
+
   /** Positions (Float32Array) and indices (Uint32Array) of a manifold. */
   function meshArrays(manifold) {
     const mesh = manifold.getMesh();
@@ -686,11 +844,13 @@
   function bounds(meshes) {
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
-    for (const { positions } of meshes) {
+    for (const { positions, matrix } of meshes) {
       for (let i = 0; i < positions.length; i += 3) {
+        const vertex = [positions[i], positions[i + 1], positions[i + 2]];
+        const point = matrix ? transformPoint(matrix, vertex) : vertex;
         for (let axis = 0; axis < 3; axis += 1) {
-          lo[axis] = Math.min(lo[axis], positions[i + axis]);
-          hi[axis] = Math.max(hi[axis], positions[i + axis]);
+          lo[axis] = Math.min(lo[axis], point[axis]);
+          hi[axis] = Math.max(hi[axis], point[axis]);
         }
       }
     }
@@ -813,6 +973,64 @@
   const xmlEscape = (text) => String(text)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+  function meshResource(id, meshName, { positions, indices }, shift = [0, 0, 0]) {
+    const fixed = (value) => (Math.abs(value) < 5e-10 ? 0 : value).toFixed(9);
+    const vertices = [];
+    for (let i = 0; i < positions.length; i += 3) {
+      vertices.push(
+        `     <vertex x="${fixed(positions[i] + shift[0])}" y="${fixed(positions[i + 1] + shift[1])}" z="${fixed(positions[i + 2] + shift[2])}"/>`,
+      );
+    }
+    const triangles = [];
+    for (let f = 0; f < indices.length; f += 3) {
+      triangles.push(`     <triangle v1="${indices[f]}" v2="${indices[f + 1]}" v3="${indices[f + 2]}"/>`);
+    }
+    return `  <object id="${id}" name="${xmlEscape(meshName)}" type="model">\n` +
+      "   <mesh>\n    <vertices>\n" + vertices.join("\n") + "\n    </vertices>\n" +
+      "    <triangles>\n" + triangles.join("\n") + "\n    </triangles>\n   </mesh>\n  </object>";
+  }
+
+  function componentResource(id, name, instances) {
+    const components = instances.map(({ objectId, matrix }) => {
+      if (!matrix) return `    <component objectid="${objectId}"/>`;
+      // 3MF uses row vectors. Each column here gives one row of its 4 × 3 transform.
+      const transform = Array.from(matrix).filter((_, i) => i % 4 !== 3)
+        .map((v) => v.toFixed(12)).join(" ");
+      return `    <component objectid="${objectId}" transform="${transform}"/>`;
+    });
+    return `  <object id="${id}" name="${xmlEscape(name)}" type="model">\n   <components>\n` +
+      components.join("\n") + "\n   </components>\n  </object>";
+  }
+
+  /** Bake the rigid placements into one mesh with separate closed shells.
+   * Some slicers lose rotations when a component is instanced repeatedly.
+   * A single build item also prevents independent auto-arrangement.
+   */
+  async function placed3MF({ title, meshes, placements, centre = BED_CENTRE }) {
+    if (!placements.length) throw new Error("An assembly needs at least one link.");
+    const length = (field) => placements.reduce((n, { key }) => n + meshes[key][field].length, 0);
+    const positions = new Float64Array(length("positions"));
+    const indices = new Uint32Array(length("indices"));
+    let vertex = 0, face = 0;
+    for (const { key, matrix } of placements) {
+      const mesh = meshes[key];
+      const offset = vertex / 3;
+      for (let i = 0; i < mesh.positions.length; i += 3) {
+        positions.set(transformPoint(matrix, mesh.positions.subarray(i, i + 3)), vertex);
+        vertex += 3;
+      }
+      for (const index of mesh.indices) indices[face++] = offset + index;
+    }
+    return threeMF({ title, objects: [{ key: "ring", name: title, parts: [{ mesh: { positions, indices } }] }],
+      items: [{ key: "ring", x: centre[0], y: centre[1] }] });
+  }
+
+  function assembly3MF({ title, mesh, ring, matrices }) {
+    const meshes = ring ? { plate: mesh, ring } : { plate: mesh };
+    const placements = matrices.flatMap((matrix) => Object.keys(meshes).map((key) => ({ key, matrix })));
+    return placed3MF({ title, meshes, placements });
+  }
+
   /**
    * Vendor-neutral 3MF (core specification) as written by cad._write_3mf_archive:
    * each object is meshed once, centred on the XY origin and resting on z = 0,
@@ -823,46 +1041,30 @@
     const resources = [];
     const ids = new Map();
     let nextId = 1;
-    const fixed = (value) => (Math.abs(value) < 5e-7 ? 0 : value).toFixed(6);
     for (const object of objects) {
       const { lo, hi } = bounds(object.parts.map((part) => part.mesh));
       const shift = [-0.5 * (lo[0] + hi[0]), -0.5 * (lo[1] + hi[1]), -lo[2]];
       const meshIds = [];
       for (const part of object.parts) {
-        const { positions, indices } = part.mesh;
-        const vertices = [];
-        for (let i = 0; i < positions.length; i += 3) {
-          vertices.push(
-            `     <vertex x="${fixed(positions[i] + shift[0])}" y="${fixed(positions[i + 1] + shift[1])}" z="${fixed(positions[i + 2] + shift[2])}"/>`,
-          );
-        }
-        const triangles = [];
-        for (let f = 0; f < indices.length; f += 3) {
-          triangles.push(`     <triangle v1="${indices[f]}" v2="${indices[f + 1]}" v3="${indices[f + 2]}"/>`);
-        }
         const meshName = object.parts.length === 1 ? object.name : `${object.name}_${part.name}`;
-        resources.push(
-          `  <object id="${nextId}" name="${xmlEscape(meshName)}" type="model">\n` +
-            "   <mesh>\n    <vertices>\n" + vertices.join("\n") + "\n    </vertices>\n" +
-            "    <triangles>\n" + triangles.join("\n") + "\n    </triangles>\n   </mesh>\n  </object>",
-        );
+        resources.push(meshResource(nextId, meshName, part.mesh, shift));
         meshIds.push(nextId);
         nextId += 1;
       }
       if (meshIds.length === 1) {
         ids.set(object.key, meshIds[0]);
       } else {
-        resources.push(
-          `  <object id="${nextId}" name="${xmlEscape(object.name)}" type="model">\n   <components>\n` +
-            meshIds.map((id) => `    <component objectid="${id}"/>`).join("\n") +
-            "\n   </components>\n  </object>",
-        );
+        resources.push(componentResource(nextId, object.name, meshIds.map((objectId) => ({ objectId }))));
         ids.set(object.key, nextId);
         nextId += 1;
       }
     }
     const build = items.map(({ key, x, y }) =>
       `  <item objectid="${ids.get(key)}" transform="1 0 0 0 1 0 0 0 1 ${x.toFixed(6)} ${y.toFixed(6)} 0"/>`);
+    return archive3MF(title, resources, build);
+  }
+
+  function archive3MF(title, resources, build) {
     const model = [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
@@ -1198,15 +1400,21 @@
 
   return Object.freeze({
     BED_CENTRE,
+    IN_PLACE,
+    DESIGNS,
     CONSTANTS,
     DEFAULTS,
     MIN_CLEARANCE,
     affine,
+    assembly3MF,
+    placed3MF,
     bounds,
     config,
     createBuilder,
     crc32,
     knuckleIntervals,
+    checkAssembly,
+    jointTestMatrices,
     linkPlacements,
     foldAngles,
     linkGaps,

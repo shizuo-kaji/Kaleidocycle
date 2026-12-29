@@ -128,6 +128,7 @@
       const interactive = kind === "circle" || kind === "curve" || isPlane(kind);
       plot.setAttribute("tabindex", interactive ? "0" : "-1");
       instructions.hidden = !interactive;
+      plot.querySelector("title").textContent = interactive ? instructions.textContent : "";
       recentreButton.hidden = typeof recenter !== "function" || (kind !== "curve" && kind !== "surface");
       byId("configurationSheetControl").hidden = !chart?.sheets;
       sheet.replaceChildren();
@@ -169,7 +170,8 @@
       } else trail.removeAttribute("d");
       const names = chart.axisLabels || (chart.kind === "circle" ? ["Phase"] : ["u", "v"]);
       const values = chart.kind === "curve" || chart.kind === "circle" ? current.slice(0, 1) : current;
-      let label = values.map((value, i) => (names[i] || (i === 0 ? "u" : "v")) + " " + value.toFixed(3)).join(" · ");
+      let label = values.map((value, i) => (names[i] || (i === 0 ? "u" : "v")) + " " +
+        (chart.kind === "circle" && value > 0.99999999 ? 0 : value).toFixed(3)).join(" · ");
       if (chart.sheets) label += " · " + (realSheet === null ? "Shared line" : chart.sheets[realSheet]);
       if (chart.components) label += " · " + chart.components[current[1]];
       readout.hidden = false;
@@ -246,7 +248,10 @@
       if (open) update();
     }
     toggle.addEventListener("click", () => show(panel.hidden));
-    show(window.matchMedia("(min-width: 841px) and (min-height: 540px)").matches);
+    // Leave enough space to reach the editing handles beside the diagram.
+    const wide = window.matchMedia("(min-width: 1181px) and (min-height: 540px)");
+    show(wide.matches);
+    wide.addEventListener("change", () => { if (!wide.matches) show(false); });
     return { update, show, get visible() { return !panel.hidden; } };
   }
 

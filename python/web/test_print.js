@@ -67,6 +67,45 @@ const close = (actual, expected, tolerance, label) => {
   );
 };
 
+async function checkAssembly3MF(withRing) {
+  // Use an asymmetric off-centre test solid so a second centring of the
+  // link, a transposed matrix or an inverted axis will all be detected.
+  const mesh = {
+    positions: new Float32Array([1, 2, 3, 6, 2, 3, 1, 10, 3, 1, 2, 24]),
+    indices: new Uint32Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]),
+  };
+  // An offset ornament verifies that it shares the link frame and contributes to the bounds.
+  const ring = withRing ? { ...mesh, positions: mesh.positions.map((v) => v + 30) } : null;
+  const model = new Model(sample("principal_k7_minimum"));
+  const placements = placementsOf({ points: model.displayVertices(), binormals: model.binormals }, 29);
+  const matrices = placements.map((p) => Print.placementMatrix(p, 1, 3.2));
+  const archive = await Print.assembly3MF({ title: "K7 & test", mesh, ring, matrices });
+  const xml = inflate(Buffer.from(archive))["3D/3dmodel.model"];
+  assert.ok(xml.includes("K7 &amp; test"));
+  assert.strictEqual(xml.match(/<mesh>/g).length, 1);
+  assert.strictEqual(xml.match(/<triangle /g).length, (withRing ? 8 : 4) * model.n);
+  assert.strictEqual(xml.match(/<item /g).length, 1);
+  assert.ok(!xml.includes("<components>"));
+  const item = xml.match(/<item objectid="1" transform="([^"]+)"/)[1].split(" ").map(Number);
+  assert.deepEqual(item.slice(0, 9), [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const placed = [...xml.matchAll(/<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)]
+    .map((m) => m.slice(1).map((v, axis) => Number(v) + item[axis + 9]));
+  const expected = matrices.flatMap((matrix) => (ring ? [mesh, ring] : [mesh]).flatMap((part) =>
+    Array.from({ length: part.positions.length / 3 }, (_, i) =>
+      Print.transformPoint(matrix, part.positions.subarray(3 * i, 3 * i + 3)))));
+  assert.equal(placed.length, expected.length);
+  for (const [i, point] of expected.entries()) {
+    point.forEach((v, axis) => close(placed[i][axis] - placed[0][axis],
+      v - expected[0][axis], 1e-8, "assembled 3MF link placement"));
+  }
+  for (let axis = 0; axis < 3; axis += 1) {
+    const values = placed.map((p) => p[axis]);
+    const min = Math.min(...values);
+    if (axis === 2) close(min, 0, 1e-8, "assembly rests on the bed");
+    else close((min + Math.max(...values)) / 2, Print.BED_CENTRE[axis], 1e-8, "assembly centred");
+  }
+}
+
 function checkConfig() {
   const cfg = Print.config();
   close(cfg.fixedBoreRadius, 2.09, 1e-12, "fixed bore");
@@ -107,6 +146,82 @@ function checkParts(builder) {
       }
     }
     Object.values(parts).forEach((solid) => solid.delete());
+  }
+}
+
+async function checkStudioDesigns(builder) {
+  const integral = { hinge_type: "integral" };
+  const defaults = Print.config(integral);
+  assert.strictEqual(defaults.hingeGap, 0.7);
+  assert.strictEqual(defaults.usesPins, false);
+  assert.throws(() => Print.validate(Print.config({ ...integral, pin_clearance: 0 })), /clearance/);
+  assert.throws(() => Print.validate(Print.config({ ...integral, pin_clearance: 1.5 })), /wall/);
+  assert.throws(() => Print.validate(Print.config({ ...integral, ribbon_width: 15 })), /outlets/);
+  assert.throws(() => Print.validate(Print.config({ design: "frame", edge_length: 13 })), /openings/);
+  assert.throws(() => Print.config({ design: "unknown" }), /design/);
+
+  // Every design must remain a single continuous plate under each hinge option.
+  const model = new Model(sample("principal_k9_minimum"));
+  const placements = (ring, cfg) => Print.linkPlacements(
+    ring.displayVertices().map((p) => p.map((v) => v * cfg.edge_length)), ring.binormals);
+  const pose = placements(model, defaults);
+  for (const hinge_type of ["pin", "cone", "integral"]) {
+    const volumes = {};
+    for (const design of Print.DESIGNS) {
+      const cfg = Print.config({ hinge_type, design, torsion_angle: pose[0].alpha });
+      const parts = builder.unit(cfg);
+      try {
+        assert.strictEqual(Boolean(parts.ring), design === "ring");
+        // The two cylinders meeting at a powder outlet must not leave
+        // coincident vertices after conversion to the STL's float32 format.
+        const mesh = Print.meshArrays(parts.plate);
+        const record = new DataView(Print.stl([{ ...mesh,
+          matrix: Print.placementMatrix(pose[0], 1, cfg.zBottomHinge) }]));
+        for (let offset = 84; offset < record.byteLength; offset += 50) {
+          const p = (i) => record.getFloat32(offset + 12 + 4 * i, true);
+          const ax = p(3) - p(0), ay = p(4) - p(1), az = p(5) - p(2);
+          const bx = p(6) - p(0), by = p(7) - p(1), bz = p(8) - p(2);
+          assert(Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx) > 0,
+            `Degenerate STL facet in ${design} with ${hinge_type} hinges`);
+        }
+        const shells = parts.plate.decompose();
+        assert.strictEqual(shells.length, 1, `${design} with ${hinge_type} hinges must be connected`);
+        shells.forEach((piece) => piece.delete());
+        volumes[design] = parts.plate.volume();
+        if (!cfg.inPlace) continue;
+        const matrices = pose.map((p) => Print.placementMatrix(p, 1, cfg.zBottomHinge));
+        const result = await Print.checkAssembly(parts, cfg, matrices);
+        assert(result.ok, `K9 ${design} should clear at its starting pose`);
+        const pair = await Print.checkAssembly(parts, cfg, Print.jointTestMatrices(cfg));
+        assert(pair.ok, "the two-link sample must have a free hinge");
+        close(result.closest.gap, cfg.pin_clearance, 1e-4, "gap through the complete hinge");
+        // A shaft moved away from its socket is not a valid assembly even if no bodies intersect.
+        matrices.at(-1)[12] += 1;
+        await assert.rejects(Print.checkAssembly(parts, cfg, matrices), /misaligned/);
+      } finally {
+        Object.values(parts).forEach((part) => part.delete());
+      }
+    }
+    assert(volumes.frame < volumes.diamond && volumes.diamond < volumes.plate);
+  }
+
+  // A wide K6 intersects itself, including across the closing hinge.
+  const k6 = new Model(sample("classic_k6_right_angle"));
+  const links = placements(k6, defaults);
+  for (const width of [32, 25]) {
+    const cfg = Print.config({ ...integral, ribbon_width: width, torsion_angle: links[0].alpha });
+    const parts = builder.unit(cfg);
+    try {
+      const matrices = links.map((p) => Print.placementMatrix(p, 1, cfg.zBottomHinge));
+      const result = await Print.checkAssembly(parts, cfg, matrices);
+      assert.strictEqual(result.ok, width === 25);
+      if (!result.ok) {
+        assert.strictEqual(result.closest.gap, 0);
+        assert.deepStrictEqual([result.closest.i, result.closest.j], [0, 5]);
+      }
+    } finally {
+      parts.plate.delete();
+    }
   }
 }
 
@@ -292,6 +407,156 @@ function inflate(archive) {
   return entries;
 }
 
+async function checkFdm(builder) {
+  require("./families.js");
+  require("./fdm.js");
+  require("./fdm-pose.js");
+  require("./fdm-trials.js");
+  const Fdm = globalThis.KaleidocycleFdm, Pose = globalThis.KaleidocycleFdmPose;
+  const { criticalCircle } = globalThis.KaleidocycleFamilies;
+  assert.throws(() => Fdm.config(28), /edge length/);
+  assert.throws(() => Fdm.config(32, NaN), /gap/);
+  assert.throws(() => Fdm.inspect({ positions: [0, 0, 1, 0, 1, 1, 1, 0, 1], indices: [0, 1, 2] }),
+    /overhangs/);
+  for (const [n, edge, gap, phase] of [[6, 32, 0.4, 0], [6, 29, 0.55, 0.25],
+    [8, 60, 0.25, 0.5], [10, 32, 0.4, 0.75], [12, 32, 0.4, 0]]) {
+    const cfg = Fdm.config(edge, gap), parts = Fdm.build(builder, cfg);
+    try {
+      const circle = criticalCircle(n, n / 2);
+      const meshes = {};
+      for (const [key, part] of Object.entries(parts)) {
+        const mesh = Print.meshArrays(part);
+        const { base, overhang } = Fdm.inspect(mesh);
+        assert.ok(base > 240 && overhang < 45.01);
+        meshes[key] = mesh;
+      }
+      const plan = Pose.plan(circle, phase + 0.01, cfg, meshes);
+      close(plan.phase, phase, 1e-10, "nearest print phase");
+      close(plan.size[2], 10.8, 1e-5, "FDM height");
+      const check = Fdm.check(parts, plan, gap);
+      assert.ok(check.ok);
+      close(check.gap, gap, 0.002, "actual hinge gap");
+      for (const turn of [0.063, 0.125, 0.25, 0.41, 0.75]) {
+        const model = new Model({ n, hinges: circle.binormals(phase + turn) });
+        const display = { points: model.displayVertices(), binormals: model.binormals };
+        const matrices = Pose.placements(display, cfg, plan.parity, plan.up, 1);
+        assert.ok(Fdm.check(parts, { matrices, parity: plan.parity }, gap).ok);
+      }
+      const trial = globalThis.KaleidocycleFdmTrials.prepare(builder, cfg, parts, plan);
+      assert.equal(trial.placements.length, 4);
+      assert.ok(trial.size[0] < 80 && trial.size[1] < 40);
+      if (n !== 6 || edge !== 32) continue;
+      close(plan.angle, 15, 1e-4, "triangle bed yaw");
+      close(plan.size[0], 74.42, 0.01, "triangle footprint");
+      const bad = plan.matrices.slice();
+      bad[2] = bad[0];
+      assert.ok(!Fdm.check(parts, { ...plan, matrices: bad }, gap).ok);
+      for (const layout of [trial, { meshes, placements: Fdm.placements(plan) }]) {
+        const bytes = await Print.placed3MF({ title: "FDM", ...layout, centre: [90, 90] });
+        const xml = inflate(Buffer.from(bytes))["3D/3dmodel.model"];
+        assert.equal(xml.match(/<mesh>/g).length, 1);
+        assert.equal(xml.match(/<item /g).length, 1);
+        assert.ok(xml.includes("90.000000 90.000000 0"));
+        const triangles = layout.placements.reduce((sum, { key }) => sum + layout.meshes[key].indices.length / 3, 0);
+        assert.equal(xml.match(/<triangle /g).length, triangles);
+      }
+    } finally {
+      Object.values(parts).forEach(part => part.delete());
+    }
+  }
+}
+
+async function checkSpatialFdm(builder) {
+  require("./fdm-search.js");
+  require("./fdm-adaptive.js");
+  require("./fdm-compact.js");
+  require("./fdm-planner.js");
+  const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
+  const Adaptive = globalThis.KaleidocycleAdaptive;
+  const { criticalCircle } = globalThis.KaleidocycleFamilies;
+  const cfg = Fdm.config(56, 0.4);
+  await assert.rejects(Planner.plan(builder, criticalCircle(44, 3), 0.216, cfg, () => {}),
+    /No suitable hinge inclinations/);
+  for (const [n, winding] of [[7, 3], [8, 3], [9, 3], [12, 4]]) {
+    const circle = criticalCircle(n, winding);
+    const result = await Planner.plan(builder, circle, 0, cfg, () => {});
+    const { parts, plan } = result;
+    try {
+      assert.equal(parts.length, n);
+      assert.ok(!circle.rightAngle);
+      assert.ok(Adaptive.engagement(plan.state.candidate, cfg.clearance) > 0.2);
+      assert.ok(plan.size.every(v => v > 0 && v < 256));
+      close(result.gap, 0.4, 0.002, "inclined joint gap");
+      const trial = Planner.trial(result);
+      assert.equal(trial.placements.length, 3);
+      const archive = await Print.placed3MF({ title: "Trial", ...trial });
+      const xml = inflate(Buffer.from(archive))["3D/3dmodel.model"];
+      assert.equal(xml.match(/<triangle /g).length,
+        trial.placements.reduce((sum, { key }) => sum + result.meshes[key].indices.length / 3, 0));
+      // Every link must carry both original axes rigidly through the
+      // motion. In particular the signed seam of odd rings must coincide.
+      const model = new Model({ n, hinges: circle.binormals(0.318) });
+      const display = { points: model.displayVertices(), binormals: model.binormals };
+      const frames = Adaptive.matrices(plan.state, display, 1 / cfg.edge_length);
+      frames.forEach((matrix, i) => {
+        for (const j of [i, i + 1]) {
+          const point = plan.state.p[j];
+          const axis = plan.state.candidate.binormals[j];
+          const p = Print.transformPoint(matrix, point);
+          const b = Print.transformPoint(matrix, point.map((v, k) => v + axis[k] * cfg.edge_length));
+          for (let k = 0; k < 3; ++k) {
+            close(p[k], display.points[j][k], 1e-7, "hinge point");
+            close(b[k] - p[k], display.binormals[j][k], 1e-7, "hinge direction");
+          }
+        }
+      });
+    } finally { parts.forEach(s => s.delete()); }
+  }
+}
+
+async function checkRibbon(builder) {
+  const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
+  const Compact = globalThis.KaleidocycleCompact, Adaptive = globalThis.KaleidocycleAdaptive;
+  const cfg = { ...Fdm.config(34, 0.45), compact: true };
+  // A poorly inclined pin or a tip which can slip free must be rejected
+  // before any mesh is created.
+  assert.equal(Compact.layout({ angles: [45] }, cfg), null);
+  assert.equal(Compact.layout({ angles: [35] }, { ...cfg, clearance: 0.55 }), null);
+  for (const n of [6, 7, 9]) {
+    const circle = globalThis.KaleidocycleFamilies.criticalCircle(n, 3);
+    const result = await Planner.plan(builder, circle, 0, cfg, () => {});
+    const { parts, meshes, plan } = result;
+    try {
+      assert.equal(parts.length, n);
+      assert.ok(parts.every(p => p.status() === "NoError" && p.volume() > 0));
+      const { state } = plan;
+      assert.equal(new Set(state.hinges.map(h => h.steep)).size, 2);
+      assert.ok(plan.size[2] < 36 && Math.max(...plan.size) < (n === 7 ? 80 : 108));
+      const placed = Fdm.placements(plan).map(({ key, matrix }) => ({ ...meshes[key], matrix }));
+      const { lo, hi } = Print.bounds(placed);
+      close(lo[2], 0, 1e-5, "ribbon on bed");
+      close(state.dz, plan.matrices[0][14], 1e-6, "bed preview offset");
+      plan.size.forEach((x, i) => close(hi[i] - lo[i], x, 1e-4, "ribbon bounds"));
+      if (n === 6) {
+        close(plan.size[2], 16.5, 1e-5, "planed first layer");
+        for (const m of placed) close(Print.bounds([m]).lo[2], 0, 1e-5, "upright hinge on bed");
+      } else {
+        assert.ok(placed.some(m => Print.bounds([m]).lo[2] > 1), "no permanent feet");
+      }
+      close(result.gap, cfg.clearance, 0.002, "ribbon gap");
+      const model = new Model({ n, hinges: circle.binormals(0.317) });
+      const matrices = Adaptive.matrices(state, { points: model.displayVertices(), binormals: model.binormals });
+      assert.ok(Fdm.check(parts, { state, matrices }, cfg.clearance).ok);
+      const trial = Planner.trial(result);
+      assert.equal(trial.placements.length, 3);
+      const keys = trial.placements.map(p => p.key);
+      assert.deepEqual(keys, [keys[0], (keys[0] + 1) % n, (keys[0] + 2) % n]);
+      const xml = inflate(Buffer.from(await Print.placed3MF({ title: "Ribbon", ...trial })))["3D/3dmodel.model"];
+      assert.equal(xml.match(/<triangle /g).length, keys.reduce((s, k) => s + meshes[k].indices.length / 3, 0));
+    } finally { parts.forEach(p => p.delete()); }
+  }
+}
+
 async function checkFiles(builder) {
   const cfg = Print.config({ torsion_angle: K7 });
   const plate = builder.unit(cfg).plate;
@@ -355,8 +620,14 @@ async function checkFiles(builder) {
   const wasm = await globalThis.KaleidocycleManifold.load();
   const builder = Print.createBuilder(wasm);
   checkConfig();
+  await checkAssembly3MF(false);
+  await checkAssembly3MF(true);
   checkParts(builder);
+  await checkStudioDesigns(builder);
   await checkFiles(builder);
+  await checkFdm(builder);
+  await checkSpatialFdm(builder);
+  await checkRibbon(builder);
   await checkClearance(builder);
   await checkAdjustableClearance(builder);
   console.log("web/printmodel.js: all print-model checks passed");

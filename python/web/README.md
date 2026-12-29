@@ -8,13 +8,21 @@ coordinates, evolves it with the integrable hierarchy and keeps direct edits on
 the closed-configuration locus.
 
 Studio opens on the minimum-torsion anti-oriented K9 in **Twisted ribbon** view. Both the positive mKdV and negative sine–Gordon flows are available.
-Choose or play a model at the top of the controls. **Motion** contains the
-flow settings, Model lab, shape editing and appearance. In **Analysis**,
-**Overview** shows the current plots and diagnostics. Use the **Analysis**
+**Browse examples** and **Model lab** open two tabs of **Choose model**.
+Select an example to load it, or choose **Customise** beside an exact family
+to adjust its parameters before loading. Switching tabs keeps the search
+results and the preview. **Motion** opens with **Interactive geometry**,
+followed by model information and appearance. The 3D viewport keeps the
+playback controls, flow selector and speed slider available across tabs. In **Analysis**,
+**Overview** shows the current plots and diagnostics. Point at a bar in
+**Curvature**, tap it, or focus the chart and use the arrow keys to highlight
+the corresponding vertex and compare its current curvature with the start.
+Use the **Analysis**
 button at the lower left of the viewport to keep **Motion** controls in the
 sidebar while you work. The sidebar **Analysis** tab opens the same tools
-with the same settings. Choose a tool with **Analysis view**, or turn on
-**Theory notes** for its mathematical background.
+with the same settings. Choose one of seven tools in the sidebar or use the
+**Analysis view** menu in the dock and on smaller screens. Turn on
+**Theory notes** for the mathematical background.
 **3D print** contains the fabrication settings and exports. Changing tabs keeps the current model and playback position.
 
 The interface uses British English throughout.
@@ -36,6 +44,13 @@ Serving the repository root over HTTP is recommended while developing: in that
 mode the studio reads each built-in directly from `data/kaleidocycles/`.
 
 ## Integrable motion
+
+The three playback icons reverse direction, run or pause, and take a single
+step. Reversing changes the direction of time and leaves the selected flow
+unchanged. The play and step arrows point in the selected direction.
+Press the speed readout to return to 1×. Hover over, focus or tap the
+information icon for details of the selected flow. It turns amber to flag
+a playback speed limit or a rounding warning.
 
 The state variable is the Cayley curvature
 
@@ -81,7 +96,7 @@ slowly: a ring with `|kappa|` up to 86 is then followed in a fortieth of the
 steps that a bound on `kappa` itself would need.
 
 The fields `X(j)` come from a recurrence whose rounding error grows like
-`2^j`. From order 8 the line under the flow controls gives this error as a
+`2^j`. From order 8 the flow tooltip reports this error as a
 fraction of the field, estimated as `2^(j−1) ε max|kappa| / max|X(j)|`, and
 advises a lower order once it dominates. The recurrence of the negative fields
 `X(−r)` amplifies rounding errors by a factor of order `(N / pi)²` with each
@@ -109,7 +124,7 @@ configurations and is of order one for generic rings.
 On a torsion-critical ring every flow of either hierarchy is a constant
 multiple of the first: `X(j) = beta[j] X(1)`, with
 `sum beta[j] t^(j−1) = (1 − 2 lambda t + (lambda² + 4 (J − 1)) t²)^(−1/2)`, and
-the sine–Gordon field is another multiple. The line under the flow controls
+the sine–Gordon field is another multiple. The flow tooltip
 then gives the constant for the selected flow, so a higher flow is seen to be
 the same motion along the phase circle at another, possibly negative, speed.
 
@@ -119,8 +134,7 @@ flow moves the phase at a constant rate, and for `X(j)` and `X(−1)` this rate
 is the closed-form constant times the rate of `X(1)`: the ring is moved along
 its circle by that amount, exactly, at every order up to `N`. A flow much
 faster than `X(1)` is shown at no more than two turns of the phase per second;
-the flow time then advances more slowly, and the line under the flow controls
-says so. A higher negative flow `X(−r)` has no closed-form constant here: its
+the flow time then advances more slowly, as shown in the flow tooltip. A higher negative flow `X(−r)` has no closed-form constant here: its
 rate is read from the computed field while that field is tangent to the
 circle, and otherwise the flow is integrated and returned to the circle after
 every step.
@@ -132,8 +146,19 @@ seen on the circles with `j = 1`. These are numerical observations.
 
 ## Model lab: exact families
 
-The Model lab builds exact configurations in the browser (`families.js`), with
-no optimisation:
+Open **Model lab** from the controls or the example library. Changing the
+parameters updates a centre-line preview. Adjust `N`, `m` and `j` with the
+integer sliders, the arrow keys or the − and + buttons. Each change updates
+the available ranges. A single valid value is marked **fixed**.
+For the principal family choose at least seven hinges and set `m = 3`.
+This fixes `j = 1`. **Generate model** loads
+the previewed ring. Escape closes the chooser without loading it.
+
+**Customise** starts from the selected example’s family, including the saved
+phase for a critical circle. Selecting the example itself loads the saved
+model and its comments. Generating a model creates a new configuration.
+
+The Model lab builds two exact families in the browser (`families.js`).
 
 - **Critical circle.** The circle `Γ(m, j)` of the Jacobi elliptic family
   `kappa[n] = A cn(omega + n delta; k)` with `delta = 2 K(k) m / N`, for a
@@ -286,6 +311,8 @@ Choose a tool from **Analysis view** to work with the current model. All views r
 - **Closing Θ(k)** uses the current model’s elliptic branch by default and
   highlights its closing index. Select **Branch → Model lab preview** to plot
   another branch, including when the model has no identified elliptic branch.
+  Adjust `N`, `m` and `j` beside the plot. These are the same controls as in
+  Model lab, so you can open it and generate the branch you just inspected.
 - **Spectrum**: the closing defect `D(nu) = 3 − tr(F[N](nu) H)` of the chain
   with the current curvatures and trial torsion angle `nu`, where
   `H = diag(1, sigma, sigma)`. A closed ring is a zero of order at least four
@@ -296,9 +323,10 @@ Choose a tool from **Analysis view** to work with the current model. All views r
 
 ## Mirror duality and display tools
 
-**Mirror** (key `M`) applies `B[n] ↦ (−1)^n B[n]`: `mu ↦ pi − mu`,
+**Motion → Interactive geometry → Mirror** (key `M`) applies `B[n] ↦ (−1)^n B[n]`: `mu ↦ pi − mu`,
 `sigma ↦ (−1)^N sigma` and `SL ↦ N/2 − SL`. The torsion Hessian inertia swaps its
-first two entries.
+first two entries. To see a mirrored torus knot or example, load it and
+press **Mirror**. Existing links to mirrored models still work.
 
 Use the selector beneath **Kaleidocycle Studio** to switch between **Tetrahedra**,
 **Twisted ribbon** and **Printable links**. Each ribbon link has constant width
@@ -320,34 +348,170 @@ spin. This only affects the display; exported JSON is unchanged.
 The view tools reset the camera (`V`), toggle turntable rotation (`A`), save a
 PNG, record a WebM/MP4 clip of the canvas, copy a link, and list the keyboard
 shortcuts (`?`). `Space` runs or pauses the flow, `.` takes a single step, `B`
-reverses it, `[`/`]` select the previous or next flow `X(j)`, `R` resets the shape, and
+reverses it, `[`/`]` select the previous or next flow `X(j)`, `R` returns to the start pose, and
 `P` switches between the printable links and the last geometric view.
 
 ## 3D-printable links
 
-The **3D print** card builds the twisted-plate links of
-`src/kaleidocycle/cad.py` in the browser and previews the assembled ring
-(**Show printable links**, `P`). The links follow the flow, phase slider
-and vertex edits. Changing the torsion rebuilds them. All N links share
-the current torsion angle `mu`, ribbon width, edge length, plate thickness
-(2.4 mm by default) and hinge type. A captive ring can be printed in place.
+Opening **3D print** previews **Printable links**. Use the view selector or
+`P` to switch back. Selecting a design or assembly method also opens the
+preview. All links share the current torsion and dimensions in millimetres.
+The preview follows the model during edits and playback.
 
-**Clearances & gaps (mm)** sets the dimensions used by the preview and the
-STL and 3MF exports. The fields follow the selected hinge type and ring option.
+For general rings choose **Parts / SLS**. Select a **Link design**
+independently of the assembly method. For an already connected FDM
+prototype see [FDM · print in place](#fdm--print-in-place).
+
+| Design | Geometry |
+| --- | --- |
+| Solid plate | A continuous twisted plate |
+| Open frame | A large opening with four rails |
+| Diamonds | Three tapered openings with webs between them |
+| Captive ring | A loose ring held in two slots on each plate |
+
+The last option adds an ornament to each link. To print all the hinges
+already connected, select **Assembly → Print in place** with any design.
+
+### Separate parts
+
+**Pins** and **Snap-in** use the hinges from
+[`cad.py`](../src/kaleidocycle/cad.py). **Parts on plate · 3MF** lays out the
+links and any pins around the centre of a 256 mm bed. **Link · STL** exports
+one link in its printing orientation. **Assembly · STL** shows the assembled
+pose for reference. Check bridges and supports in your slicer, especially
+above the openings. STEP export requires the Python package.
+
+**Clearances & gaps (mm)** applies to the preview and both file formats.
+**Defaults** restores dimensions and gaps while preserving the design and
+assembly method.
 
 | Studio setting | Where the space is measured | Default (mm) | Python CAD setting |
 | --- | --- | --- | --- |
 | Knuckle gap | Along the hinge axis, between adjacent knuckles | Leave blank for 0.4 with pins or 0.2 with cones | `hinge_gap` |
 | Plate-edge gap | Between the hinge barrel and the mating plate edge | 0.4 | `gap` |
-| Pin hold clearance | From a pin corner to the bore that holds it | 0.09 | `pin_fit_clearance` |
-| Pin turn clearance | From a pin corner to the bore that turns around it | 0.3 | `pin_clearance` |
-| Snap gap | On the inner side of the cone socket, allowing the knuckle to flex during assembly | 2.25 | `snap_gap` |
-| Ring gap | Around the captive ring inside the plate slits | 0.5 | `ring_gap` |
+| Pin hold | From a pin corner to the bore that holds it | 0.09 | `pin_fit_clearance` |
+| Pin turn | From a pin corner to the bore that turns around it | 0.3 | `pin_clearance` |
+| Snap gap | Behind the socket so the knuckle can flex during assembly | 2.25 | `snap_gap` |
+| Ring gap | Around the captive ring inside the plate slots | 0.5 | `ring_gap` |
 
-**Print plate** saves a vendor-neutral 3MF with all N links and their pins
-laid out around the centre of a 256 mm bed, **Link STL** one link in its
-printing orientation, and **Assembly** the assembled ring in its current pose
-as STL. STEP files need the Python package.
+### FDM · print in place
+
+Select **3D print → FDM · print in place** to export a ring with its
+hinges already connected. **K6**, **K7**, **K8**, **K9**, **K10** and
+**K12** load the principal circles Γ(3, 1). For other N, windings and
+closing indices use **Model lab**. Both designs preserve the signed
+hinge axes and their spacing at the selected scale.
+
+**Ribbon** (default) follows the centreline with a 2.7 mm thick twisted
+strip. The width tapers from 16.6 mm at each end to 13.9 mm in the middle.
+Short barrels take the place of the feet and arches. The default edge is
+34 mm and the joint gap is 0.45 mm. The K7 occupies 78.6 × 78.6 × 34.9 mm
+and the K9 occupies 106.2 × 106.0 × 29.9 mm before adding supports.
+The planner uses opposed conical pivots up to 35° from horizontal and
+a flared spindle in a double-tapered sleeve from 55° upwards. It rejects
+directions with insufficient engagement. On flat builds with upright
+spindles the bottom 0.3 mm is trimmed to seat the ribbon ends on the bed.
+
+- Add removable supports in the slicer. The 3MF contains geometry only.
+  Expand **Snug supports** to see the settings. In Bambu Studio start
+  from **0.20 mm Standard**, A1, 0.4 mm nozzle, PLA Basic and 15% infill.
+- Enable **Normal (auto)** supports with **Snug** style and **On build
+  plate only**. Set **Support/object XY distance** and **First layer gap**
+  to 0.55 mm and **Top interface spacing** to 0.25 mm. Disable
+  **Independent support layer height**. The test used a 30° threshold,
+  0.20 mm top and bottom Z distances, two top interface layers and auto brim.
+  Use three wall loops on the K6 ring and its sample. On the full K10
+  preset increase the top interface spacing to 0.30 mm. Check the exposed
+  chamfers for traces of support before moving the hinges.
+- Check that each link starts on the bed or above support, that the
+  mating faces remain clear and that the supports can be reached from
+  outside. Keep the assembly together at 100% in its exported orientation.
+  The browser checks the model. It cannot inspect the slicer's supports.
+
+**Support-free** uses integral feet and a rising arch on each spatial
+link. Start at 56 mm and 0.40 mm clearance. Disable supports and brims.
+
+- For an elevation α ≤ 33° the fork has two inward cones of half-angle
+  at least α + 45°. For α ≥ 57° a flared spindle runs in an hourglass
+  bore with taper half-angle below α − 45°. The pin and post widen
+  towards one another above the sleeve. The planner checks bed contact,
+  downward slopes and overlap of each new cross-section island with the
+  preceding layer at 0.20 mm.
+- For right-angle circles Γ(N/2, 1), including the classic K6, the nearest
+  of the four flat phases (0, ¼, ½, ¾ turns) puts all links on the bed.
+  This option uses a 32 mm default edge and alternating vertical and
+  horizontal hinges. For a flat K8 select N = 8, winding 4 and closing
+  index 1 in Model lab.
+
+**Position and motion.** The spatial planner samples phases and build
+directions on both faces, favouring a low ring and axes away from 45°.
+It may swap the pin and socket at individual joints. It tests adjacent
+links at both extreme bends and all pairs of meshes at 24 phases
+including the print pose. Each link moves rigidly during playback.
+The bounded search may miss solutions. No ring is exported if the search
+fails. Knots, edited poses off a critical circle and some large rings
+are outside this workflow.
+
+**Bed view** pauses at the chosen phase and aligns the viewport with the
+build plane. The top view shows the orientation for **Assembled ring · 3MF**
+and **Ring · STL**, even during playback. **Recalculate** includes the
+current phase in a new search. Set **Bed side** to the usable width in mm,
+allowing for margins, supports and any brim. Use the shorter side for a
+rectangular bed. Check build height and exclusion zones in the slicer.
+
+**Trying a print**
+
+1. Export **Test joints · 3MF** first. This gives three adjacent links in
+   their build orientation, or two short samples for flat Support-free
+   assemblies. Use the same material and settings as for the complete ring.
+2. Let the parts cool and remove all external support. Check that each
+   hinge turns freely and stays captive. If fused, check first-layer spread
+   before increasing the gap in steps of 0.05 mm. If a cone disengages,
+   reduce the gap.
+3. Print the assembly. Gently free each joint individually before attempting
+   the first full turn. Sampling the ideal motion cannot certify continuous
+   clearance, strength, fit or the effect of play in a physical mechanism.
+
+The six principal Ribbon presets and their three-link samples were sliced
+on the A1 profile above. The Support-free spatial K7, K8, K9, K10, K12
+and K12 with winding 4 were sliced with supports off. Both designs remain
+prototypes. No physical print or support removal has been tested.
+See Prusa's guidance on [overhangs and short bridges](https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135?product=prusaslicer)
+and [first-layer expansion](https://help.prusa3d.com/article/elephant-foot-compensation_114487?product=mk3).
+
+### SLS · print in place
+
+This experimental Studio design targets SLS powder beds. Each link has a
+4 mm round axle joined to its lower knuckles. The upper sleeves of its
+neighbour surround this axle and are retained at both ends. Radial holes
+give access for powder removal. The symmetric hinge works at the reversed
+closing axis of an anti-oriented model.
+
+- **Joint clearance** sets both radial and axial spacing. The starting value
+  is 0.7 mm. The plate-edge gap is 0.25 mm larger, and the optional ring gap
+  is 0.3 mm larger. These dimensions are starting points for trials. The
+  [Formlabs Fuse design guide](https://formlabs.com/white-papers/fuse-series-sls-design-guide/)
+  gives 0.6 mm for integrated features over 20 mm². Consult the print provider
+  about tolerances, accessible powder removal and build volume.
+- **Joint test · 3MF** makes a straight pair of links with the selected hinge
+  and dimensions. Print this first to test the fit. No physical print has
+  been verified. The general spatial assembly assumes a powder bed and
+  may require inaccessible supports on an FDM printer.
+- **Assembled ring · 3MF** keeps the whole ring in one build item, with
+  separate solids positioned in the current pose. **Assembly · STL** exports
+  the same placement with the lowest point at bed height. Preserve the
+  relative placement and scale during slicing.
+- Both formats check the hinge alignment and the gaps between all link pairs,
+  including the closing hinge and the axle surfaces, in the export pose.
+  Insufficient clearance stops the export and highlights the closest pair.
+  Try reducing width, increasing edge length or changing phase. A width of
+  25 mm and edge length of 29 mm pass the pose check for the classic K6
+  sample. The minimum-torsion K9 passes at 43 mm and 29 mm.
+- These tests concern geometry. They cannot establish actual fit, friction,
+  load capacity or complete removal of powder. The captive ornament is
+  checked at its modelled position only.
+
+### Motion clearance
 
 Set **Minimum clearance (mm)** to the distance below which **Check contacts**
 flags a pair of links (default 0.4 mm). The check traces the selected flow from the current pose
@@ -362,20 +526,27 @@ links in the viewport. The two highlighted links are numbered, and the
 viewport shows their gap in millimetres alongside the required clearance.
 After moving the ring, choose **Closest pose** to inspect the pair again.
 A passing check leaves the ring at its current pose.
-The fit of the hinge itself is checked by the Python package.
+This sampled motion check excludes the immediate hinge region. For
+**Print in place**, the additional checks above apply to the export pose.
 
 The geometry engine, manifold-3d (Apache-2.0), loads on first use from
 `vendor/manifold-classic.js`. That file is the npm package's `manifold.js` and
 `manifold.wasm`, repackaged by `python scripts/vendor_manifold.py` as a classic
 script with the WebAssembly embedded, so the card also works from `file://`.
-The links agree with the build123d models to 0.2 % in volume and 0.02 mm in
+The original solid pin, cone and captive-ring test links agree with the
+build123d models to 0.2 % in volume and 0.02 mm in
 bounding box, and the contact check reproduces the Python results
 (`node test_print.js`).
 
 ## Interactive initial geometry
 
-The geometry editor operates on curvature coordinates rather than moving mesh
-vertices independently.
+At the top of **Motion**, **Interactive geometry** groups vertex dragging,
+torsion, phase, **Mirror** and the start pose controls. **Drag vertices**
+shows the white handles. It starts off on touch screens so you can orbit
+the ring without moving a vertex. The phase slider appears for identified critical
+circles. It reads **Off circle** if an edit takes the pose off the circle.
+
+The geometry editor operates on curvature coordinates.
 
 ### Pulling a vertex
 
@@ -392,19 +563,30 @@ The selected point follows the pointer only as far as the local configuration
 space permits. The rest of the ring moves coherently and constant torsion is
 preserved by reconstruction. At a torsion extremum the closure equations are
 degenerate and the projection converges only linearly, so it is completed when
-the pointer is released; the status beside **Interactive geometry** then says
-whether the constraints were restored.
+the pointer is released. A message in the 3D viewport then reports whether
+the constraints were restored.
 
 ### Changing torsion
 
-The torsion-angle slider changes `mu` by continuation. Each small change in
+On an anti-oriented K6, the slider is disabled because closure fixes
+`mu = pi/2`. For other models, the torsion-angle slider changes `mu` by continuation. Each small change in
 `mu` is followed by a least-norm curvature correction. If the requested value
 leaves the current local branch, the previous valid configuration is restored
 and the interface reports that the limit was reached. The slider covers half a
 radian on either side of the ring's torsion, stays at least 0.08 rad from 0 and
 π, and re-centres when it is released.
 
-After editing, **Use as initial** makes the current shape the reset state.
+### Start pose
+
+**Return to start** pauses playback and restores the pose at `t = 0`.
+Initially this is the loaded model. **Set start here** pauses playback,
+uses the current pose as the new start and sets the flow clock to zero.
+**Undo** restores the previous start point and elapsed time while leaving
+the displayed shape in place. A link that specifies a phase starts at that
+phase. Choose **Reload** in the library to restore the saved example.
+
+### Exporting a pose
+
 **Export JSON** writes the constrained configuration in the package's usual
 `hinges`, `tangents` and `curve` format. A pose reached by a flow away from a
 critical circle is saved as `<name>_flow` with `flowed_from` and `flow_times`
@@ -535,7 +717,7 @@ python scripts/build_web_samples.py
 - `studio-format.js` — vector helpers and number formats shared by the Studio
   and the labs (`window.KaleidocycleFormat`).
 - `optimizer-ui.js` — optimisation controls and objective history.
-- `example-library.js` — topic and family navigation, catalogue search and centre-line previews.
+- `example-library.js` — the model chooser, catalogue search and centre-line previews.
 - `sim.js` — server-independent curvature model, constraints, flows,
   criticality diagnostics and display alignment; it can also be loaded by Node
   for mathematical tests.
@@ -551,6 +733,13 @@ python scripts/build_web_samples.py
 - `printmodel.js` — printable twisted-plate links, pins and captive rings (the
   geometry of `cad.py` on manifold-3d), link placement along the ring,
   contact check, and STL and 3MF writers.
+- `fdm.js`, `fdm-pose.js`, `fdm-trials.js` — flat hinges, test joints,
+  footprint, mesh and layer checks.
+- `fdm-search.js`, `fdm-adaptive.js`, `fdm-compact.js`, `fdm-planner.js`,
+  `studio-fdm.js` — spatial directions, inclined hinges, twisted ribbons,
+  fit and motion tests, and the FDM panel. Run `node test_fdm_pose.js`
+  and `node test_fdm_search.js` for
+  placement checks and `node test_print.js` for actual assembly geometry.
 - `test_sim.js` — Node checks of both scripts against the Python package
   (`node test_sim.js`).
 - `test_stationary.js` — Node checks of the closing angle, the list of
