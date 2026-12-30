@@ -29,12 +29,62 @@ dev = [
 ]
 
 [tool.setuptools]
+include-package-data = false
 packages = ["kaleidocycle", "kaleidocycle.data", "kaleidocycle.web"]
 package-dir = {"" = "src", "kaleidocycle.data" = "data", "kaleidocycle.web" = "web"}
 
 [tool.setuptools.package-data]
 "kaleidocycle.data" = ["kaleidocycles/*.json", "counterexamples/*.json"]
-"kaleidocycle.web" = ["index.html", "studio.css", "studio-*.css", "studio-*.js", "fdm*.js", "*-lab.js", "configuration-*.js", "example-library.js", "families.js", "optimizer-ui.js", "printmodel.js", "sample-fallback.js", "sim.js", "stationary.js", "vendor/*.js", "vendor/*.txt"]
+"kaleidocycle.web" = [
+    "axial-lab.js",
+    "census-lab.js",
+    "configuration-chart.js",
+    "configuration-orbits.js",
+    "configuration-overlay.js",
+    "continuum-lab.js",
+    "example-library.js",
+    "families.js",
+    "fdm-adaptive.js",
+    "fdm-compact.js",
+    "fdm-planner.js",
+    "fdm-pose.js",
+    "fdm-search.js",
+    "fdm-trials.js",
+    "fdm.js",
+    "fibre-lab.js",
+    "hessian-lab.js",
+    "index.html",
+    "optimizer-ui.js",
+    "printmodel.js",
+    "sample-fallback.js",
+    "sim.js",
+    "stationary.js",
+    "studio-analysis.js",
+    "studio-compare.js",
+    "studio-fdm.js",
+    "studio-flow.js",
+    "studio-format.js",
+    "studio-guides.css",
+    "studio-guides.js",
+    "studio-history.js",
+    "studio-io.js",
+    "studio-main.js",
+    "studio-permalink.js",
+    "studio-print.js",
+    "studio-scene.js",
+    "studio-session.js",
+    "studio-sources.js",
+    "studio-trace.js",
+    "studio-vectors.js",
+    "studio.css",
+    "vendor/katex-auto-render.min.js",
+    "vendor/katex.LICENSE.txt",
+    "vendor/katex.min.js",
+    "vendor/manifold-classic.js",
+    "vendor/manifold.LICENSE.txt",
+    "vendor/three.LICENSE.txt",
+    "vendor/three.min.js",
+]
 
 [tool.ruff]
 line-length = 88

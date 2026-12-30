@@ -7,7 +7,7 @@
 MATLAB code to Python and implements the constructions of the accompanying
 papers: numerical search, explicit theta-function and elliptic solutions,
 integrable deformations, rigidity analysis, 3D-printable CAD models and the
-browser-based [Kaleidocycle Studio](web/README.md).
+browser-based [Kaleidocycle Studio](#kaleidocycle-studio).
 
 A kaleidocycle with `N` hinges is stored as its binormals `B[0], ..., B[N]`,
 the unit hinge directions in `R^3`, an array of shape `(N + 1, 3)`. Adjacent
@@ -24,6 +24,7 @@ and critical circles `Gamma_{m,j}`.
 - [Quick start](#quick-start)
 - [Notebooks](#notebooks)
 - [Kaleidocycle Studio](#kaleidocycle-studio)
+  - [3D print](#3d-print)
 - [Shared samples](#shared-samples)
 - [Package layout](#package-layout)
 - [The `Kaleidocycle` class](#the-kaleidocycle-class)
@@ -127,8 +128,9 @@ Select a vertex in 3D, **Curvature** or **Phase plane**. **Pin A** keeps
 a comparison pose and **Trace** lets you revisit sampled configurations,
 compare flows and save CSV. Use `F` to present and ⇩ to save figures or
 record clips. **Share** (⧉) distinguishes a model link, a Python-compatible
-pose and a Studio scene. See the [user guide](web/README.md) and
-[implementation record](web/ROADMAP.md).
+pose and a Studio scene. If the link would open the original model after
+an edit, use **Save current pose** to keep the edited shape. **Save scene**
+also keeps the start pose, camera and analysis view. Save traces separately.
 
 Open **Configuration space** in the 3D viewport to follow the current pose
 during **Run flow**. Click the diagram to pause at a chosen configuration
@@ -136,7 +138,8 @@ with the same torsion, or focus the diagram and move with the arrow keys.
 **Mobility** shows the degrees of freedom at fixed torsion and **Flow directions**
 counts the independent directions of X(1) and X(2) at that pose. Open the
 two-component K7 or the near-minimum K8 torus from **Browse examples**.
-[Guide to the diagrams](web/README.md#configuration-spaces-and-elliptic-branches)
+The K7 diagram shows a circle for each component. On the K8 torus,
+opposite sides of the diagram meet.
 
 **Flow X(j)** chooses the flow by its index, as in the Python package: the
 mKdV hierarchy `X(1), …, X(N)` and, on anti-oriented rings such as
@@ -165,6 +168,8 @@ torsion-critical circles and loads any of them with a click, and
 critical ring. **Theory notes**
 reveals the mathematical background.
 
+### 3D print
+
 **3D print** works with the model currently displayed in Studio. **Browse
 examples → 3D print** offers nine builds sliced for a Bambu Lab P2S,
 including K20 and K24 outside the principal family.
@@ -187,8 +192,10 @@ arches for spatial rings. **Optimise phase** searches the active critical
 circle and checks the gaps through a sampled cycle. Clear it to keep the
 current shape. General and edited models use the current pose and check
 clearance in that pose alone. Start with **Test joints · 3MF**.
-See the [slicer settings](web/README.md#fdm--print-in-place). The FDM designs
-are prototypes. They have been sliced but have yet to be printed.
+Expand the support settings under **Link design** for slicer guidance
+specific to the model. The 3MF stores geometry and placement. Choose the
+printer and configure supports in the slicer. The FDM designs are prototypes.
+They have been sliced but have yet to be printed.
 
 The same selector offers **SLS** for powder-bed assemblies and **Pins**
 or **Snap-in** for separate parts. Large sets can be exported one numbered
@@ -196,9 +203,11 @@ plate at a time. These three options share the solid, open-frame, diamond
 and captive-ring link designs. In SLS mode, **Joint test · 3MF** exports two
 linked parts for a physical trial. The complete assembly is checked for
 clearance in the export pose. Use **Check contacts** separately to sample
-the motion. See the [Studio print guide](web/README.md#3d-printable-links)
-for the process assumptions and limitations. When it is
-served over HTTP, the built-in menu reads the same canonical JSON files in
+the motion.
+
+### Running Studio from source
+
+When served over HTTP, the built-in menu reads the same canonical JSON files in
 `data/kaleidocycles/` that notebooks load through `load_sample()`.
 
 To run it locally:
@@ -209,8 +218,7 @@ python -m http.server 8000   # from this directory
 
 then open <http://localhost:8000/web/>. Directly opening `web/index.html` also
 works, using a generated static fallback because browsers do not permit a
-`file://` page to fetch neighbouring JSON files. See
-[`web/README.md`](web/README.md) for the mathematics and the controls.
+`file://` page to fetch neighbouring JSON files.
 
 Select **Self-crossing K12 · first mKdV flow** in the studio's built-in menu
 for the pre-contact counterexample (`counterexample_k12_self_crossing`). Its
@@ -547,7 +555,7 @@ The preview and STL/3MF exports use these dimensions. **Warn below (mm)**
 sets the distance flagged by **Check contacts** (default 0.4 mm). When a pair
 falls below this limit, the viewport shows the closest measured pose, labels
 the two links and displays their gap in millimetres. STEP export
-uses the Python package. [Studio print guide](web/README.md#3d-printable-links)
+uses the Python package. See [3D print](#3d-print) for the Studio workflow.
 
 ```python
 from kaleidocycle import (
@@ -663,8 +671,8 @@ printed position.
 - [Repository overview](../README.md): background, papers, patent and the
   physical models.
 - [API reference](api.md): the integrable-deformation API.
-- [Kaleidocycle Studio](web/README.md): the browser studio, its mathematics
-  and controls.
+- [Kaleidocycle Studio](#kaleidocycle-studio) covers the browser controls,
+  analysis tools and print settings.
 - [Self-crossing certificate](data/counterexamples/README.md): the data format
   of the certified K12 self-crossing.
 

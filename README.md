@@ -44,8 +44,8 @@ change the torsion angle.
 - [Python toolkit](python/README.md) ([日本語](python/README.ja.md)) —
   installation, notebooks, exact constructions, integrable deformations,
   rigidity analysis and CAD export
-- [Kaleidocycle Studio](python/web/README.md) — the browser studio: integrable
-  flows, constrained editing, Model lab and analysis plots
+- [Kaleidocycle Studio](python/README.md#kaleidocycle-studio) — integrable
+  flows, constrained editing, Model lab, analysis plots and 3D printing
 - [Python API reference](python/api.md) — the integrable-deformation API and
   the inventory of legacy routines
 - [3D-printable models](3d_model/README.md) and

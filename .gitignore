@@ -12,6 +12,8 @@ node_modules/
 
 # Build output
 build/
+*.egg-info/
+/_site/
 
 # Logs
 logs
@@ -36,13 +38,13 @@ lerna-debug.log*
 *.njsproj
 *.sln
 *.sw?
-# CAD exports written by python/notebooks/CADModelGeneration.ipynb
-python/notebooks/output/*.stl
-python/notebooks/output/*.step
-python/notebooks/output/*.3mf
+# Keep the tracked example data, ignore new notebook output
+/python/notebooks/output/
 
 # Local research notes, agent config, and OS metadata
 /research/
+/python/web/*.md
+.antigravitycli/
 .claude/
 /.codex/
 /.serena/

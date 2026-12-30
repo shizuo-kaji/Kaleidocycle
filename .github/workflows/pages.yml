@@ -5,6 +5,9 @@ on:
     branches: [master]
     paths:
       - ".github/workflows/pages.yml"
+      - "LICENSE"
+      - "python/scripts/build_studio.py"
+      - "python/pyproject.toml"
       - "python/web/**"
       - "python/data/kaleidocycles/**"
   workflow_dispatch:
@@ -26,11 +29,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Prepare static site
-        run: |
-          mkdir -p _site/data
-          cp -R python/web/. _site/
-          cp -R python/data/kaleidocycles _site/data/kaleidocycles
-          touch _site/.nojekyll
+        run: python3 python/scripts/build_studio.py --site _site
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

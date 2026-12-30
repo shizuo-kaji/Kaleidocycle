@@ -41,7 +41,7 @@
 ## ドキュメント
 - [Python ツールキット](python/README.ja.md)（[English](python/README.md)） —
   インストール，ノートブック，厳密解の構成，可積分変形，剛性解析，CAD 出力
-- [Kaleidocycle Studio](python/web/README.md)（英語） — ブラウザ版スタジオ：可積分フロー，拘束付き編集，Model lab，解析グラフ
+- [Kaleidocycle Studio](python/README.ja.md#kaleidocycle-studio) — 可積分フロー，拘束付き編集，Model lab，解析グラフ，3D プリント
 - [Python API リファレンス](python/api.md)（英語） — 可積分変形の API と，旧コードのルーチン一覧
 - [3Dプリンタ用のモデル](3d_model/README.ja.md)，[折り紙の展開図と折り方](paper_model/README.ja.md)
 

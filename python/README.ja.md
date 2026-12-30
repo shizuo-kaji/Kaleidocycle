@@ -5,7 +5,7 @@
 `kaleidocycle` は [Kaleidocycle リポジトリ](../README.ja.md) の Python
 パッケージです．Maple，Mathematica，MATLAB のコードを Python に移植し，関連論文の構成を実装しています．
 数値探索，テータ関数・楕円関数による厳密解，可積分変形，剛性解析，3D プリント用の CAD モデル，
-ブラウザで動く [Kaleidocycle Studio](web/README.md)（英語）を含みます．
+ブラウザで動く [Kaleidocycle Studio](#kaleidocycle-studio) を含みます．
 
 N 個のヒンジを持つカライドサイクルは，従法線（binormal）`B[0], ..., B[N]`，
 すなわち `R^3` の単位ヒンジベクトルを並べた形 `(N + 1, 3)` の配列で表します．
@@ -21,6 +21,7 @@ N 個のヒンジを持つカライドサイクルは，従法線（binormal）`
 - [クイックスタート](#クイックスタート)
 - [ノートブック](#ノートブック)
 - [Kaleidocycle Studio](#kaleidocycle-studio)
+  - [3D print](#3d-print)
 - [共有サンプル](#共有サンプル)
 - [パッケージ構成](#パッケージ構成)
 - [`Kaleidocycle` クラス](#kaleidocycle-クラス)
@@ -133,7 +134,7 @@ Kaleidocycle.sample("classic_k6_right_angle").save("classic_k6.json")
 
 `F` で発表表示に切り替え，⇩ で解析図や Trace を添えた PNG や動画を書き出せます．
 **Share**（⧉）では模型へのリンク，Python で読める姿勢 JSON，カメラや解析画面も含むシーン JSON を選べます．
-[操作ガイド](web/README.md) と [実装記録](web/ROADMAP.md) に，各機能の範囲と検証方法をまとめています．
+リンクを開くと編集前の模型に戻る場合は，**Save current pose** で編集後の姿勢を保存してください．Trace の記録はシーンに含まれないため，別途 CSV で保存します．
 
 **Flow X(j)** では，Python パッケージと同じく添字でフローを選びます．mKdV 階層 `X(1), …, X(N)` と，
 `generic_k8_nonoriented` のような anti-oriented なリングでは負の階層 `X(−1), …, X(−N)` を選べます．
@@ -168,6 +169,9 @@ E₁ は **Bending at fixed μ** と **Bending with variable μ** を選べま�
 [`web/`](web/) には，可積分階層によるアニメーションと，閉じた定捩率カライドサイクルの拘束付き編集のための
 three.js スタジオがあります．Model lab では楕円関数の臨界円，直角円，トーラス結び目のリングを
 ブラウザ上で厳密に構成できます．**Analysis → Overview** の **Closing Θ(k)** は，初めに現在の模型の楕円枝を表示します．別の枝を調べるときや楕円枝が特定できない模型では，**Branch → Model lab preview** を選べます．グラフの上で `N, m, j` を変えると，Model lab にも反映されます．**Spectrum** は閉じ欠損 `D(ν)` を試行捩率角 `ν` の関数として描きます．閉じたリングは `ν = μ` での4位以上の零点にあたり，どの流もこの曲線全体を保つので，再生中は初期配置の曲線と重なったままです．
+
+### 3D print
+
 **3D print** は Studio に表示中のモデルを使います．Model lab で選んだ任意のリンク数・巻き数・閉条件のモデルや，読み込んだファイル，編集した形も試せます．ビューの選択欄または `P` で表示を切り替えられます．
 画面上部で造形方法を一度だけ選びます．組み上げて印刷する **Print in place** には **FDM** と **SLS**，印刷後に組み立てる **Separate parts** には **Pins** と **Snap-in** があります．下線のある欄にマウスを合わせるか，タップすると調整方法が表示されます．
 
@@ -177,7 +181,7 @@ three.js スタジオがあります．Model lab では楕円関数の臨界円�
 
 **Browse examples → 3D print** は P2S でスライスを確認した 9 例です．主円 Γ(3, 1) の K6・K7・K8・K9・K10・K12 に加え，K20 の Γ(4, 1)・Γ(5, 2) と K24 の Γ(6, 1) を収録しました．選ぶとモデルと造形寸法が読み込まれます．表示値は本体外寸とサポート込みの推定重量です．**Customise** から Model lab でパラメータを変更できます．
 
-- **Ribbon** は，元の中心線に沿う厚さ 2.7 mm のねじれ帯と短いヒンジで構成します．脚やアーチはありません．初期辺長は 34 mm（印刷例の K24 は 29 mm），関節の隙間は 0.40 mm です．通常はビルドプレートからの Snug サポートを使い，K20 の Γ(5, 2) には Tree を使います．モデルごとの設定は画面のサポート欄を開くか，[造形手順](web/README.md#fdm--print-in-place)を参照してください．
+- **Ribbon** は，元の中心線に沿う厚さ 2.7 mm のねじれ帯と短いヒンジで構成します．脚やアーチはありません．初期辺長は 34 mm（印刷例の K24 は 29 mm），関節の隙間は 0.40 mm です．通常はビルドプレートからの Snug サポートを使い，K20 の Γ(5, 2) には Tree を使います．モデルごとの設定は **Link design** の下にあるサポート欄を開いて確認してください．
 - **Open frame**（枠），**Diamonds**（菱形の開口 3 個），**Captive ring**（飾り輪付き）も Ribbon と同じヒンジで，サポートを使って一体造形します．デザインを切り替えてもモデルと寸法は保たれます．プレビューで金色に見える飾り輪は，帯の中央のレールに通した状態で印刷されます．輪の外径は最大 12 mm，半径方向の隙間は 0.70 mm で，**Joint clearance** とは独立です．各姿勢で輪が溝の端から端まで滑る範囲の干渉を検査します．傾きと横ずれは対象外です．標準寸法の K9・K12 の飾り輪には Snug のしきい値 22°，上面の接触層間隔 0.25 mm を使います．溝にサポートが入る場合があるので，試験片で取り除いて輪が動くことを確認してください．
 - **Limited support access** は，プレートから飾り輪の下へサポートを伸ばせる空間が狭いことを示します．輪の底の検査点がすべて遮られる場合は，別の向きも試します．試験片にはサポートを付けにくい輪を優先して含めます．本体と試験片でプレートからの高さが変わる場合があるので，両方の造形経路をスライサーで確認してください．
 - **Support-free** はサポートとブリムをオフにします．空間型は脚とアーチを各リンクに組み込み，辺長 56 mm，隙間 0.40 mm から始めます．直角円 Γ(N/2, 1) では最も近い平面位相を使い，初期辺長は 32 mm です．
@@ -192,6 +196,9 @@ three.js スタジオがあります．Model lab では楕円関数の臨界円�
 - **Pins** でピンが抜けるときは **Pin hold**，ピンに対して横にがたつくときは **Pin turn**，軸方向に動くときは **Knuckle gap** を小さくします．**Snap-in** で組立後にがたつく場合も **Knuckle gap** を小さくします．**Snap gap** は組み立てるときにソケットがたわむための隙間です．
 - **SLS** は粉末焼結向けの試作です．隣のリンクの筒の中を軸が通り，両端で抜け止めになります．**Joint test · 3MF** で2リンクの試験片を出力できます．**Joint clearance** の初期値は半径方向・軸方向ともに 0.7 mm です．[Formlabs の SLS 設計資料](https://formlabs.com/white-papers/fuse-series-sls-design-guide/)も参考に，装置と材料に合わせて隙間と粉抜きを確認してください．実機での造形は未検証です．
 - SLS の一体造形では **Assembled ring · 3MF** または **Assembly · STL** で現在の姿勢のまま出力します．軸の整列とヒンジ内部を含む全リンク対の隙間を検査し，不足時は出力を止めます．幅を狭くする，辺長を延ばす，位相を変えるなどして調整できます．運動中の接触は別に **Check contacts** で検査します．
+
+### ソースから Studio を起動する
+
 HTTP で配信すると，組み込みメニューはノートブックが `load_sample()` で読むのと同じ
 `data/kaleidocycles/` の JSON ファイルを読み込みます．
 
@@ -203,7 +210,6 @@ python -m http.server 8000   # このディレクトリで実行
 
 `web/index.html` を直接開いても動きます．ブラウザは `file://` のページから隣の JSON
 ファイルを読み込めないため，その場合は生成済みの静的なフォールバックを使います．
-数学的な背景と操作方法は [`web/README.md`](web/README.md)（英語）を参照してください．
 
 組み込みメニューで **Self-crossing K12 · first mKdV flow** を選ぶと，接触直前の反例
 （`counterexample_k12_self_crossing`）を読み込めます．証明に使う 10 進数の入力は
@@ -493,7 +499,7 @@ path = follow(kc.binormals, fixed.motions[:, 0], sign=-1,
 リンクどうしの接近を検出する距離のしきい値です（既定値 0.4 mm）．しきい値を下回ると，測定した隙間が最小の姿勢で停止し，
 ビューポートに該当する2本のリンク番号と隙間（mm）を表示します．模型を動かした後も **Closest pose** でその姿勢に戻れます．
 STEP の出力には Python パッケージを使います．
-[Studio の造形ガイド（英語）](web/README.md#3d-printable-links)
+Studio での造形手順は [3D print](#3d-print) を参照してください．
 
 ```bash
 python -m pip install -e ".[cad]"
@@ -600,7 +606,7 @@ Bambu Studio 02.08.02 は，Bambu のプロジェクト設定を持たない 3MF
 
 - [リポジトリの概要](../README.ja.md): 背景，論文，特許，実物のモデル．
 - [API リファレンス](api.md)（英語）: 可積分変形の API．
-- [Kaleidocycle Studio](web/README.md)（英語）: ブラウザ版スタジオの数学的背景と操作方法．
+- [Kaleidocycle Studio](#kaleidocycle-studio) では，ブラウザ上での操作方法，解析機能，造形設定を説明しています．
 - [自己交差の証明データ](data/counterexamples/README.md)（英語）: 精度保証付きの K12
   自己交差のデータ形式．
 
