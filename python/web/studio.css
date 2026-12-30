@@ -645,12 +645,9 @@ input[type="number"]::placeholder { color: var(--faint); }
 .plate-fit[data-fit-state="fits"] { color: var(--mint); background: rgb(98 235 181 / 9%); }
 .plate-fit[data-fit-state="fits"]::before { content: "✓ "; }
 .plate-fit.warn { color: var(--amber); background: rgb(255 188 91 / 10%); }
-#fdmDesign label {
-  min-height: 32px; border: 0; border-radius: 8px;
-  color: var(--muted); background: transparent; font-weight: 550;
-}
-#fdmDesign label:hover { color: var(--ink); background: var(--surface-hover); }
-#fdmDesign label:has(input:checked) { color: #17200f; background: var(--lime); }
+#fdmDesign label { min-height: 35px; padding-block: 5px; }
+#fdmDesign label:last-child { grid-column: 1 / -1; justify-content: center; }
+#fdmDesign svg { width: 26px; height: 22px; }
 #fdmSlicer { margin: 6px 0 10px; }
 #fdmSupportHint { cursor: pointer; text-align: center; color: var(--muted); font-size: 11px; }
 #fdmSupportHint:hover { color: var(--ink); }
@@ -903,7 +900,7 @@ button:disabled, select:disabled, input:disabled { opacity: 0.42; cursor: not-al
 @container scene (min-width: 820px) {
   .flow-bar { left: max(50%, 480px); width: 490px; }
 }
-@container scene (max-width: 745px) {
+@container compactScene (max-width: 840px) {
   #viewport > canvas { height: calc(100% - 72px); }
   .flow-bar { top: auto; bottom: 12px; left: 50%; width: min(430px, 100% - 20px); }
   #flowHint { top: auto; bottom: calc(100% + 8px); }
@@ -1072,4 +1069,199 @@ button:disabled, select:disabled, input:disabled { opacity: 0.42; cursor: not-al
   @media (min-height: 730px) {
     #analysisPanel .analysis-toolbar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
+}
+
+/* Studio work area. Both floating diagrams and the trace reserve real
+   drawing space. Projected labels and print witnesses use the canvas box. */
+#viewport {
+  --reserve: 0px;
+  --plot: 0px;
+  --playback: 0px;
+  --footer: 0px;
+  --half: 0px;
+  min-height: 0;
+}
+#viewport:has(#tracePanel:not([hidden])) { --plot: clamp(125px, 18vh, 174px); }
+#viewport:has(#viewportAnalysis:not([hidden])) { --reserve: 367px; }
+#viewport:has(.configuration-dock #configurationOverlay:not([hidden])) { --reserve: 269px; }
+#viewport:has(#referenceView:not([hidden])) { --half: calc((100% - var(--reserve)) / 2); }
+#viewport > canvas, #printContactOverlay {
+  position: absolute;
+  top: 0; left: calc(var(--reserve) + var(--half));
+  width: calc(100% - var(--reserve) - var(--half));
+  height: calc(100% - var(--plot) - var(--playback) - var(--footer));
+}
+#viewport #referenceView { left: var(--reserve); border-right: 1px dashed var(--line-strong); }
+#viewport .viewport-readouts { bottom: calc(17px + var(--playback) + var(--plot)); left: 16px; gap: 7px; }
+#viewport .configuration-dock:has(#viewportAnalysis:not([hidden])) { width: 336px; }
+#configurationPlot[tabindex="0"] { touch-action: none; }
+#profileVertex::after {
+  content: attr(data-label); position: absolute; left: 22px; top: -4px;
+  white-space: nowrap; background: var(--lime); color: #142519;
+  border-radius: 5px; padding: 4px 6px; font: 600 12px ui-monospace, monospace;
+}
+#profileVertex.flip::after { left: auto; right: 22px; }
+.view-tools svg, .inspector-rack svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+#present[aria-pressed="true"], #splitPose[aria-pressed="true"], #toggleTrace[aria-expanded="true"] { background: var(--lime); color: var(--base); }
+.history-tools, .inspector-rack, .trace-head, .trace-axis, .output-dialog form { display: flex; align-items: center; flex: none; gap: 4px; }
+.history-tools button, .inspector-rack button, .trace-head button, .output-dialog form button {
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  min-width: 30px; min-height: 29px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px;
+  font-size: 12px; font-weight: 540; color: var(--ink); background: var(--panel);
+}
+.history-tools button, .output-dialog form button, #traceClose, #traceClear, #clearPose { padding: 0 4px; font-size: 18px; }
+.history-tools button:disabled { opacity: .35; cursor: default; }
+.history-tools button:not(:disabled):hover, .inspector-rack button:hover, .trace-head button:hover { border-color: var(--mint); }
+.inspector-rack { pointer-events: auto; gap: 5px; }
+.inspector-rack svg { margin-right: 4px; }
+#pinPose { color: var(--lime); }
+#compareReadout {
+  position: absolute; z-index: 3; pointer-events: none; bottom: calc(18px + var(--plot) + var(--playback));
+  right: 18px; max-width: calc(100% - max(330px, var(--reserve)) - 28px);
+  background: var(--panel); padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line);
+  color: var(--mint); text-align: right; font: 11px/1.55 ui-monospace, monospace;
+}
+#compareReadout span { white-space: nowrap; display: inline-block; margin-inline: 5px; }
+.start-pose .label-line { flex-wrap: wrap; gap: 5px; }
+#undoStart { font-size: 11px; margin-left: auto; }
+#tracePanel {
+  position: absolute; inset: auto 0 0; z-index: 4; height: var(--plot);
+  display: flex; flex-direction: column; background: var(--panel-solid);
+  padding: 10px 17px 8px; border-top: 1px solid var(--line-strong);
+}
+.trace-head { gap: 7px; }
+#traceMetric { width: auto; min-width: 0; height: 30px; padding: 2px 8px; font-size: 12px; }
+#traceValue { margin-right: auto; color: var(--lime); font: 12px ui-monospace, monospace; white-space: nowrap; }
+.trace-plot { position: relative; min-height: 0; flex: 1; margin: 5px 0; }
+.trace-plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#traceSeek { position: absolute; inset: 0 -7px; width: calc(100% + 14px); height: 100%; cursor: ew-resize; touch-action: none; opacity: 0; margin: 0; }
+.trace-plot:has(:focus-visible) { outline: 1px solid var(--lime); }
+.trace-axis { justify-content: space-between; color: var(--muted); font: 11px ui-monospace, monospace; }
+#tracePosition { color: var(--ink); text-align: center; }
+#traceCrossing { color: var(--amber); }
+.output-dialog {
+  color: var(--ink); background: var(--panel-solid); width: min(360px, calc(100% - 28px));
+  border: 1px solid var(--line-strong); border-radius: 17px; padding: 18px; box-shadow: var(--shadow);
+}
+.output-dialog::backdrop { background: rgba(2, 7, 4, .65); }
+.output-dialog form, .output-dialog label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+.output-dialog h2 { margin: 0; font-size: 18px; }
+.output-dialog select { width: 60%; font-size: 13px; }
+.output-dialog > button { width: 100%; margin-top: 6px; }
+.output-dialog p { margin: 6px 0 10px; font-size: 12px; color: var(--muted); }
+.output-dialog p:empty { display: none; }
+.output-dialog .recommended { border-color: var(--lime); color: var(--lime); }
+.presenting:not(.compact-panel) .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 100%; }
+.presenting:not(.compact-panel) .panel, .presenting .brand { display: none; }
+.presenting .view-tools > :not(#present,#openCapture,#recordView), .presenting .status-rack { display: none; }
+.presenting .flow-bar { left: 50%; }
+.compact-panel #configurationOverlay:not([hidden]) { margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.compact-panel #analysisPanel .analysis-toolbar { grid-template-columns: minmax(0, 1fr) auto; margin: 0 0 8px; }
+.compact-panel #analysisPanel .analysis-choice, .compact-panel label[for="analysisView"] { display: none; }
+.compact-panel #analysisPanel #analysisView { grid-area: auto; display: block; height: 32px; }
+.compact-panel #analysisPanel .theory-switch { margin: 0; padding: 3px 2px; }
+.compact-panel #analysisPanel .card[aria-label="Plots"] { padding: 8px; }
+.compact-panel #analysisCanvas { height: clamp(145px, 22svh, 220px); }
+.compact-panel #analysisWorkspace .segmented.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.compact-panel #analysisWorkspace .segmented.four button { padding-inline: 2px; font-size: 11px; }
+@container compactScene (max-width: 840px) {
+  #viewport .flow-bar { bottom: calc(8px + var(--plot)); }
+  #viewport .viewport-readouts { inset: auto 10px calc(70px + var(--plot)) 10px; display: grid; grid-template-columns: auto 1fr; gap: 4px; }
+  #viewport .configuration-dock { width: auto; justify-self: start; }
+  .inspector-rack { justify-self: end; gap: 3px; }
+  .inspector-rack button { font-size: 11px; padding: 3px 6px; }
+  .status-rack { grid-column: 1/-1; }
+  .dock-switches button { padding: 7px; font-size: 11px; }
+  #viewport .dock-switches button::after { display: none; }
+  #compareReadout { bottom: calc(102px + var(--plot)); right: 10px; left: 10px; max-width: none; font-size: 10px; padding: 3px; text-align: center; }
+  .viewport-readouts:has(#clearPose:not([hidden])) .status-rack { display: none; }
+  #splitPose { display: none; }
+  #viewport .view-tools { top: 10px; right: 10px; gap: 4px; }
+  #viewport .view-tools .icon-button { width: 32px; height: 32px; border-radius: 9px; }
+  .view-tools #toggleHelp { display: none; }
+  .brand { top: 10px; left: 10px; }
+  .brand h1 { font-size: 13px; }
+  .brand-mark { width: 32px; height: 32px; }
+  #surfaceStyle { margin-top: 1px; height: 26px; }
+  #tracePanel { padding: 6px 10px; }
+  .trace-head { gap: 4px; }
+  #traceMetric { font-size: 11px; padding: 2px 3px; max-width: 105px; }
+  #traceValue, .trace-axis { font-size: 10px; }
+  #traceValue { white-space: normal; line-height: 1.15; min-width: 0; font-variant-numeric: tabular-nums; }
+  .trace-head button { min-width: 25px; padding-inline: 4px; font-size: 11px; }
+}
+/* The tablet's stacked layout has the same bottom controls as a phone,
+   even when the viewport itself is wider than the desktop sidebar cutoff. */
+.compact-panel #viewport { container-name: scene compactScene; --playback: 68px; --footer: 51px; }
+.compact-panel #viewport:has(#tracePanel:not([hidden])) { --plot: 111px; }
+@container scene (max-width: 390px) {
+  .inspector-rack svg { display: none; }
+  .dock-switches button { gap: 3px; padding: 7px 5px; }
+  .inspector-rack button { padding: 3px 5px; }
+  #toggleConfiguration { font-size: 0; }
+  #toggleConfiguration::before { content: 'Configuration'; font-size: 11px; }
+}
+.presenting.compact-panel .panel > :not(#analysisPanel, #configurationOverlay) { display: none; }
+@media (min-width: 640px) and (max-width: 840px) and (max-height: 540px) {
+  .presenting.compact-panel .app:has(#configurationOverlay[hidden]):has(#analysisPanel[hidden]) {
+    grid-template-columns: 100% 0;
+  }
+  .compact-panel .panel:has(#analysisPanel:not([hidden])) .model-actions { display: none; }
+}
+@media (min-width: 640px) and (max-width: 1093px) and (max-height: 460px) {
+  .compact-panel #viewport:has(#tracePanel:not([hidden])) { --plot: 90px; }
+  .compact-panel #viewport .status-rack { display: none; }
+  .compact-panel #viewport .brand h1 { display: none; }
+}
+@media (max-width: 840px) and (min-height: 541px), (max-width: 639px) {
+  .compact-panel .app { grid-template-rows: clamp(350px, 48svh, 510px) minmax(0, 1fr); }
+  .compact-panel .app:has(#tracePanel:not([hidden])) { grid-template-rows: clamp(400px, 54svh, 550px) minmax(0, 1fr); }
+  .compact-panel .studio-header { padding-top: 8px; margin-bottom: 8px; }
+  .compact-panel .model-title { margin-bottom: 4px; }
+  .compact-panel #selectedExample { font-size: 13px; }
+  .compact-panel .studio-tabs button { padding: 7px 3px; }
+  .compact-panel .panel:has(#analysisPanel:not([hidden])) .model-actions { display: none; }
+  .presenting.compact-panel .app:has(#configurationOverlay[hidden]):has(#analysisPanel[hidden]) { grid-template-rows: 100% 0; }
+}
+@media (max-width: 639px) and (max-height: 540px) {
+  .compact-panel .app { grid-template-rows: 355px auto; }
+  .compact-panel .app:has(#tracePanel:not([hidden])) { grid-template-rows: 430px auto; }
+}
+
+#selectedExample { border: 0; background: transparent; text-align: left; color: var(--ink); padding: 0; cursor: pointer; }
+#selectedExample:hover { color: var(--lime); }
+#selectedExample::after { content: " ▾"; color: var(--muted); font-size: 11px; }
+
+@container scene (min-width: 820px) {
+  #viewport .brand h1 { font-size: 14px; }
+}
+.compact-panel #viewport > canvas, .compact-panel #printContactOverlay {
+  top: 15px; height: calc(100% - var(--plot) - var(--playback) - var(--footer) - 15px);
+}
+.compact-panel.presenting #viewport > canvas { top: 0; height: calc(100% - var(--plot) - var(--playback) - var(--footer)); }
+.compact-panel:not(.presenting) .brand-mark { display: none; }
+@container compactScene (max-width: 840px) {
+  .brand h1 { display: none; }
+  .view-tools { display: grid; grid-template-columns: repeat(2, 32px); }
+  .view-tools #present { grid-column: 2; grid-row: 1; }
+  #viewport .view-tools #copyLink { grid-column: 2; }
+  #tracePanel:has(#traceCrossing:not([hidden])) #traceMetric { max-width: 91px; }
+  #tracePanel:has(#tracePrevious:not([hidden])) #traceValue { max-width: 112px; }
+}
+@container scene (max-width: 345px) {
+  .trace-head { gap: 2px; }
+  #tracePanel #traceValue { max-width: 82px; }
+  #tracePanel:has(#tracePrevious:not([hidden])) #traceMetric { max-width: 72px; }
+  #tracePanel:has(#tracePrevious:not([hidden])) #traceValue { max-width: 72px; }
+}
+
+#crossingPoint {
+  position: absolute; z-index: 3; pointer-events: none;
+  width: 31px; height: 31px; transform: translate(-50%, -50%); border-radius: 50%;
+  border: 2px solid var(--amber); box-shadow: 0 0 0 2px #222719, 0 0 0 7px #f1bc6a36;
+}
+#crossingPoint::before {
+  position: absolute; bottom: calc(100% + 9px); left: 50%; transform: translateX(-50%);
+  color: #151b16; background: var(--amber); border-radius: 4px; font-size: 11px;
+  padding: 3px 6px; content: "Contact · 0 / 6"; white-space: nowrap; font-weight: 600;
 }

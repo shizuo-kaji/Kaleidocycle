@@ -3,7 +3,7 @@
   "use strict";
 
   if (!studio) return; // studio-session.js has reported the missing files.
-  const { controls, element, Families, inertiaType, loadData, toast, updateAbout, drawAnalysis } = studio;
+  const { controls, element, Families, inertiaType, loadData, toast, drawAnalysis } = studio;
   const { signed } = window.KaleidocycleFormat;
   const staticFallback = window.KALEIDOCYCLE_SAMPLE_FALLBACK;
   const webDirectory = new URL(".", window.location.href);
@@ -15,6 +15,18 @@
   let labMode = "critical";
   const defaultPhase = 0.04;
   let labPhase = defaultPhase;
+  const useCurrent = document.createElement("button");
+  useCurrent.id = "labUsePhase";
+  useCurrent.type = "button";
+  useCurrent.className = "customise-example";
+  useCurrent.textContent = "Use current phase";
+  useCurrent.title = "Copy the phase in turns from the displayed critical circle to this preview.";
+  useCurrent.addEventListener("click", () => {
+    if (!studio.exactCircleForPose()) return;
+    labPhase = studio.currentPhase;
+    updateLabInfo();
+  });
+  element("labCriticalHost").after(useCurrent);
 
   async function loadSampleData() {
     if (window.location.protocol !== "file:") {
@@ -112,7 +124,8 @@
 
   // Set each bound before assigning its value. A link can select a larger
   // winding or closing index than the previously displayed circle allowed.
-  function populateWindings(winding = controls.labWinding.value, level = controls.labLevel.value) {
+  const adjustedTimers = new WeakMap();
+  function populateWindings(winding = controls.labWinding.value, level = controls.labLevel.value, interactive = false) {
     const n = Number(controls.labN.value);
     const m = setLabRange(controls.labWinding, n - 3, winding);
     setLabRange(controls.labLevel, Families.closingLevelCount(n, m), level);
@@ -120,6 +133,20 @@
     showLabValue(controls.labWinding, controls.labWindingValue,
       2 * m === n ? "right angle" : m === 3 ? "principal" : "");
     showLabValue(controls.labLevel, controls.labLevelValue);
+    for (const [field, previous] of [[controls.labWinding, winding], [controls.labLevel, level]]) {
+      const output = field.parentElement.querySelector("output");
+      clearTimeout(adjustedTimers.get(output));
+      output.classList.remove("lab-adjusted");
+      if (interactive && Number(previous) !== field.valueAsNumber) {
+        const text = output.textContent;
+        output.textContent = previous + " → " + text;
+        output.classList.add("lab-adjusted");
+        adjustedTimers.set(output, setTimeout(() => {
+          output.classList.remove("lab-adjusted");
+          output.textContent = text;
+        }, 1700));
+      }
+    }
   }
 
   function populateKnotControls() {
@@ -159,6 +186,7 @@
   function updateLabInfo() {
     if (studio.analysisMode === "closing") drawAnalysis();
     if (!element("exampleLibrary").open || element("labPanel").hidden) return;
+    useCurrent.hidden = labMode !== "critical" || !studio.exactCircleForPose();
     controls.labInfo.classList.remove("error");
     controls.labGenerate.disabled = false;
     try {
@@ -377,26 +405,18 @@
     const data = source?.type === "critical" ? criticalData(circle, phase) : mirrorData(circle, phase);
     if (source?.type === "knot") data.metadata.label = knotLabel(source.cells, source.turns, source.mirror);
     const mirrored = !studio.currentSampleMirror;
-    const sampleKey = poseEdit ? "" : studio.currentSampleKey;
+    const sampleKey = poseEdit || source ? "" : studio.currentSampleKey;
+    // Install the complete catalogue identity before recording any undo
+    // or trace samples, including when mirroring back to the original.
+    if (sampleKey && !mirrored) data.metadata = studio.samples[sampleKey].metadata;
     const ok = loadData(
       { ...data, comment: studio.alternateMirrorComment },
       source?.type === "critical" ? data.name : mirrorName(studio.currentFileName),
-      "",
+      sampleKey,
       { circle, phase, generated: source, alternateComment: model.comment,
-        libraryMirror: Boolean(sampleKey), halfWidth: controls.ribbonWidth.value },
+        sampleMirror: Boolean(sampleKey && mirrored), libraryMirror: Boolean(sampleKey),
+        halfWidth: controls.ribbonWidth.value },
     );
-    if (ok && !source && sampleKey) {
-      studio.currentSampleKey = sampleKey;
-      studio.currentSampleMirror = mirrored;
-      element("configurationTag").textContent =
-        `N = ${studio.model.n} · ${mirrored ? "mirror" : studio.sampleSource}`;
-      if (!mirrored) {
-        element("selectedExample").textContent = friendlyName(sampleKey, studio.samples[sampleKey]);
-        studio.modelMetadata = { ...(studio.samples[sampleKey]?.metadata || studio.modelMetadata) };
-        updateAbout();
-      }
-      studio.writeHash();
-    }
     if (ok && (source || sampleKey)) {
       const family = studio.modelMetadata.family_parameters;
       if (circle) showInModelLab(circle.n, circle.winding, circle.level, phase);
@@ -416,13 +436,102 @@
       });
     }
     slider.addEventListener("input", () => {
-      populateWindings();
+      populateWindings(controls.labWinding.value, controls.labLevel.value, true);
       updateLabInfo();
     });
   }
   controls.labCells.addEventListener("change", populateKnotControls);
   controls.labTurns.addEventListener("change", updateLabInfo);
   controls.labGenerate.addEventListener("click", generateFromLab);
+
+  // Explicit grammar keeps expressions like 3π/8 and 1/4 safe to paste.
+  // Forward the original precision, without quantising to the slider step.
+  function readNumber(text, phase) {
+    const value = text.trim().replace(/\s+/g, "").replace(/pi/i, "π");
+    const match = /^(?:(\d+(?:\.\d*)?|\.\d+)(\*?π)?|(π))(?:\/(\d+(?:\.\d*)?|\.\d+))?$/.exec(value);
+    if (!match) return NaN;
+    const pi = match[2] || match[3];
+    if (phase && pi) return NaN;
+    const numerator = Number(match[1] ?? 1), denominator = Number(match[4] ?? 1);
+    if (!Number.isFinite(denominator) || !denominator) return NaN;
+    const result = numerator * (pi ? Math.PI : 1) / denominator;
+    if (phase) return result >= 0 && result <= 1 ? result : NaN;
+    return result > 0 && result < Math.PI ? result : NaN;
+  }
+
+  function editableValue(slider, display, phase) {
+    const button = document.createElement("button"), input = document.createElement("input");
+    const hint = phase ? "Enter a phase in turns from 0 to 1, e.g. 1/4."
+      : "Enter μ in radians, e.g. 1.2, pi/2 or 0.5π.";
+    button.type = "button";
+    button.className = "geometry-value";
+    button.title = hint;
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    label.textContent = phase ? "Edit phase " : "Edit torsion ";
+    display.replaceWith(button);
+    button.append(label, display);
+    input.id = slider.id + "Entry";
+    input.className = "geometry-entry";
+    input.type = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", phase ? "Phase in turns" : "Torsion in radians");
+    input.title = hint;
+    input.hidden = true;
+    button.after(input);
+    function sync() {
+      button.disabled = slider.disabled;
+      if (slider.disabled) close();
+    }
+    const observer = new MutationObserver(sync);
+    observer.observe(slider, { attributes: true, attributeFilter: ["disabled"] });
+    sync();
+    let target, original;
+    button.addEventListener("click", () => {
+      if (!studio.model || slider.disabled) return;
+      studio.setRunning(false);
+      studio.optimizer.pause();
+      target = studio.model;
+      original = String(Number((phase ? studio.currentPhase : target.torsionAngle).toPrecision(12)));
+      input.value = original;
+      button.hidden = true;
+      input.hidden = false;
+      input.focus();
+      input.select();
+    });
+    function close() {
+      input.hidden = true;
+      button.hidden = false;
+      input.setCustomValidity("");
+    }
+    function apply(enter) {
+      if (input.hidden) return;
+      if (target !== studio.model || slider.disabled || input.value === original) return close();
+      const number = readNumber(input.value, phase);
+      if (!Number.isFinite(number)) {
+        if (!enter) return close();
+        input.setCustomValidity(hint);
+        input.reportValidity();
+        return;
+      }
+      close();
+      if (phase) studio.queuePhase(number % 1, true);
+      else studio.queueTorsion(number, true);
+    }
+    input.addEventListener("input", () => input.setCustomValidity(""));
+    input.addEventListener("blur", () => apply(false));
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.key === "Escape") close();
+      else apply(true);
+      if (input.hidden) button.focus({ preventScroll: true });
+    });
+  }
+  editableValue(controls.torsion, controls.torsionValue, false);
+  editableValue(controls.phase, controls.phaseValue, true);
 
   Object.assign(studio, { loadSampleData, friendlyName, circleFromMetadata, loadSample,
     populateWindings, populateKnotControls, updateLabInfo, showInModelLab, customiseFamily, setLabMode,

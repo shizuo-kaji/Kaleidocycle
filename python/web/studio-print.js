@@ -386,7 +386,7 @@
       element("printContactGap").textContent = `Gap ${printGapText(witness.gap, witness.limit)} · minimum ${witness.limit} mm`;
       pairMarkers.forEach((g, i) => { g.querySelector("text").textContent = pair[i] + 1; });
     }
-    const width = viewport.clientWidth, height = studio.renderer.domElement.clientHeight;
+    const { clientWidth: width, clientHeight: height } = studio.renderer.domElement;
     camera.updateMatrixWorld();
     const anchors = pair.map((i) => {
       const p = threeVector(studio.lastDisplay.points[i]).lerp(threeVector(studio.lastDisplay.points[i + 1]), 0.5).project(camera);
@@ -893,6 +893,7 @@
     if (!closest) return;
     studio.setRunning(false);
     optimizer.reset();
+    studio.history.begin("Show closest pose", "contact");
     studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
     studio.projectionCounter = 0;
     model.restore(closest.state);
@@ -905,6 +906,7 @@
       framePrintContact();
     } else rebuildGeometry();
     studio.writeHash();
+    studio.history.commit("Show closest pose");
   }
 
   controls.surfaceStyle.addEventListener("change", () => {

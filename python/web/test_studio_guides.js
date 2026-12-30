@@ -1,0 +1,138 @@
+/* Optional integration checks for the chooser, direct entry and guides. */
+'use strict';
+const assert = require('node:assert/strict');
+const {browserTest} = require('./test_studio_history.js');
+
+browserTest(async (browser, url) => {
+  const page = await browser.newPage({viewport: {width: 1366, height: 820}});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(url);
+  await page.waitForFunction(() => window.KaleidocycleStudio?.model);
+  const topic = label => page.click('#exampleTopics button[data-topic="' + label + '"]');
+  const pose = () => page.evaluate(() => {
+    const s = window.KaleidocycleStudio;
+    return [s.model.name, s.model.snapshot(), s.model.flowTime, s.selectedFlow(), s.selectedVertex,
+      s.configurationOverlay.visible, s.controls.surfaceStyle.value, s.analysisPanel.hidden];
+  });
+  const start = await pose();
+  await page.click('#browseExamples');
+  await topic('3D print');
+  await page.fill('#exampleSearch', 'K9');
+  assert.equal(await page.getAttribute('#exampleTopics [aria-pressed="true"]', 'data-topic'), '3D print');
+  assert.equal(await page.locator('#exampleList .library-example').count(), 1);
+  await topic('All examples');
+  assert.equal(await page.inputValue('#exampleSearch'), 'K9');
+  assert.ok(await page.locator('#exampleList .library-example').count() > 1);
+  await page.fill('#exampleSearch', 'N = 47');
+  await page.getByRole('button', {name: 'Open N = 47 in Model lab'}).click();
+  assert.equal(await page.inputValue('#labN'), '47');
+  await page.fill('#labWinding', '12');
+  await page.fill('#labLevel', '2');
+  await page.fill('#labN', '7');
+  assert.equal(await page.inputValue('#labWinding'), '4');
+  assert.equal(await page.inputValue('#labLevel'), '1');
+  await page.click('#examplesTab');
+  assert.equal(await page.inputValue('#exampleSearch'), 'N = 47');
+  await page.fill('#exampleSearch', 'K');
+  const scroll = () => page.locator('#exampleResults').evaluate(el => el.scrollTop);
+  await page.locator('#exampleResults').evaluate(el => { el.scrollTop = 250; });
+  const position = await scroll();
+  assert.ok(position > 0);
+  await page.click('#closeLibrary');
+  await page.click('#browseExamples');
+  assert.equal(await scroll(), position);
+  await page.click('#closeLibrary');
+  assert.deepEqual(await pose(), start, 'Preview must leave the model untouched');
+
+  async function enter(control, value) {
+    await page.click('#' + control + 'Value');
+    await page.fill('#' + control + 'Entry', value);
+    await page.press('#' + control + 'Entry', 'Enter');
+  }
+  await enter('phase', '1/4');
+  await page.waitForFunction(() => Math.abs(window.KaleidocycleStudio.currentPhase - 0.25) < 1e-8);
+  await enter('phase', '1/0');
+  assert.ok(await page.isVisible('#phaseEntry'));
+  await page.press('#phaseEntry', 'Escape');
+  await page.click('#openLab');
+  await page.click('#labUsePhase');
+  assert.match(await page.textContent('#labInfo'), /0\.2500/);
+  await page.click('#closeLibrary');
+  await enter('torsion', '0.5pi');
+  await page.waitForFunction(() => Math.abs(window.KaleidocycleStudio.model.torsionAngle - Math.PI / 2) < 1e-8);
+  await page.click('#openLab');
+  assert.ok(!await page.isVisible('#labUsePhase'));
+  await page.click('#closeLibrary');
+
+  // Exit must recover an edited pose, not simply reload its catalogue source.
+  await page.click('#toggleTrace');
+  await page.click('#pinPose');
+  await page.click('#stepFlow');
+  await page.waitForFunction(() => document.getElementById('traceSeek').max > 0);
+  const trace = () => page.evaluate(() => window.KaleidocycleStudio.trace.csv());
+  await page.click('#stepFlow');
+  await page.click('#undoPose');
+  await page.waitForFunction(() => !document.getElementById('redoPose').disabled);
+  await page.evaluate(() => window.KaleidocycleStudio.trace.update(performance.now()));
+  const previousRun = await trace();
+  const edited = await pose();
+  const differentScene = await page.evaluate(() => window.KaleidocycleStudio.captureScene());
+  await page.click('#browseExamples');
+  await page.fill('#exampleSearch', '');
+  await topic('Guided examples');
+  const begin = key => page.click('button[data-key="guide-' + key + '"]');
+  await begin('flows');
+  assert.ok(await page.isDisabled('#undoPose'));
+  assert.equal(await page.textContent('#configurationFlowDirections'), '1');
+  await page.click('#studyNext');
+  assert.equal(await page.textContent('#configurationFlowDirections'), '2');
+  assert.equal(await page.inputValue('#traceMetric'), 'curvature');
+  await page.evaluate(saved => window.KaleidocycleStudio.restoreScene(saved), differentScene);
+  assert.equal(await page.textContent('#studyNext'), 'Resume');
+  await page.click('#studyNext');
+  assert.equal((await pose())[0], 'generic_k15_noncritical');
+  await page.click('#studyNext');
+  assert.equal(await page.inputValue('#flow'), '2');
+  await page.click('#studyBack');
+  assert.equal(await page.inputValue('#flow'), '1');
+  await page.click('#studyExit');
+  assert.ok(await page.isEnabled('#redoPose'));
+  assert.equal(await page.getAttribute('#undoPose','title'), 'Undo · Single step (⌘/Ctrl+Z)');
+  assert.deepEqual(await pose(), edited);
+  assert.equal(await trace(), previousRun);
+  assert.ok(await page.isVisible('#clearPose'));
+
+  await page.click('#browseExamples');
+  await begin('contact');
+  await page.click('#studyNext');
+  assert.equal(await page.textContent('#metricLk'), '—');
+  assert.ok(Math.abs(await page.evaluate(() => window.KaleidocycleStudio.model.flowTime) - 0.002) < 1e-10);
+  await page.click('#studyExit');
+  assert.deepEqual(await pose(), edited);
+  assert.equal(await trace(), previousRun);
+  await page.click('#traceClose');
+  await page.click('#clearPose');
+
+  await page.setViewportSize({width: 390, height: 844});
+  await page.click('#browseExamples');
+  await begin('energy');
+  assert.equal(await page.textContent('#configurationMobility'), '2');
+  await page.click('#studyNext');
+  assert.equal(await page.textContent('#configurationMobility'), '4');
+  await page.click('#studyExit');
+  await page.click('#browseExamples');
+  await begin('limit');
+  assert.equal(await page.inputValue('#analysisView'), 'continuum');
+  await page.click('#studyNext');
+  assert.equal((await pose())[0], 'principal_k48_continuum');
+  await page.click('#studyNext');
+  assert.ok(!await page.isVisible('#studyGuide'));
+  assert.equal((await pose())[0], 'principal_k48_continuum');
+  await page.click('#undoPose');
+  assert.deepEqual((await pose()).slice(0, 5), edited.slice(0, 5));
+  await page.click('#redoPose');
+  assert.equal((await pose())[0], 'principal_k48_continuum');
+  assert.deepEqual(errors, []);
+  console.log('Studio guide and chooser checks passed.');
+}).catch(error => { console.error(error); process.exitCode = 1; });

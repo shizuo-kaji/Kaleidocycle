@@ -18,6 +18,7 @@
   const configurationOverlay = window.KaleidocycleConfigurationOverlay.create({
     getChart: currentConfigurationChart, moveTo: moveToConfiguration,
     getMobility: currentMobility,
+    onMoveEnd() { studio.history?.commit("Move in configuration space"); },
     recenter() { configurationChart = null; },
   });
 
@@ -109,6 +110,7 @@
     if (!closure.nearTarget || !(Math.hypot(...closure.residual) < 3e-7)) return false;
     studio.setRunning(false);
     optimizer.reset();
+    studio.history?.begin("Move in configuration space");
     studio.pendingTorsion = studio.pendingDragTarget = studio.pendingPhase = null;
     model.curvatures = target.curvatures.slice();
     model.configuration = configuration;
@@ -177,6 +179,7 @@
       if (!hessianLab) {
         hessianLab = window.KaleidocycleHessianLab.create({
           container: element("hessianLab"), getCircle: exactCircleForPose, getState: () => studio.model,
+          vectorControl: element("motionVectors"),
           onMeasure() { studio.setRunning(false); optimizer.pause(); },
         });
       }
@@ -274,7 +277,7 @@
   // Analysis plots
   // ---------------------------------------------------------------------
 
-  const plotColours = {
+  const darkPlot = {
     axis: "rgba(233, 245, 235, 0.22)",
     grid: "rgba(233, 245, 235, 0.07)",
     text: "#b2c1b7",
@@ -285,9 +288,27 @@
     faint: "rgba(239, 245, 238, 0.28)",
   };
 
+  const paperPlot = {
+    axis: "#6d7c74", grid: "#d1dfd5", text: "#2c4236", ink: "#13241b",
+    lime: "#17734c", blue: "#176caa", amber: "#bc6400", faint: "#68746c",
+  };
+  let plotColours = darkPlot;
+  // Reuse the exact plot scales and labels for figures, restoring the live
+  // canvas before the browser paints the next frame.
+  function drawPaperPlot(copy) {
+    try {
+      plotColours = paperPlot;
+      drawAnalysis();
+      copy();
+    } finally {
+      plotColours = darkPlot;
+      drawAnalysis();
+    }
+  }
+
   function prepareCanvas() {
     const canvas = controls.analysisCanvas;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const ratio = plotColours === paperPlot ? 2 : Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(10, canvas.clientWidth);
     const height = Math.max(10, canvas.clientHeight);
     if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
@@ -302,41 +323,43 @@
   // Inspect the live profile without changing the pose.
   const chart = controls.analysisCanvas;
   const profileLeft = 30, profileRight = 8;
-  let inspected = -1;
-  function inspectVertex(index) {
-    if (index === inspected || studio.analysisMode !== "profile") return;
-    inspected = index;
-    drawAnalysis();
-  }
-  function inspectAt(event) {
-    if (studio.analysisMode !== "profile" || !studio.model) return;
-    const x = event.offsetX - profileLeft;
-    const span = chart.clientWidth - profileLeft - profileRight;
-    inspectVertex(x < 0 || x >= span ? -1 : Math.floor(studio.model.n * x / span));
+  let portraitPoints = [];
+  function vertexAt(event) {
+    if (!studio.model) return -1;
+    const n = studio.model.n;
+    if (studio.analysisMode === "profile") {
+      const x = event.offsetX - profileLeft;
+      const span = chart.clientWidth - profileLeft - profileRight;
+      return x < 0 || x >= span ? -1 : Math.floor(n * x / span);
+    }
+    if (studio.analysisMode !== "portrait") return -1;
+    // A periodic orbit can visit one pair several times. Repeated taps
+    // cycle through the coincident labels, including their twisted copies.
+    const distances = portraitPoints.map(([x, y]) => Math.hypot(x - event.offsetX, y - event.offsetY));
+    const closest = Math.min(...distances);
+    if (closest > (event.pointerType === "touch" ? 20 : 13)) return -1;
+    const candidates = [...new Set(distances.flatMap((d, i) => d <= closest + 0.1 ? [i % n] : []))];
+    return candidates[(candidates.indexOf(studio.selectedVertex) + 1) % candidates.length];
   }
   chart.addEventListener("pointermove", (event) => {
-    if (event.pointerType === "mouse") inspectAt(event);
+    if (event.pointerType === "mouse") studio.previewVertex(vertexAt(event));
   });
-  chart.addEventListener("click", inspectAt);
-  chart.addEventListener("pointerleave", (event) => {
-    if (event.pointerType === "mouse") inspectVertex(-1);
+  chart.addEventListener("click", (event) => {
+    if (chart.tabIndex === 0) studio.selectVertex(vertexAt(event));
   });
-  chart.addEventListener("blur", () => inspectVertex(-1));
+  chart.addEventListener("pointerleave", () => studio.previewVertex(-1));
   chart.addEventListener("keydown", (event) => {
-    if (studio.analysisMode !== "profile" || !studio.model) return;
-    const n = studio.model.n;
-    const next = { ArrowLeft: inspected <= 0 ? n - 1 : inspected - 1,
-      ArrowRight: (inspected + 1) % n, Home: 0, End: n - 1, Escape: -1 }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    inspectVertex(next);
+    if (chart.tabIndex === 0) studio.selectByKey(event);
   });
 
   function drawProfile() {
     const { model } = studio;
     const { context, width, height } = prepareCanvas();
     const kappa = model.curvatures;
-    const initial = model.initialState.curvatures;
+    const a = studio.comparison?.curvatures;
+    const pinned = a?.length === model.n;
+    const initial = pinned ? a : model.initialState.curvatures;
+    const inspected = studio.inspectedVertex();
     const maximum = Math.max(0.5, ...kappa.map(Math.abs), ...initial.map(Math.abs)) * 1.12;
     const left = profileLeft;
     const right = width - profileRight;
@@ -356,10 +379,8 @@
     context.fillText((-maximum).toFixed(1), left - 4, bottom);
     context.fillText("0", left - 4, zero + 3);
     context.textAlign = "left";
-    if (inspected >= model.n) inspected = -1;
-    studio.pointToVertex(inspected);
     const reading = inspected < 0 ? "κₙ" :
-      `n = ${inspected}  κ = ${kappa[inspected].toFixed(4)}  start ${initial[inspected].toFixed(4)}`;
+      `n = ${inspected}  κ = ${kappa[inspected].toFixed(4)}  ${pinned ? "A" : "start"} ${initial[inspected].toFixed(4)}`;
     context.fillStyle = inspected < 0 ? plotColours.text : plotColours.lime;
     context.fillText(reading, 8, 15, width - 16);
     chart.setAttribute("aria-label", inspected < 0 ? "Curvature plot" : reading);
@@ -368,8 +389,16 @@
       context.fillRect(left + slot * inspected, top, slot, bottom - top);
     }
     context.fillStyle = plotColours.text;
-    context.textAlign = "right";
-    context.fillText(`n = 0…${model.n - 1}`, right, height - 4);
+    if (slot >= 16) {
+      context.textAlign = "center";
+      kappa.forEach((_, index) => {
+        context.fillStyle = index === inspected ? plotColours.lime : plotColours.text;
+        context.fillText(index, left + slot * (index + 0.5), height - 4);
+      });
+    } else {
+      context.textAlign = "right";
+      context.fillText(`n = 0…${model.n - 1}`, right, height - 4);
+    }
     kappa.forEach((value, index) => {
       const x = left + slot * (index + 0.15);
       const w = Math.max(1, slot * 0.7);
@@ -377,14 +406,15 @@
         : value >= 0 ? plotColours.amber : plotColours.blue;
       const y = scaleY(value);
       context.fillRect(x, Math.min(y, zero), w, Math.abs(zero - y));
-      context.strokeStyle = plotColours.faint;
+      context.strokeStyle = pinned ? plotColours.ink : plotColours.faint;
       const y0 = scaleY(initial[index]);
       context.beginPath();
       context.moveTo(x - 1, y0);
       context.lineTo(x + w + 1, y0);
       context.stroke();
     });
-    controls.analysisHint.textContent = "Point, tap or use ← → to inspect a vertex. Ticks mark the start pose.";
+    controls.analysisHint.textContent = "Tap a bar or press ← → to pin a vertex. Escape clears it. Ticks mark " +
+      (pinned ? "pose A." : "the start pose.");
     element("plotTheory").textContent = "The signed turning angle φₙ gives the Cayley curvature κₙ = 2 tan(φₙ/2). On an elliptic critical circle the first flow translates this profile in phase.";
   }
 
@@ -437,9 +467,9 @@
       return factor * model.curvatures[index % n];
     });
     const range = Math.max(0.6, 1.18 * Math.max(...model.curvatures.map(Math.abs)));
-    const size = Math.min(width - 20, height - 20);
+    const size = Math.min(width - 20, height - 38);
     const originX = width / 2;
-    const originY = height / 2;
+    const originY = height / 2 + 8;
     const toScreen = (x, y) => [
       originX + (x / range) * (size / 2),
       originY - (y / range) * (size / 2),
@@ -480,21 +510,44 @@
 
     context.strokeStyle = plotColours.faint;
     context.beginPath();
+    portraitPoints = Array.from({ length }, (_, i) => toScreen(extended[i], extended[i + 1]));
     for (let index = 0; index < length; index += 1) {
-      const [x, y] = toScreen(extended[index], extended[index + 1]);
+      const [x, y] = portraitPoints[index];
       if (index === 0) context.moveTo(x, y);
       else context.lineTo(x, y);
     }
     context.closePath();
     context.stroke();
     for (let index = 0; index < length; index += 1) {
-      const [x, y] = toScreen(extended[index], extended[index + 1]);
+      const [x, y] = portraitPoints[index];
       context.fillStyle = index === 0 ? plotColours.amber : plotColours.ink;
       context.beginPath();
       context.arc(x, y, index === 0 ? 3.4 : 2.4, 0, 2 * Math.PI);
       context.fill();
     }
-    controls.analysisHint.textContent = critical ? "Curvature pairs on the critical level curve." : "Curvature pairs and the reference level curve.";
+    const inspected = studio.inspectedVertex();
+    const reading = inspected < 0 ? "Curvature pairs" :
+      `n = ${inspected}  (${extended[inspected].toFixed(4)}, ${extended[inspected + 1].toFixed(4)})`;
+    context.textAlign = "left";
+    context.fillStyle = inspected < 0 ? plotColours.text : plotColours.lime;
+    context.fillText(reading, 8, 15, width - 16);
+    chart.setAttribute("aria-label", "Phase plane. " + reading);
+    if (inspected >= 0) {
+      // Anti-oriented rings have a second copy at the negated pair.
+      for (let i = inspected; i < length; i += n) {
+        const [x, y] = portraitPoints[i];
+        context.strokeStyle = plotColours.lime;
+        context.lineWidth = 2;
+        if (i >= n) context.setLineDash([3, 3]);
+        context.beginPath();
+        context.arc(x, y, i >= n ? 7.5 : 6, 0, 2 * Math.PI);
+        context.stroke();
+        context.setLineDash([]);
+      }
+      context.lineWidth = 1;
+    }
+    controls.analysisHint.textContent = "Tap a pair or press ← → to select a vertex. Repeat to cycle coincident labels." +
+      (model.sign < 0 ? " The dashed ring marks the negated pair." : "");
     element("plotTheory").textContent = "At criticality, every pair lies on (1 + x²/4)(1 + y²/4) − (λ/4)xy = J, where λ = 2 cos μ + E₂/N.";
   }
 
@@ -694,20 +747,15 @@
 
   function drawAnalysis() {
     const active = studio.model && analysisVisible() && analysisView.value === "overview";
-    const profile = active && studio.analysisMode === "profile";
-    if (!profile && inspected >= 0) {
-      inspected = -1;
-      studio.pointToVertex(-1);
-    }
     if (!active) return;
-    chart.tabIndex = profile ? 0 : -1;
+    const interactive = studio.analysisMode === "profile" || studio.analysisMode === "portrait";
+    chart.tabIndex = interactive ? 0 : -1;
     if (studio.analysisMode === "portrait") drawPortrait();
     else if (studio.analysisMode === "closing") drawClosing();
     else if (studio.analysisMode === "spectrum" && Stationary) drawSpectrum();
     else drawProfile();
-    const explanation = studio.analysisMode === "profile" || studio.analysisMode === "portrait";
-    controls.analysisHint.classList.toggle("sr-only", explanation);
-    controls.analysisCanvas.title = explanation && inspected < 0 ? controls.analysisHint.textContent : "";
+    controls.analysisHint.classList.toggle("sr-only", interactive);
+    controls.analysisCanvas.title = interactive ? controls.analysisHint.textContent : "";
   }
 
   function setAnalysisMode(mode) {
@@ -815,6 +863,7 @@
   Object.entries(controls.analysisButtons).forEach(([mode, button]) =>
     button.addEventListener("click", () => setAnalysisMode(mode)));
 
-  Object.assign(studio, { orbits, configurationOverlay, updateDiagnostics, exactCircleForPose,
+  Object.assign(studio, { orbits, configurationOverlay, updateDiagnostics, exactCircleForPose, drawPaperPlot,
+    selectedHessianMode: () => hessianLab?.selectedMode() ?? null,
     updateResearchPanels, updateFlowConstants, drawAnalysis, clearFlowComparison });
 })(window.KaleidocycleStudio);

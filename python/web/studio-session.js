@@ -1,4 +1,3 @@
-/* Kaleidocycle Studio: the shared namespace, the controls and the model on screen. */
 /* Kaleidocycle Studio: the shared namespace, the controls and the model on screen.
  *
  * The studio-*.js scripts share window.KaleidocycleStudio. This script creates
@@ -126,6 +125,7 @@
     // The model on screen and where it came from: a library sample (perhaps
     // mirrored), a configuration generated in the Model lab, or a file.
     model: null,
+    sourceHinges: null,
     modelMetadata: {},
     currentFileName: "kaleidocycle",
     currentSampleKey: "",
@@ -169,9 +169,15 @@
       studio.pendingPhase = null;
       studio.pendingTorsion = null;
       if (!isResume) optimizationStartEdit = studio.poseEdit;
+      studio.history?.begin("Optimise shape");
     },
+    onEnd() { studio.history?.commit("Optimise shape"); },
     onChange() { showEditedPose("optimized"); },
-    onRestore() { showEditedPose(optimizationStartEdit); },
+    onBeforeRestore() { studio.history?.begin("Restore optimisation start"); },
+    onRestore() {
+      showEditedPose(optimizationStartEdit);
+      studio.history?.commit("Restore optimisation start");
+    },
   });
   const ordinaryWidth = {
     min: controls.ribbonWidth.min, max: controls.ribbonWidth.max,
@@ -359,9 +365,20 @@
       report(error);
       return false;
     }
+    studio.setRunning(false);
+    optimizer.pause();
+    studio.finishDrag?.();
+    // Mirror changes orientation but preserves the labels of the hinges.
+    const mirror = !options.resume && options.alternateComment !== undefined;
+    const action = mirror ? "Mirror" : "Load model";
+    const selectedVertex = studio.selectedVertex;
+    studio.history?.begin(action, "model");
     try {
       installModel(next, data, name, sampleKey, options);
+      if (mirror && selectedVertex >= 0) studio.selectVertex(selectedVertex);
       loadedSource = [data, name, sampleKey, options];
+      studio.history?.commit(action);
+      if (!options.resume) document.dispatchEvent(new CustomEvent("studio-loaded", { detail: action }));
       return true;
     } catch (error) {
       report(error);
@@ -374,22 +391,25 @@
           console.error(again);
         }
       }
+      studio.history?.commit(action);
       return false;
     }
   }
 
   function installModel(next, data, name, sampleKey, options) {
-    studio.setRunning(false);
+    const resume = options.resume;
     studio.model = next;
+    studio.sourceHinges = data.hinges;
     studio.invalidatePrintContacts();
     element("compareField").options[1].disabled = studio.model.sign === 1;
     if (studio.model.sign === 1) element("compareField").value = "2";
     studio.clearFlowComparison();
-    studio.poseEdit = "";
-    studio.initialPoseEdit = "";
-    studio.previousStart = null;
-    element("startSource").textContent = "Loaded model";
-    element("undoStart").hidden = true;
+    studio.poseEdit = resume?.poseEdit ?? "";
+    studio.initialPoseEdit = resume?.initialPoseEdit ?? "";
+    studio.previousStart = resume?.previousStart ?? null;
+    element("startSource").textContent = resume?.startLabel ?? "Loaded model";
+    element("undoStart").hidden = !studio.previousStart;
+    if (resume) studio.history.restoreState(next, resume);
     optimizer.reset();
     studio.pendingTorsion = null;
     studio.pendingPhase = null;
@@ -403,8 +423,8 @@
     }
     studio.alternateMirrorComment = options.alternateComment ?? "";
     studio.currentSampleKey = sampleKey;
-    studio.currentSampleMirror = false;
-    studio.currentFileName = name.replace(/\.json$/i, "") || studio.model.name;
+    studio.currentSampleMirror = resume?.source.sampleMirror ?? options.sampleMirror ?? false;
+    studio.currentFileName = resume?.source.fileName || name?.replace(/\.json$/i, "") || studio.model.name;
     studio.currentCircle = options.circle === undefined
       ? studio.circleFromMetadata(studio.modelMetadata) || studio.orbits.principalCircle(studio.model)
       : options.circle;
@@ -412,14 +432,16 @@
     studio.generatedSource = options.generated || null;
     fitModelWidth(Boolean(sampleKey || studio.generatedSource || options.libraryMirror), options.halfWidth);
     element("commentEditor").open = false;
-    studio.resetDisplay();
+    studio.resetDisplay(resume?.displayRotation);
     studio.populateFlows();
+    if (resume) controls.flow.value = String(resume.flow);
     syncTorsionSlider();
-    element("selectedExample").textContent = sampleKey
-      ? studio.friendlyName(sampleKey, data) : studio.modelMetadata.label || studio.currentFileName;
-    element("configurationTag").textContent = `N = ${studio.model.n} · ${
-      studio.generatedSource ? "generated" : sampleKey ? studio.sampleSource : "file"
-    }`;
+    element("selectedExample").textContent = resume?.source.label ?? (sampleKey
+      ? studio.friendlyName(sampleKey, data) : studio.modelMetadata.label || studio.currentFileName);
+    const source = studio.generatedSource ? "generated" : studio.currentSampleMirror ? "mirror"
+      : sampleKey ? studio.sampleSource : "file";
+    const state = studio.poseEdit === "optimized" ? "optimised" : studio.poseEdit;
+    element("configurationTag").textContent = `N = ${studio.model.n} · ${state || source}`;
     element("cycleStatus").textContent =
       `K${studio.model.n} · ${studio.model.sign === 1 ? "oriented" : "anti-oriented"}`;
     setEditState();
@@ -435,7 +457,9 @@
     studio.rebuildGeometry();
     studio.resetCamera();
     // The diagnostics have just located a sample on its circle.
-    if (sampleKey) studio.samplePhase = studio.currentPhase;
+    // Mirroring a catalogue item retains the phase of the original sample.
+    if (resume) studio.samplePhase = resume.source.samplePhase;
+    else if (!options.libraryMirror) studio.samplePhase = sampleKey ? studio.currentPhase : 0;
     studio.writeHash();
   }
 

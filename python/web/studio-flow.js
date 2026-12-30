@@ -15,6 +15,7 @@
   const maxTurnsPerSecond = 2;
   const maxSolverStep = 0.008;
   let torsionReleased = false;
+  let phaseReleased = false;
 
   function updatePlayback() {
     const backwards = direction < 0;
@@ -34,6 +35,9 @@
 
   function setRunning(next) {
     if (next) optimizer.reset();
+    else studio.recordingTurn = null;
+    if (next && !studio.running) studio.history?.begin("Run flow");
+    if (!next && studio.running) studio.history?.commit("Run flow");
     studio.running = Boolean(next);
     if (studio.model) updateStartControls();
     updatePlayback();
@@ -297,6 +301,40 @@
     ring.update();
   }
 
+  // A phase turn has known flow duration only when the field has a
+  // non-zero closed-form proportionality factor on the current circle.
+  function phaseTurn() {
+    const model = studio.model, flow = selectedFlow(), motion = circleMotion(model, flow);
+    if (!motion?.closedForm || Math.abs(motion.rate) < 1e-10 || printState.enabled) return null;
+    const duration = direction / Math.abs(motion.rate);
+    if (model.flowTime + duration === model.flowTime) return null;
+    return { model, flow, direction, start: model.flowTime, duration,
+      fraction: motion.fraction, sign: Math.sign(direction * motion.rate), progress: 0,
+      curvatures: model.curvatures.slice(), torsion: model.torsionAngle };
+  }
+
+  function stepTurn(turn, elapsed) {
+    if (turn.model !== studio.model || turn.direction !== direction ||
+        turn.flow !== selectedFlow() || !studio.currentCircle || studio.poseEdit ||
+        studio.recorder?.state !== "recording") {
+      setRunning(false);
+      return;
+    }
+    turn.progress = Math.min(1, turn.progress + elapsed / 6);
+    const phase = turn.fraction + turn.sign * turn.progress;
+    if (turn.progress === 1) {
+      // Preserve the exact loaded numbers, even for a rounded catalogue pose.
+      turn.model.curvatures = turn.curvatures;
+      turn.model.torsionAngle = turn.torsion;
+      turn.model.update();
+    } else moveOnCircle(turn.model, studio.currentCircle, phase);
+    const time = turn.start + turn.duration * turn.progress;
+    turn.model.recordFlow(turn.flow, time - turn.model.flowTime);
+    turn.model.flowTime = time;
+    rebuildGeometry();
+    if (turn.progress === 1) setRunning(false);
+  }
+
   // An integrated flow that started on a critical circle is returned to the
   // point of the circle at its phase while the pose is still on the circle.
   function keepOnCircle() {
@@ -324,18 +362,25 @@
   function stepFlow() {
     setRunning(false);
     optimizer.reset();
-    const requested = direction * playbackRate() * 0.0012;
-    const calls = Math.ceil(Math.abs(requested) / maxSolverStep);
-    if (!advanceSelectedFlow(requested, calls, Infinity, maxTurnsPerSecond / 60)) return;
-    studio.model.project(3);
-    studio.projectionCounter = 0;
-    rebuildGeometry();
+    studio.history?.begin("Single step");
+    try {
+      const requested = direction * playbackRate() * 0.0012;
+      const calls = Math.ceil(Math.abs(requested) / maxSolverStep);
+      if (!advanceSelectedFlow(requested, calls, Infinity, maxTurnsPerSecond / 60)) return;
+      studio.model.project(3);
+      studio.projectionCounter = 0;
+      rebuildGeometry();
+    } finally {
+      studio.history?.commit("Single step");
+    }
   }
 
-  function reverseFlow() {
-    direction *= -1;
+  function setPlaybackDirection(value) {
+    direction = value < 0 ? -1 : 1;
     updatePlayback();
   }
+
+  function reverseFlow() { setPlaybackDirection(-direction); }
 
   function updateStartControls() {
     const { model } = studio;
@@ -350,12 +395,14 @@
   function resetShape() {
     if (!studio.model) return;
     setRunning(false);
+    optimizer.reset();
+    studio.history?.begin("Return to start");
     studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
     studio.setEditState();
     studio.model.restore();
-    optimizer.reset();
     showEditedPose(studio.initialPoseEdit);
     studio.writeHash();
+    studio.history?.commit("Return to start");
     toast("Returned to the start pose at t = 0.");
   }
 
@@ -371,11 +418,12 @@
         if (succeeded) invalidatePrintContacts();
         if (model.torsionAngle !== previous) markEdited();
         controls.torsion.value = String(model.torsionAngle);
-        studio.setEditState(succeeded ? "Constraints restored" : "Limit reached", succeeded ? "" : "warn");
-        if (!succeeded) {
+        const reached = succeeded && Math.abs(model.torsionAngle - requested) < 1e-9;
+        studio.setEditState(reached ? "Constraints restored" : "Limit reached", reached ? "" : "warn");
+        if (!reached) {
           toast(model.n === 6 && model.sign === -1
             ? "An anti-oriented ring with six hinges closes only at μ = π/2."
-            : "That torsion value is not reachable on this local branch.");
+            : `That torsion is not reachable here. Current μ = ${model.torsionAngle.toFixed(6)} rad.`);
         }
         rebuildGeometry();
       }
@@ -383,8 +431,15 @@
         // Re-centre the window of the slider on the torsion that was reached.
         torsionReleased = false;
         if (model) syncTorsionSlider();
+        studio.history?.commit("Change torsion");
+        studio.writeHash();
       }
       if (studio.pendingPhase !== null && studio.currentCircle) {
+        // A bed preview may set a phase directly, without a slider gesture.
+        if (studio.history && !studio.history.active) {
+          studio.history.begin("Change phase");
+          phaseReleased = true;
+        }
         studio.currentPhase = studio.pendingPhase;
         studio.pendingPhase = null;
         try {
@@ -397,6 +452,11 @@
         }
         rebuildGeometry();
       }
+      if (phaseReleased) {
+        phaseReleased = false;
+        studio.history?.commit("Change phase");
+        studio.writeHash();
+      }
       if (studio.pendingDragTarget !== null && pointerState.vertex >= 0) {
         const target = studio.pendingDragTarget;
         studio.pendingDragTarget = null;
@@ -406,7 +466,9 @@
         rebuildGeometry();
       }
       optimizer.tick();
-      if (studio.running && elapsed > 0) {
+      if (studio.recordingTurn) {
+        stepTurn(studio.recordingTurn, elapsed);
+      } else if (studio.running && elapsed > 0) {
         const scaledElapsed = playbackRate() * elapsed;
         // Allow up to ten solver calls per 60 Hz frame at 1×, proportionally more at higher rates.
         const maxCalls = Math.min(96, Math.ceil(600 * scaledElapsed));
@@ -421,6 +483,7 @@
       console.error(error);
       setRunning(false);
       studio.pendingTorsion = studio.pendingPhase = studio.pendingDragTarget = null;
+      studio.history?.commit();
       studio.setEditState();
       toast(error instanceof Error ? error.message : String(error));
     }
@@ -473,19 +536,24 @@
     if (event.key === "Escape") showFlowHint(false);
   });
 
-  controls.torsion.addEventListener("input", () => {
+  function queueTorsion(radians, finish = false) {
+    if (!studio.model || !Number.isFinite(radians)) return;
     setRunning(false);
     optimizer.reset();
-    studio.pendingTorsion = Number(controls.torsion.value);
+    studio.history?.begin("Change torsion");
+    studio.pendingTorsion = radians;
+    torsionReleased = finish;
     controls.torsionValue.textContent = `${studio.pendingTorsion.toFixed(4)} rad`;
     studio.setEditState("Solving…", "busy");
-  });
+  }
+  controls.torsion.addEventListener("input", () => queueTorsion(controls.torsion.valueAsNumber));
   controls.torsion.addEventListener("change", () => { torsionReleased = true; });
   controls.resetShape.addEventListener("click", resetShape);
   controls.setInitial.addEventListener("click", () => {
     if (!studio.model) return;
     setRunning(false);
     optimizer.reset();
+    studio.history?.begin("Set start");
     studio.previousStart = {
       state: studio.model.initialState,
       flowTime: studio.model.flowTime,
@@ -501,11 +569,15 @@
     updateDiagnostics();
     element("startSource").textContent = "Custom pose";
     studio.writeHash();
+    studio.history?.commit("Set start");
     toast("Start pose set at t = 0.");
   });
   element("undoStart").addEventListener("click", () => {
     const start = studio.previousStart;
     if (!start) return;
+    setRunning(false);
+    optimizer.reset();
+    studio.history?.begin("Restore previous start");
     studio.model.initialState = start.state;
     // Keep any steps taken since the new start and restore the earlier elapsed time.
     studio.model.flowTime += start.flowTime;
@@ -515,20 +587,22 @@
     element("startSource").textContent = start.label;
     element("undoStart").hidden = true;
     updateDiagnostics();
+    studio.history?.commit("Restore previous start");
     toast("Previous start point restored. Current pose unchanged.");
   });
-  controls.phase.addEventListener("input", () => {
-    if (!studio.currentCircle || studio.poseEdit) return;
+  function queuePhase(turns, finish = false) {
+    if (!studio.currentCircle || studio.poseEdit || !Number.isFinite(turns)) return;
     setRunning(false);
     optimizer.reset();
-    studio.pendingPhase = Number(controls.phase.value);
-  });
-  controls.phase.addEventListener("change", () => {
-    // The slider queues the final pose for the next frame.
-    requestAnimationFrame(() => studio.writeHash());
-  });
+    studio.history?.begin("Change phase");
+    studio.pendingPhase = turns - Math.floor(turns);
+    phaseReleased = finish;
+  }
+  controls.phase.addEventListener("input", () => queuePhase(controls.phase.valueAsNumber));
+  controls.phase.addEventListener("change", () => { phaseReleased = true; });
 
   Object.assign(studio, { setRunning, selectedFlow, flowSymbol, flowLabel, populateFlows,
+    queuePhase, queueTorsion, fieldRoundingError, setPlaybackDirection, playbackDirection: () => direction,
     stepSelectedFlow, updateFlowControls, updateFlowHint, updatePhaseControl, circleMotion,
-    moveOnCircle, stepFlow, reverseFlow, resetShape, updateStartControls, stepFrame, changeContactFlow });
+    moveOnCircle, phaseTurn, stepFlow, reverseFlow, resetShape, updateStartControls, stepFrame, changeContactFlow });
 })(window.KaleidocycleStudio);

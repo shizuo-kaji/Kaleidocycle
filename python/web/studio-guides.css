@@ -1,0 +1,61 @@
+/* Direct numeric editing and Model lab refinements. */
+.geometry .geometry-value {
+  display: inline-flex;
+  align-items: baseline;
+  flex: none;
+  min-height: 26px;
+  padding: 5px 1px;
+  margin: -5px 0;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+}
+.geometry-value:enabled { cursor: text; }
+.geometry-value:enabled strong {
+  text-decoration: underline dotted var(--faint);
+  text-underline-offset: 3px;
+}
+.geometry-value:enabled:hover strong, .geometry-value:focus-visible strong { color: var(--lime); }
+.geometry-entry {
+  width: 116px;
+  max-width: 48%;
+  margin: -5px 0;
+  padding: 4px;
+  background: var(--base);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  text-align: right;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.geometry-entry:invalid { outline-color: var(--red); }
+#labUsePhase { margin: 9px 0 -5px; padding: 6px 9px; border: 1px solid var(--line); }
+#labCritical .branch-field output.lab-adjusted { color: var(--amber); }
+
+/* Only displayed during an investigation. */
+#studyGuide {
+  border-color: color-mix(in srgb, var(--mint) 40%, transparent);
+  padding: 12px;
+  font-size: 12px;
+}
+#studyTitle { color: var(--mint); font-weight: 600; }
+.compact-panel #studyGuide:first-child { margin-top: 8px; margin-bottom: 8px; padding: 9px 12px; }
+#studyPrompt { margin: 6px 0 9px; }
+.guide-buttons { display: flex; gap: 6px; }
+.guide-buttons button {
+  min-height: 31px;
+  padding: 4px 10px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.guide-buttons button:hover:enabled { background: var(--surface-hover); }
+.guide-buttons button:disabled { cursor: default; opacity: .4; }
+#studyExit { margin-right: auto; padding-inline: 2px; border-color: transparent; color: var(--muted); }
+#studyNext { color: var(--lime); border-color: var(--line-strong); }
+@media (pointer: coarse) {
+  .geometry-entry { font-size: 16px; }
+  .guide-buttons button, #labUsePhase { min-height: 36px; }
+}

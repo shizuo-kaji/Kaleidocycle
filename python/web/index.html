@@ -7,6 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23141b17'/%3E%3Cpath d='M19 14v36m0-18 23-18M19 32l25 18' fill='none' stroke='%23c9f28c' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
   <title>Kaleidocycle Studio</title>
   <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="studio-guides.css">
 </head>
 <body>
   <div class="app">
@@ -61,9 +62,10 @@
       <div class="view-tools" aria-label="View tools">
         <button class="icon-button" id="resetView" title="Reset the camera (V)" aria-label="Reset the camera">⌂</button>
         <button class="icon-button" id="autoRotate" title="Turntable rotation (A)" aria-label="Turntable rotation" aria-pressed="false">↻</button>
-        <button class="icon-button" id="captureView" title="Save a PNG image" aria-label="Save a PNG image">⇩</button>
-        <button class="icon-button" id="recordView" title="Record a video clip" aria-label="Record a video clip" aria-pressed="false">●</button>
-        <button class="icon-button" id="copyLink" title="Copy a link to this model" aria-label="Copy a link to this model">⧉</button>
+        <button class="icon-button" id="present" title="Presentation view (F)" aria-label="Presentation view" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></button>
+        <button class="icon-button" id="openCapture" title="Save a figure or record a clip" aria-label="Save a figure or record a clip" aria-haspopup="dialog">⇩</button>
+        <button class="icon-button" id="recordView" title="Stop recording" aria-label="Stop recording" aria-pressed="false" hidden>●</button>
+        <button class="icon-button" id="copyLink" title="Share a model, pose or scene" aria-label="Share a model, pose or scene" aria-haspopup="dialog">⧉</button>
         <button class="icon-button" id="toggleHelp" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
       </div>
       <div id="helpOverlay" hidden>
@@ -74,9 +76,13 @@
           <dt>B</dt><dd>Reverse the flow direction</dd>
           <dt>[ ]</dt><dd>Previous or next flow X(j)</dd>
           <dt>R</dt><dd>Return to the start pose</dd>
-          <dt>Set start</dt><dd>Use the current pose at t = 0</dd>
+          <dt>Set as start</dt><dd>Use the current pose at t = 0</dd>
           <dt>Speed</dt><dd>Press the rate to return to 1×</dd>
           <dt>M</dt><dd>Mirror dual</dd>
+          <dt>⌘ / Ctrl Z</dt><dd>Undo an edit · add Shift to redo</dd>
+          <dt>F</dt><dd>Presentation view · Esc to leave</dd>
+          <dt>+ / −</dt><dd>Zoom in / out, or pinch</dd>
+          <dt>Click</dt><dd>Follow a vertex in the plots</dd>
           <dt>V</dt><dd>Reset the camera</dd>
           <dt>A</dt><dd>Turntable rotation</dd>
           <dt>P</dt><dd>Show or hide the printable links</dd>
@@ -86,6 +92,7 @@
         </dl>
       </div>
 
+      <canvas id="referenceView" hidden aria-label="Reference A"></canvas>
       <span id="profileVertex" aria-hidden="true" hidden></span>
       <div id="printContactOverlay" hidden>
         <svg id="printContactMarkers" aria-hidden="true">
@@ -138,12 +145,45 @@
           </section>
           <section id="viewportAnalysis" aria-labelledby="toggleViewportAnalysis" hidden></section>
         </div>
+        <div class="inspector-rack">
+          <button id="toggleTrace" type="button" title="Record sampled poses and scrub through the motion" aria-expanded="false" aria-controls="tracePanel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10h4l3-6 4 12 3-6h4"/></svg>Trace</button>
+          <button id="pinPose" type="button" title="Keep this pose as reference A. The start pose and flow time stay unchanged.">Pin A</button>
+          <button id="splitPose" type="button" title="Compare A and the current ring with a shared camera" aria-pressed="false" hidden>Split</button>
+          <button id="clearPose" type="button" title="Clear reference A" aria-label="Clear reference A" hidden>×</button>
+        </div>
         <div class="status-rack">
           <div class="pill"><span class="signal"></span><strong id="cycleStatus" role="status">Loading</strong></div>
           <div class="pill" id="closurePill">Closure <strong id="closureStatus">—</strong></div>
           <div class="pill" id="flowPill"><strong id="flowTime" title="Flow time">t = 0</strong></div>
         </div>
       </div>
+      <span id="crossingPoint" aria-label="Self-contact of edges 0 and 6" hidden></span>
+      <div id="compareReadout" hidden></div>
+      <section id="tracePanel" aria-label="Flow trace" hidden>
+        <div class="trace-head">
+          <select id="traceMetric" aria-label="Trace quantity">
+            <option value="curvature">Curvature κ</option>
+            <option value="paired">κ · X(1) vs X(2)</option>
+            <option value="linking">Self-linking SL</option>
+            <option value="writhe">Writhe Wr</option>
+            <option value="hamiltonian1">Energy E₁</option>
+            <option value="hamiltonian2">Energy E₂</option>
+            <option value="closure">Closure error</option>
+            <option value="gap">Strand gap</option>
+          </select>
+          <output id="traceValue"></output>
+          <button id="traceCrossing" title="Inspect the known crossing along X(1) from this example's original pose" hidden>Contact</button>
+          <button id="tracePrevious" title="Swap with the previous run" aria-label="Restore previous run" hidden>⇄</button>
+          <button id="traceClear" title="Start a new trace at the current pose" aria-label="Clear trace">↺</button>
+          <button id="traceCSV" title="Save these samples as CSV">CSV</button>
+          <button id="traceClose" title="Close trace" aria-label="Close trace">×</button>
+        </div>
+        <div class="trace-plot">
+          <canvas id="traceGraph" aria-hidden="true"></canvas>
+          <input id="traceSeek" type="range" aria-label="Revisit a recorded pose" min="0" step="1" max="0" value="0">
+        </div>
+        <div class="trace-axis"><span id="traceLeft"></span><span id="tracePosition"></span><span id="traceRight"></span></div>
+      </section>
       <div id="editState" role="status"></div>
       <div id="dropZone">Drop a kaleidocycle JSON file here</div>
       <div id="fatalError"></div>
@@ -152,7 +192,11 @@
     <aside class="panel" aria-label="Kaleidocycle controls">
       <div class="studio-header">
         <div class="model-title">
-          <strong id="selectedExample">Loading…</strong>
+          <button type="button" id="selectedExample" title="Browse examples" aria-haspopup="dialog" aria-controls="exampleLibrary">Loading…</button>
+          <div class="history-tools" role="group" aria-label="Edit history">
+            <button id="undoPose" title="Undo (⌘ / Ctrl Z)" aria-label="Undo" disabled>↶</button>
+            <button id="redoPose" title="Redo (⌘ / Ctrl Shift Z)" aria-label="Redo" disabled>↷</button>
+          </div>
         </div>
         <div class="model-actions" role="group" aria-label="Choose model">
           <button type="button" id="browseExamples" aria-haspopup="dialog" aria-controls="exampleLibrary" disabled>
@@ -187,25 +231,25 @@
               Mirror
             </button>
           </div>
-          <label class="control">
-            <span class="label-line"><span>Torsion angle μ</span><strong id="torsionValue">—</strong></span>
+          <div class="control">
+            <span class="label-line"><label for="torsion">Torsion angle μ</label><strong id="torsionValue">—</strong></span>
             <input id="torsion" type="range" min="0.2" max="2.94" step="0.002" aria-describedby="torsionNote">
-          </label>
+          </div>
           <p class="hint" id="torsionNote" hidden>Anti-oriented K6 closes only at μ = π/2.</p>
-          <label class="control" id="phaseControl" title="Move along the critical circle without changing torsion" hidden>
-            <span class="label-line"><span>Phase on the critical circle</span><strong id="phaseValue">—</strong></span>
+          <div class="control" id="phaseControl" title="Move along the critical circle without changing torsion" hidden>
+            <span class="label-line"><label for="phase">Phase on the critical circle</label><strong id="phaseValue">—</strong></span>
             <input id="phase" type="range" min="0" max="1" step="0.0005" value="0" disabled>
-          </label>
+          </div>
           <label class="handle-toggle" title="Show white handles and drag them to edit the shape at fixed torsion">
             <input id="showHandles" type="checkbox" checked>Drag vertices
           </label>
           <div class="start-pose">
             <div class="label-line">
               <span>Start pose</span><strong id="startSource">Loaded model</strong>
-              <button id="undoStart" type="button" title="Restore the previous start point without moving the ring" hidden>Undo</button>
+              <button id="undoStart" type="button" title="Restore the previous start point without moving the ring" hidden>Restore previous start</button>
             </div>
             <div class="button-grid">
-              <button class="ghost-button" id="setInitial" title="Pause and use this pose as the start of the current model. Flow time returns to zero.">Set start here</button>
+              <button class="ghost-button" id="setInitial" title="Pause and use this pose as the start of the current model. Flow time returns to zero.">Set as start</button>
               <button class="ghost-button" id="resetShape" title="Pause and return to the start pose at t = 0 (R)">Return to start</button>
             </div>
           </div>
@@ -216,7 +260,7 @@
           <div class="label-line" id="configurationTag">—</div>
           <div class="button-grid control">
             <button class="ghost-button" id="openFile">Open JSON…</button>
-            <button class="ghost-button" id="exportFile">Export JSON</button>
+            <button class="ghost-button" id="exportFile" title="Save the current pose as a kaleidocycle JSON file">Save pose</button>
           </div>
           <input id="fileInput" type="file" accept=".json,application/json" hidden>
           <p class="model-description" id="modelDescription"></p>
@@ -224,7 +268,7 @@
           <details class="comment-editor" id="commentEditor">
             <summary>Edit example comment</summary>
             <textarea id="exampleComment" aria-label="Example comment" aria-describedby="commentHelp" rows="4"></textarea>
-            <div id="commentHelp">Use $…$ for inline maths or $$…$$ for a displayed equation. Export JSON to save.</div>
+            <div id="commentHelp">Use $…$ for inline maths or $$…$$ for a displayed equation. Choose Save pose to keep your changes.</div>
           </details>
           <div class="chips" id="modelChips"></div>
         </details>
@@ -249,8 +293,18 @@
             <span class="label-line"><span>Surface opacity</span><strong id="opacityValue">0.86</strong></span>
             <input id="surfaceOpacity" type="range" min="0.25" max="1" step="0.01" value="0.86">
           </label>
-          <label class="switch-row control"><span>Show centre-line</span><input id="showCentreline" type="checkbox" checked></label>
+          <label class="control">
+            <span class="label-line"><span>Motion vectors</span></span>
+            <select id="motionVectors" aria-label="Motion vectors">
+              <option value="off">Off</option>
+              <option value="flow">Flow velocity</option>
+              <option value="hessian">Selected Hessian mode</option>
+            </select>
+          </label>
+          <label class="switch-row control" title="Follow the selected vertex in the displayed coordinate system"><span>Vertex trail</span><input id="vertexTrail" type="checkbox"></label>
+          <label class="switch-row"><span>Show centre-line</span><input id="showCentreline" type="checkbox" checked></label>
           <label class="switch-row"><span>Show hinge axes</span><input id="showHinges" type="checkbox" checked></label>
+          <label class="switch-row"><span>Ground &amp; grid</span><input id="showGround" type="checkbox"></label>
           <label class="switch-row" title="Display each frame by the rotation closest to the previous one, so a motion is shown without its rigid drift"><span>Remove rigid drift</span><input id="stabilise" type="checkbox" checked></label>
         </details>
       </div>
@@ -413,9 +467,32 @@
         <div id="fdmPanel">
           <section class="card" aria-labelledby="fdmTitle">
             <div class="card-title"><h3 id="fdmTitle">Link design</h3><span id="fdmPrinter">P2S · PLA Basic</span></div>
-            <div id="fdmDesign" class="print-methods segmented" role="radiogroup" aria-labelledby="fdmTitle" aria-describedby="fdmSupportHint">
-              <label title="Twisted links with removable supports on the build plate"><input id="fdmRibbon" type="radio" name="fdmDesign" value="ribbon" checked>Ribbon</label>
-              <label title="Self-supporting links with no added supports or brims"><input id="fdmSupportFree" type="radio" name="fdmDesign" value="support-free">Support-free</label>
+            <div id="fdmDesign" class="print-designs" role="radiogroup" aria-labelledby="fdmTitle" aria-describedby="fdmSupportHint">
+              <label title="A continuous twisted strip with removable supports">
+                <input id="fdmRibbon" type="radio" name="fdmDesign" value="ribbon" checked>
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path d="M4 5Q22 10 40 5V31Q22 26 4 31Z"/></svg>
+                Ribbon
+              </label>
+              <label title="A single large opening with continuous side rails. Use removable supports.">
+                <input id="fdmFrame" type="radio" name="fdmDesign" value="frame">
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path fill-rule="evenodd" d="M4 5Q22 10 40 5V31Q22 26 4 31ZM10 11H34V25H10Z"/></svg>
+                Open frame
+              </label>
+              <label title="Three openings follow the twist of each link. Clear the supports from each opening.">
+                <input id="fdmDiamond" type="radio" name="fdmDesign" value="diamond">
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path fill-rule="evenodd" d="M4 5H40V31H4ZM8 18L12 8L16 18L12 28ZM18 18L22 8L26 18L22 28ZM28 18L32 8L36 18L32 28Z"/></svg>
+                Diamonds
+              </label>
+              <label title="A loose ring threaded through two slots on each link. Check the slot supports in the slicer.">
+                <input id="fdmRing" type="radio" name="fdmDesign" value="ring">
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path fill-rule="evenodd" d="M6 5H38V31H6ZM11 10H16V26H11ZM28 10H33V26H28Z"/><path d="M13 16c0 9 18 9 18 0" fill="none" stroke="#111814" stroke-width="5"/><path d="M13 16c0 9 18 9 18 0" fill="none" stroke="#ffca73" stroke-width="2.5"/></svg>
+                Captive ring
+              </label>
+              <label title="Self-supporting links with no added supports or brims">
+                <input id="fdmSupportFree" type="radio" name="fdmDesign" value="support-free">
+                <svg viewBox="0 0 44 36" aria-hidden="true"><path d="M3 31V20L19 4H25L41 20V31H32V23L22 13L12 23V31Z"/></svg>
+                Support-free
+              </label>
             </div>
             <details id="fdmSlicer">
               <summary id="fdmSupportHint"></summary>
@@ -611,6 +688,22 @@
       </figure>
     </div>
   </dialog>
+  <dialog class="output-dialog" id="shareDialog" aria-labelledby="shareTitle">
+    <form method="dialog"><h2 id="shareTitle">Share</h2><button aria-label="Close">×</button></form>
+    <p id="linkScope"></p>
+    <button class="ghost-button" id="copyModelLink">Copy model link</button>
+    <button class="ghost-button" id="savePose">Save current pose · JSON</button>
+    <button class="ghost-button" id="saveScene" title="Save the pose and start, camera, surface, flow, selected vertex and analysis view. Print settings, edit history and traces stay local.">Save scene · JSON</button>
+    <button class="ghost-button" id="loadScene">Open pose or scene…</button>
+  </dialog>
+  <dialog class="output-dialog" id="captureDialog" aria-labelledby="captureTitle">
+    <form method="dialog"><h2 id="captureTitle">Figure &amp; video</h2><button aria-label="Close">×</button></form>
+    <label>Include<select id="captureLayout"><option value="model">3D only</option><option value="analysis">3D + analysis plot</option><option value="trace">3D + trace</option></select></label>
+    <label>Background<select id="captureBackground"><option value="studio">Studio</option><option value="paper">White paper</option><option value="transparent">Transparent · PNG</option></select></label>
+    <label id="recordTurnOption" hidden title="Record one phase turn in the chosen direction in about six seconds. The flow clock advances by one period."><span>Record one phase turn</span><input type="checkbox" id="recordTurn"></label>
+    <p id="captureHint"></p>
+    <div class="button-grid"><button class="primary-button" id="captureView">Save PNG</button><button class="ghost-button" id="startRecording">Record clip</button></div>
+  </dialog>
   <div id="printFitTip" role="tooltip" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="vendor/three.min.js"></script>
@@ -648,6 +741,11 @@
   <script src="studio-permalink.js"></script>
   <script src="studio-io.js"></script>
   <script src="studio-fdm.js"></script>
+  <script src="studio-history.js"></script>
+  <script src="studio-compare.js"></script>
+  <script src="studio-trace.js"></script>
+  <script src="studio-guides.js"></script>
+  <script src="studio-vectors.js"></script>
   <script src="studio-main.js"></script>
 </body>
 </html>

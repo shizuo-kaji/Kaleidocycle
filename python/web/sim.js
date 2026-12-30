@@ -1470,6 +1470,7 @@
     ribbonHalfWidths,
     ribbonPlateMesh,
     secondHamiltonian,
+    segmentDistance,
     twistedShift,
   });
 })(typeof window === "undefined" ? globalThis : window);

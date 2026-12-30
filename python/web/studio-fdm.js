@@ -10,8 +10,10 @@
   group.visible = false;
   studio.modelGroup.add(group);
   const material = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.03 });
+  const ornamentMaterial = new THREE.MeshStandardMaterial({ color: 0xda7518, roughness: 0.48, metalness: 0.28 });
   const autoPhase = element("fdmAutoPhase");
   const span = window.KaleidocycleCompact.width;
+  const ringGap = window.KaleidocycleCompact.ringGap.toFixed(2) + " mm";
   const width = element("fdmWidth"), fit = element("fdmFit");
   width.min = span.min;
   width.max = span.max;
@@ -27,24 +29,39 @@
     { n: 6, size: "76 × 76 × 17", grams: 17, walls: 3 },
     { n: 7, size: "79 × 79 × 35", grams: 21 },
     { n: 8, size: "94 × 94 × 44", grams: 26, arachne: true, spacing: 0.30, narrow: false },
-    { n: 9, size: "106 × 106 × 30", grams: 26 },
-    { n: 10, size: "114 × 114 × 49", grams: 35, outer: 0.45, spacing: 0.30 },
+    { n: 9, size: "106 × 106 × 30", grams: 26, outer: 0.42,
+      variants: [{ designs: ["ring"], threshold: 22 }, { designs: ["diamond", "frame"] }] },
+    { n: 10, size: "114 × 114 × 49", grams: 35, outer: 0.45, spacing: 0.30,
+      variants: [{ designs: ["ring"] }] },
     { n: 12, size: "141 × 141 × 34", grams: 37, arachne: true,
-      variants: [{ width: 20, spacing: 0.20, outer: 0.40, threshold: 35 }] },
-    { n: 20, m: 4, size: "211 × 211 × 32", grams: 59, arachne: true, spacing: 0.30, narrow: false },
+      variants: [
+        { designs: ["ribbon"], width: 20, spacing: 0.20, outer: 0.40, threshold: 35 },
+        { designs: ["ring"], edge: 60, width: 60, outer: 0.42, threshold: 35, arachne: false, trialOnly: true },
+        { designs: ["ring"], outer: 0.40, threshold: 22 },
+        { designs: ["diamond", "frame"], spacing: 0.20, outer: 0.40, arachne: false, narrow: false },
+      ] },
+    { n: 20, m: 4, size: "211 × 211 × 32", grams: 59, arachne: true, spacing: 0.30, narrow: false,
+      variants: [{ designs: ["ring"], outer: 0.42 }] },
     { n: 20, m: 5, j: 2, size: "128 × 128 × 42", grams: 59, tree: true, narrow: false },
     { n: 24, m: 6, edge: 29, size: "237 × 230 × 24", grams: 63, outer: 0.50, spacing: 0.20, narrow: false },
   ].map(data => {
     const preset = { m: 3, j: 1, edge: 34, width: span.default, ...data };
     return { ...preset, key: `print-k${preset.n}-m${preset.m}-j${preset.j}` };
   });
+  // The mirror of K9 has a separate ring recipe but no Ribbon library entry.
+  const slicerRecipes = [...presets, { n: 9, m: 6, j: 1, edge: 34, width: span.default,
+    variants: [{ designs: ["ring"], outer: 0.45, spacing: 0.30 }], ringOnly: true }];
   const edge = element("fdmEdge"), gap = element("fdmGap"), bed = element("fdmBed");
   const dimensions = new Map();
-  let compact = element("fdmRibbon").checked;
+  const selectedDesign = () => element("fdmDesign").querySelector(":checked").value;
+  let compact = selectedDesign() !== "support-free";
   const formats = { fdm3mf: "3mf", fdmStl: "stl", fdmTrial: "trial" };
   const { samples } = Planner;
   let active = element("printProcess").querySelector(":checked").value === "fdm";
   let model, configuration, sourceCircle, circle, unit, revision = 0, timer, unavailable = false;
+  // A scene may restore the camera before its asynchronous bed mesh exists.
+  // Only that build should skip automatic framing.
+  let keepCameraRevision = -1;
 
   function printTip() {
     return "Keep the export orientation. " + element("fdmSupportHint").textContent + ".";
@@ -69,7 +86,8 @@
     const tight = value < Number(gap.max)
       ? "If it still binds or fuses after cleaning, try " + (value + step).toFixed(2) + " mm."
       : "At maximum clearance. Check first-layer spread if stiff.";
-    const text = gap.validity.valid ? loose + " " + tight + " Print Test joints first."
+    const ring = selectedDesign() === "ring" ? " The loose ring has a separate " + ringGap + " radial gap." : "";
+    const text = gap.validity.valid ? loose + " " + tight + ring + " Print Test joints first."
       : "Use " + gap.min + "–" + gap.max + " mm in " + gap.step + " mm steps.";
     gap.parentElement.dataset.fit = text;
     gap.setAttribute("aria-description", text);
@@ -85,11 +103,15 @@
 
   function showSlicerAdvice() {
     const hint = element("fdmAdvice"), summary = element("fdmSupportHint");
-    const recipe = compact && circle && presets.find(p => p.n === circle.n &&
-      p.m === circle.winding && p.j === circle.level);
-    const variant = recipe?.variants?.find(v => v.width === width.valueAsNumber &&
-      edge.valueAsNumber === recipe.edge && gap.valueAsNumber === Fdm.defaults.clearance);
-    const preset = variant ? { ...recipe, ...variant } : recipe;
+    const design = selectedDesign();
+    const recipe = compact && circle && slicerRecipes.find(p => p.n === circle.n &&
+      p.m === circle.winding && p.j === circle.level && (!p.ringOnly || design === "ring"));
+    const variant = recipe?.variants?.find(v => v.designs.includes(design) &&
+      (v.edge === undefined || v.edge === edge.valueAsNumber) &&
+      (v.width === undefined || v.width === width.valueAsNumber));
+    // The wall settings in a Ribbon example may be unsuitable for thin
+    // webs and separate rings. Only carry its support style across.
+    const preset = variant ? { ...recipe, ...variant } : design === "ribbon" ? recipe : { tree: recipe?.tree };
     summary.textContent = compact ? (preset?.tree ? "Tree" : "Snug") + " supports · build plate only"
       : "Disable supports and brims";
     summary.title = "Show slicer settings. " + printTip();
@@ -106,9 +128,18 @@
       (preset?.arachne ? "Use Arachne. " : preset?.outer ? "Use Classic. " : "") +
       (preset?.narrow === false ? "Disable Detect narrow internal solid infill. " : "") +
       (preset?.outer ? "Set outer wall line width to " + preset.outer.toFixed(2) + " mm. " : "");
-    hint.textContent = "Bambu Studio · " + support + ", both Z gaps to " +
+    const reference = preset && (design === "ribbon" || variant) &&
+      width.valueAsNumber === preset.width && edge.valueAsNumber === preset.edge &&
+      gap.valueAsNumber === Fdm.defaults.clearance && bed.valueAsNumber === 256;
+    const intro = !reference ? "Starting point only. Check this combination in your slicer. "
+      : preset.trialOnly ? "Sliced for the joint sample only. " : "Bambu Studio · ";
+    const finish = design === "ring"
+      ? "Gold marks loose rings in the preview. Support can enter the " + ringGap +
+        " gaps. Check the first layer of every ring and both slots on the sample and the complete assembly."
+      : design === "diamond" || design === "frame" ? "Remove support from each opening before turning the links." : "";
+    hint.textContent = intro + support + ", both Z gaps to " +
       "0.20 mm and top interface spacing to " + spacing + " mm. Disable independent support layer height. " +
-      extra + "Keep the assembly at 100% and supports outside the hinges. Select your printer in the slicer.";
+      extra + "Keep the assembly at 100% and supports outside the hinges. " + finish;
   }
 
   function showDesign() {
@@ -138,6 +169,7 @@
     element("fdmResult").hidden = element("fdmExport").hidden = true;
     fit.textContent = "";
     element("fdmChecks").textContent = "";
+    element("fdmChecks").title = "";
     notice("");
   }
 
@@ -151,9 +183,11 @@
       const index = plan.state ? 0 : i >> 1;
       mesh.setMatrixAt(index, matrix.fromArray(m));
       mesh.setColorAt(index, studio.linkColours(i, curvatureScale)[0].clone().convertSRGBToLinear());
+      unit.rings?.[i].setMatrixAt(0, matrix);
     });
     for (const mesh of group.children) {
-      mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
   }
 
@@ -243,7 +277,8 @@
     element("fdmModel").textContent = circle ? `K${model.n} · Γ(${circle.winding}, ${circle.level})`
       : "K" + model.n + " · Current pose";
     element("fdmTrial").title = plan.state
-      ? "Three consecutive links with two working hinges in the same print orientation"
+      ? "Three consecutive links with two working hinges in the same print orientation." +
+        (unit.cfg.design === "ring" ? " Check all three rings after support removal. The full assembly can sit at a different height." : "")
       : "Two short samples cut from this ring. Check that each hinge turns freely and stays captive.";
     element("fdmSize").textContent = plan.size.map(v => v.toFixed(1)).join(" × ") + " mm";
     const phaseLabel = element("fdmPhase");
@@ -284,13 +319,22 @@
     unit.checked = true;
     refreshButtons();
     element("fdmChecks").textContent = minimum.toFixed(2) + " mm min. gap · " + samples + " poses";
+    element("fdmChecks").title = "All pairs of links checked through the sampled cycle.";
     notice("");
+  }
+
+  function previewMesh(arrays, finish, count) {
+    const mesh = new THREE.InstancedMesh(studio.geometryFromMesh(arrays), finish, count);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    return mesh;
   }
 
   async function build(id) {
     try {
       const base = Fdm.config(edge.valueAsNumber, gap.valueAsNumber);
-      const cfg = compact ? { ...base, compact: true, ribbon_width: width.valueAsNumber } : base;
+      const cfg = compact ? { ...base, compact: true, design: selectedDesign(), ribbon_width: width.valueAsNumber } : base;
       const builder = await studio.loadPrintEngine();
       if (id !== revision) return;
       const phase = circle?.phaseOf(model);
@@ -325,18 +369,32 @@
         element("fdmChecks").title = circle ? "All pairs of links checked through the sampled cycle."
           : "Only this pose was checked. Clearance during motion is unknown.";
       }
-      for (const [key, arrays] of Object.entries(unit.meshes)) {
-        const count = unit.plan.state ? 1 : model.n / 2;
-        const mesh = new THREE.InstancedMesh(studio.geometryFromMesh(arrays), material, count);
-        mesh.castShadow = mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-        instances[key] = mesh;
-        group.add(mesh);
+      if (cfg.design === "ring") {
+        // Separate colours in the preview only. The slicer receives one
+        // build item containing the original closed, disjoint shells.
+        unit.rings = unit.parts.map((part, i) => {
+          const pieces = part.decompose();
+          try {
+            const [body, loop] = pieces.sort((a, b) => b.volume() - a.volume());
+            instances[i] = previewMesh(Print.meshArrays(body), material, 1);
+            return previewMesh(Print.meshArrays(loop), ornamentMaterial, 1);
+          } finally { pieces.forEach(p => p.delete()); }
+        });
+        element("fdmChecks").textContent += " · axial slide";
+        element("fdmChecks").title += " Each ring has " + ringGap +
+          " nominal radial clearance. Checks include full travel along the rail, without tilt or sideways play.";
+      } else {
+        for (const [key, arrays] of Object.entries(unit.meshes)) {
+          instances[key] = previewMesh(arrays, material, unit.plan.state ? 1 : model.n / 2);
+        }
       }
-      element("fdmUnavailable").textContent = "";
+      const risk = unit.ringSupport ? Math.max(...unit.ringSupport) : 0;
+      element("fdmUnavailable").textContent = risk === 2
+        ? "Ring underside blocked. Try another pose or check supports in the slicer."
+        : risk === 1 ? "Limited support access. Check under the rings in the slicer." : "";
       showPlan();
       studio.rebuildGeometry();
-      if (studio.onPrintBed()) studio.resetCamera();
+      if (id !== keepCameraRevision && studio.onPrintBed()) studio.resetCamera();
       if (!unit.checked) await checkMotion(id);
       if (id === revision && !cfg.compact && unit.plan.state &&
           Adaptive.engagement(unit.plan.state.candidate, cfg.clearance) < 0.2) {
@@ -408,11 +466,12 @@
       if (state === "tall") throw new Error("Exceeds P2S build height.");
       if (state !== "fits") throw new Error("Check bed size. This model needs " +
         Math.ceil(Math.max(...size.slice(0, 2))) + " mm across.");
-      const design = cfg.compact ? "ribbon" : "support-free";
+      const design = { diamond: "diamonds", frame: "open-frame", ring: "captive-ring" }[cfg.design]
+        ?? (cfg.compact ? "ribbon" : "support-free");
       const source = circle ? "K" + circle.n + "_m" + circle.winding + "_j" + circle.level
         : ("K" + model.n + "_" + studio.currentFileName.replace(/[^\w.-]+/g, "_") + "_pose");
       const title = source + "_FDM_" + design +
-        (trial ? "_joints" : "_ring") + "_E" + cfg.edge_length +
+        (trial ? "_joints" : cfg.design === "ring" ? "_assembly" : "_ring") + "_E" + cfg.edge_length +
         (cfg.compact ? "_H" + cfg.ribbon_width : "") + "_gap" + cfg.clearance.toFixed(2);
       const half = bed.valueAsNumber / 2, ext = trial ? "3mf" : format;
       const bytes = ext === "3mf"
@@ -458,7 +517,8 @@
   }
 
   function matchingPreset() {
-    if (!compact || !circle || bed.valueAsNumber !== 256 || gap.valueAsNumber !== Fdm.defaults.clearance) return null;
+    if (selectedDesign() !== "ribbon" || !circle || bed.valueAsNumber !== 256 ||
+        gap.valueAsNumber !== Fdm.defaults.clearance) return null;
     return presets.find(p => p.n === circle.n && p.m === circle.winding &&
       p.j === circle.level && p.edge === edge.valueAsNumber && p.width === width.valueAsNumber);
   }
@@ -481,17 +541,21 @@
 
   function recalculate() { sync(true); studio.rebuildGeometry(); }
   element("fdmDesign").addEventListener("change", () => {
-    dimensions.set(compact, { edge: edge.value, width: width.value, gap: gap.value,
-      bed: bed.value, flat: Pose.isCompatible(circle) });
-    compact = element("fdmRibbon").checked;
-    showDesign();
+    const supported = selectedDesign() !== "support-free";
+    if (supported !== compact) {
+      dimensions.set(compact, { edge: edge.value, width: width.value, gap: gap.value,
+        bed: bed.value, flat: Pose.isCompatible(circle) });
+      compact = supported;
+      showDesign();
+    } else updateClearanceTip();
     recalculate();
+    if (!printState.enabled) studio.setPrintEnabled(true);
   });
   autoPhase.addEventListener("change", recalculate);
   edge.addEventListener("input", recalculate);
   width.addEventListener("input", recalculate);
   gap.addEventListener("input", () => { updateClearanceTip(); recalculate(); });
-  bed.addEventListener("input", () => { updatePrinter(); refreshButtons(); });
+  bed.addEventListener("input", () => { updatePrinter(); showSlicerAdvice(); refreshButtons(); });
   element("fdmPlan").addEventListener("click", recalculate);
   element("fdmDefaults").addEventListener("click", () => { setDimensions(); recalculate(); });
   element("fdmPreview").addEventListener("click", () => {
@@ -507,6 +571,7 @@
   for (const [id, format] of Object.entries(formats)) element(id).addEventListener("click", () => save(format));
   showDesign();
   studio.fdm = { group, select, sync, syncDock, update, bedView, presets, loadPreset,
+    keepCameraForBuild() { keepCameraRevision = revision; },
     get presetKey() { return active && !element("printPanel").hidden ? matchingPreset()?.key : null; },
     get compatible() { return !!model && !unavailable; },
     get active() { return active; }, get ready() { return !!unit?.plan; } };

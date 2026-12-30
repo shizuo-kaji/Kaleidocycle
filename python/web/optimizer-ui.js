@@ -77,7 +77,7 @@
     return "Each step decreases or increases E₁ locally over closed designs, according to the selected direction.";
   }
 
-  function create({ getModel, isVisible, onStart, onChange, onRestore }) {
+  function create({ getModel, isVisible, onStart, onEnd, onChange, onBeforeRestore, onRestore }) {
     const el = (id) => document.getElementById(id);
     const objective = el("optimizerObjective"), direction = el("optimizerDirection");
     const run = el("optimizerRun"), restore = el("optimizerRestore");
@@ -118,6 +118,7 @@
     }
 
     function reset() {
+      if (state === "Running") onEnd?.();
       state = "Ready";
       start = null;
       history = [];
@@ -128,6 +129,7 @@
     function pause() {
       if (state === "Running") {
         state = "Paused";
+        onEnd?.();
         render();
       }
     }
@@ -166,6 +168,7 @@
         result = model.optimizeStep(objective.value, direction.value);
       } catch (cause) {
         state = "Stalled";
+        onEnd?.();
         note.textContent = cause.message;
         note.classList.add("error");
         note.hidden = false;
@@ -188,12 +191,15 @@
         note.classList.remove("error");
         note.hidden = false;
       }
+      if (state !== "Running") onEnd?.();
       render();
     }
 
     run.addEventListener("click", toggle);
     restore.addEventListener("click", () => {
       if (!start || getModel() !== start.model) return reset();
+      pause();
+      onBeforeRestore?.();
       start.model.restore(start.pose);
       start.model.flowTime = start.flowTime;
       start.model.flowTimes = { ...start.flowTimes };

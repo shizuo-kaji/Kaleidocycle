@@ -152,22 +152,39 @@
   }
 
   // Measure complete links without cutting away the shared hinges.
-  function check(parts, plan, limit) {
-    const solids = [];
-    let gap = limit + 0.02, pair;
+  function check(parts, plan, limit, sweeps) {
+    const solids = [], owners = [];
+    let gap = limit + 0.02, pair, adjustable;
     try {
-      for (const { key, matrix } of placements(plan)) solids.push(parts[key].transform(matrix));
+      for (const [i, { key, matrix }] of placements(plan).entries()) {
+        // The body includes its centred ring, so test its full sweep
+        // first to identify ring-ring clashes before any tied contacts.
+        if (sweeps) {
+          solids.push(sweeps[i].transform(matrix));
+          owners.push(i);
+        }
+        solids.push(parts[key].transform(matrix));
+        owners.push(i);
+      }
       const boxes = solids.map((s) => s.boundingBox());
       for (let i = 0; i < solids.length; ++i) {
         for (let j = i + 1; j < solids.length; ++j) {
+          // The sweep touches its own stops and contains its printed ring.
+          if (owners[i] === owners[j]) continue;
           const a = boxes[i], b = boxes[j];
           if (a.max.some((v, k) => v + gap < b.min[k] || b.max[k] + gap < a.min[k])) continue;
           const d = solids[i].minGap(solids[j], gap);
           if (!Number.isFinite(d)) throw new Error("the gap measurement failed");
-          if (d < gap) { gap = d; pair = [i, j]; }
+          if (d < gap) {
+            gap = d;
+            pair = [owners[i], owners[j]];
+            // Each sweep precedes its body. Flipping a hinge cannot
+            // relocate the path of a ring on the other link.
+            if (sweeps) adjustable = [i, j].filter(k => k % 2 === 1).map(k => owners[k]);
+          }
         }
       }
-      return { gap, pair, ok: gap + 0.002 >= limit };
+      return { gap, pair, adjustable, ok: gap + 0.002 >= limit };
     } finally { solids.forEach((s) => s.delete()); }
   }
 

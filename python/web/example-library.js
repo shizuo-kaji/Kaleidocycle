@@ -8,6 +8,7 @@
   const contact = "Contact & curvature";
   const all = "All examples";
   const printing = "3D print";
+  const guided = "Guided examples";
 
   function location(entry, metadata) {
     const family = metadata.family_parameters || {};
@@ -99,10 +100,12 @@
   }
 
   function create(catalogue, samples, getTitle, onChoose, selectSource, customiseFamily, presets = []) {
+    const studio = window.KaleidocycleStudio;
     const dialog = element("exampleLibrary");
     const search = element("exampleSearch");
     const nav = element("exampleTopics");
     const list = element("exampleList");
+    const results = element("exampleResults");
     // Keep the saved duals available to existing links. The Mirror action
     // already produces these knots from their partners in the library.
     const entries = catalogue.filter((entry) => {
@@ -135,39 +138,96 @@
         tooltip: `Open in 3D print with a ${edge} mm edge, ${width} mm hinges and 0.40 mm clearance. Estimated PLA includes supports.` });
     }
 
+    for (const guide of studio.guides?.available() || []) {
+      const sizes = guide.steps.map(step => samples[step.sample].n);
+      const details = [...new Set(sizes)].map(n => "K" + n).join(" & ") + " · " + guide.steps.length + " steps";
+      const terms = normalise([guided, guide.title, details, ...guide.steps.map(s => s.prompt)].join(" "));
+      entries.push({ key: guide.key, guide, topic: guided, section: "Investigations", sizes, details, terms,
+        title: guide.title, preview: thumbnail(samples[guide.steps[0].sample].curve) });
+    }
+
     let topic = all;
     let activeKey = "";
     let opener;
-    const sizes = new Map([[all, entries.length]]);
-    for (const entry of entries) sizes.set(entry.topic, (sizes.get(entry.topic) || 0) + 1);
+    const available = new Set(entries.map(entry => entry.topic));
+    const expanded = new Map();
+
+    function highlightCurrent() {
+      for (const button of list.querySelectorAll("button[data-key]")) {
+        const current = button.dataset.key === activeKey;
+        if (current === button.hasAttribute("aria-current")) continue;
+        if (current) {
+          button.setAttribute("aria-current", "true");
+          button.append(node("span", "Reload", "loaded"));
+        } else {
+          button.removeAttribute("aria-current");
+          button.querySelector(".loaded")?.remove();
+        }
+      }
+    }
+
+    function openLab(family) {
+      customiseFamily(family);
+      selectSource(element("labTab"));
+      element("labTab").focus();
+    }
 
     function render() {
-      for (const button of nav.children) {
-        button.setAttribute("aria-pressed", String(button.dataset.topic === topic));
-      }
       const query = normalise(search.value);
       const hingeCount = /^(?:n=|k)?(\d+)$/.exec(query);
       const words = hingeCount ? [] : query.split(/\s+/).filter(Boolean);
       const groups = new Map();
+      const sizes = new Map([[all, 0]]);
       let count = 0;
       for (const entry of entries) {
-        if (topic !== all && entry.topic !== topic) continue;
-        if (hingeCount && entry.n !== Number(hingeCount[1])) continue;
+        if (hingeCount && !(entry.sizes || [entry.n]).includes(Number(hingeCount[1]))) continue;
         if (!words.every((word) => word === "oriented" || word === "anti-oriented"
           ? entry.orientation === word : entry.terms.includes(word))) continue;
+        sizes.set(all, sizes.get(all) + 1);
+        sizes.set(entry.topic, (sizes.get(entry.topic) || 0) + 1);
+        if (topic !== all && entry.topic !== topic) continue;
         const group = topic === all ? entry.topic + " / " + entry.section : entry.section;
         if (!groups.has(group)) groups.set(group, []);
         groups.get(group).push(entry);
         count++;
       }
+      for (const button of nav.children) {
+        const name = button.dataset.topic, hits = sizes.get(name) || 0;
+        button.setAttribute("aria-pressed", String(name === topic));
+        button.setAttribute("aria-label", name + " (" + hits + ")");
+        button.querySelector("small").textContent = hits;
+      }
+      search.setAttribute("aria-label", "Search " + topic);
       element("exampleCount").textContent = count + (count === 1 ? " example" : " examples");
       list.replaceChildren();
       if (!count) {
         list.append(node("p", "No matching examples. Try another name or hinge count.", "library-empty"));
+        if (sizes.get(all)) {
+          const reset = node("button", "Search all examples", "customise-example");
+          reset.type = "button";
+          reset.addEventListener("click", () => {
+            topic = all;
+            render();
+            search.focus();
+          });
+          list.append(reset);
+        }
+        const n = Number(hingeCount?.[1]), slider = element("labN");
+        if (n >= Number(slider.min) && n <= Number(slider.max)) {
+          const lab = node("button", "Open N = " + n + " in Model lab", "customise-example");
+          lab.type = "button";
+          lab.addEventListener("click", () => openLab({ family: "cn", N: n, m: 3, j: 1 }));
+          list.append(lab);
+        }
       }
       for (const [heading, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
         const section = node("details");
-        section.open = Boolean(query) || groups.size === 1 || group.some((entry) => entry.key === activeKey);
+        const key = topic + "/" + heading;
+        section.open = Boolean(query) || (expanded.get(key) ??
+          (groups.size === 1 || group.some((entry) => entry.key === activeKey)));
+        if (!query) section.addEventListener("toggle", () => {
+          if (section.isConnected) expanded.set(key, section.open);
+        });
         const summary = node("summary", heading);
         summary.append(node("small", String(group.length)));
         section.append(summary);
@@ -187,10 +247,6 @@
           }
           if (entry.preview) button.append(entry.preview);
           button.append(label);
-          if (entry.key === activeKey) {
-            button.setAttribute("aria-current", "true");
-            button.append(node("span", "Reload", "loaded"));
-          }
           const row = node("div", null, "library-row");
           row.append(button);
           const { family } = entry;
@@ -198,38 +254,31 @@
             const customise = node("button", "Customise", "customise-example");
             customise.type = "button";
             customise.setAttribute("aria-label", "Customise " + entry.title + " in Model lab");
-            customise.addEventListener("click", () => {
-              customiseFamily(family);
-              selectSource(element("labTab"));
-              element("labTab").focus();
-            });
+            customise.addEventListener("click", () => openLab(family));
             row.append(customise);
           }
           section.append(row);
         }
         list.append(section);
       }
-      element("exampleResults").scrollTop = 0;
+      highlightCurrent();
+      results.scrollTop = 0;
     }
 
-    for (const name of [all, printing, general, torsion, knots, contact]) {
-      if (!sizes.has(name)) continue;
+    for (const name of [all, guided, printing, general, torsion, knots, contact]) {
+      if (name !== all && !available.has(name)) continue;
       const button = node("button", name);
       button.type = "button";
       button.dataset.topic = name;
-      button.setAttribute("aria-label", name + " (" + sizes.get(name) + ")");
-      button.append(node("small", String(sizes.get(name))));
+      button.append(node("small"));
       button.addEventListener("click", () => {
+        if (topic === name) return;
         topic = name;
-        search.value = "";
         render();
       });
       nav.append(button);
     }
-    search.addEventListener("input", () => {
-      topic = all;
-      render();
-    });
+    search.addEventListener("input", render);
     search.addEventListener("keydown", (event) => {
       if (event.isComposing || !search.value.trim()) return;
       const buttons = list.querySelectorAll(".library-example");
@@ -243,7 +292,13 @@
     });
     list.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-key]");
-      if (button && onChoose(button.dataset.key)) dialog.close();
+      if (!button) return;
+      const key = button.dataset.key;
+      const guide = entries.find(entry => entry.key === key)?.guide;
+      if (guide ? studio.guides.start(guide) : onChoose(key)) {
+        if (guide) opener = element("studyNext");
+        dialog.close();
+      }
     });
     element("closeLibrary").addEventListener("click", () => dialog.close());
     // Browsers without closedby="any" do not close a dialog from its backdrop.
@@ -266,9 +321,11 @@
     return function open(key, button) {
       opener = button;
       activeKey = key;
-      topic = entries.find((entry) => entry.key === key)?.topic || all;
-      search.value = "";
-      render();
+      // Keep the existing nodes when reopening. This preserves the user's
+      // query, open sections and scroll position, even after loading a model.
+      const first = !list.childElementCount;
+      if (first) render();
+      else highlightCurrent();
       const lab = button.id === "openLab";
       dialog.showModal();
       selectSource(element(lab ? "labTab" : "examplesTab"));
@@ -276,7 +333,7 @@
         element("labTab").focus({ preventScroll: true });
         return;
       }
-      list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+      if (first) list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
       const focusTarget = window.matchMedia("(max-width: 680px)").matches
         ? nav.querySelector('[aria-pressed="true"]') : search;
       focusTarget?.focus({ preventScroll: true });

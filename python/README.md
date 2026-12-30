@@ -117,10 +117,18 @@ Studio opens on the minimum-torsion anti-oriented K9 in **Twisted ribbon** view.
 on a supported example to preview parameter changes, then **Generate model**
 to load the result. **Motion → Interactive geometry** groups vertex dragging,
 torsion, phase on a critical circle, mirror duality and the start pose.
-**Set start here** assigns the current pose to `t = 0`. **Return to start**
-restores that pose. **Undo** restores the previous start and elapsed time
-without moving the ring. The 3D viewport keeps playback, flow and speed
-controls available across tabs.
+**Set as start** assigns the current pose to `t = 0`. **Return to start**
+restores that pose. **Restore previous start** changes the time origin back
+without moving the ring. **Undo** and **Redo** keep up to 48 edits. The 3D
+viewport keeps playback, flow and speed controls available across tabs.
+
+Try **Browse examples → Guided examples** for four short investigations.
+Select a vertex in 3D, **Curvature** or **Phase plane**. **Pin A** keeps
+a comparison pose and **Trace** lets you revisit sampled configurations,
+compare flows and save CSV. Use `F` to present and ⇩ to save figures or
+record clips. **Share** (⧉) distinguishes a model link, a Python-compatible
+pose and a Studio scene. See the [user guide](web/README.md) and
+[implementation record](web/ROADMAP.md).
 
 Open **Configuration space** in the 3D viewport to follow the current pose
 during **Run flow**. Click the diagram to pause at a chosen configuration
@@ -163,7 +171,12 @@ including K20 and K24 outside the principal family.
 
 **FDM** uses a Bambu Lab P2S, PLA Basic, a 0.4 mm
 nozzle and 0.20 mm layers as the reference setup. **Ribbon** follows the
-centreline with thin twisted links and short captive hinges. Set **Edge
+centreline with thin twisted links and short captive hinges. **Open frame**,
+**Diamonds** and **Captive ring** use the same hinges. Each gold ring in the
+preview is a loose part printed around a central rail. Its 0.70 mm radial
+gap is independent of **Joint clearance**. Collision checks include each
+ring sliding from stop to stop along its rail, without tilt or sideways
+play. Check the slots for trapped support on a test print. Set **Edge
 length** and **Hinge length** independently. The latter is the full ribbon
 width along a hinge (15–60 mm, default 16.8 mm). **Fits 1 plate** checks
 the ring in the export pose, excluding supports and brim. The starting
@@ -174,7 +187,7 @@ arches for spatial rings. **Optimise phase** searches the active critical
 circle and checks the gaps through a sampled cycle. Clear it to keep the
 current shape. General and edited models use the current pose and check
 clearance in that pose alone. Start with **Test joints · 3MF**.
-See the [slicer settings](web/README.md#fdm--print-in-place). Both designs
+See the [slicer settings](web/README.md#fdm--print-in-place). The FDM designs
 are prototypes. They have been sliced but have yet to be printed.
 
 The same selector offers **SLS** for powder-bed assemblies and **Pins**
@@ -233,7 +246,7 @@ Use `ring.comment` to read a sample's notes. The top-level JSON `comment`
 field round-trips through `Kaleidocycle.load()` and `save()` (`import_json()`
 and `export_json()`). Studio renders equations between `$…$` or `$$…$$` even
 offline. Choose **Edit example comment** to change the notes and
-**Export JSON** to save them.
+**Save pose** to save them.
 
 `save()` writes `Kaleidocycle.name` as the top-level `name`, or the file name
 when the ring has none. After adding

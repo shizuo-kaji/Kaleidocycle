@@ -601,6 +601,105 @@ async function checkRibbon(builder) {
   }
 }
 
+async function checkFdmDecorations(builder) {
+  const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
+  const Compact = globalThis.KaleidocycleCompact;
+  const circle = globalThis.KaleidocycleFamilies.criticalCircle(9, 3, 1);
+  const candidates = globalThis.KaleidocycleFdmSearch.candidates(circle, 0);
+  for (const [edge, ribbon_width] of [[29, 15], [29, 60], [34, 16.8], [34, 30], [60, 15], [60, 60]]) {
+    const cfg = { ...Fdm.config(edge), compact: true, ribbon_width };
+    const pose = candidates.find(c => Compact.layout(c, cfg));
+    const build = design => Compact.link(builder, Compact.layout(pose, { ...cfg, design }), 0, false, true);
+    const plain = build("ribbon");
+    const genus = plain.genus();
+    plain.delete();
+    for (const [design, holes] of [["diamond", 3], ["frame", 1], ["ring", 2]]) {
+      const part = build(design);
+      const pieces = part.decompose().sort((a, b) => b.volume() - a.volume());
+      try {
+        assert.equal(pieces.length, design === "ring" ? 2 : 1);
+        const [body, loop] = pieces;
+        assert.equal(body.genus(), genus + holes, design + " openings");
+        if (!loop) continue;
+        assert.equal(loop.genus(), 1);
+        const axis = pose.points[1].map((x, k) => x - pose.points[0][k]);
+        const mid = pose.points[1].map((x, k) => (x + pose.points[0][k]) * edge / 2);
+        const { positions } = Print.meshArrays(loop);
+        let outer = 0, inner = Infinity;
+        for (let i = 0; i < positions.length; i += 3) {
+          const v = mid.map((x, k) => positions[i + k] - x);
+          const along = v.reduce((s, x, k) => s + x * axis[k], 0);
+          const r = Math.hypot(...v.map((x, k) => x - along * axis[k]));
+          outer = Math.max(outer, r);
+          inner = Math.min(inner, r);
+        }
+        assert.ok(outer <= 6.0001 && inner <= 3.8401, "unsupported ring crown");
+        if (ribbon_width === 16.8) close(outer, 4.704, 0.0001, "sliced ring radius");
+        const stop = Math.min(7.5, (edge - 11.6) / 4);
+        const travel = stop - (outer - inner) / 2;
+        for (const distance of [-stop, -travel, -2, 0, 2, travel, stop]) {
+          const moved = loop.translate(axis.map(x => distance * x));
+          try {
+            const expected = Math.abs(distance) >= travel ? 0 : 0.70;
+            close(body.minGap(moved, 1), expected, 0.002, "captive ring slide and stops");
+          } finally { moved.delete(); }
+        }
+      } finally { pieces.forEach(s => s.delete()); part.delete(); }
+    }
+  }
+
+  const cfg = { ...Fdm.config(34), compact: true, design: "ring" };
+  const result = await Planner.plan(builder, circle, 0, cfg, () => {});
+  try {
+    assert.equal(result.checkedPoses, Planner.samples);
+    assert.ok(result.ringSupport.every(risk => risk === 0));
+    close(result.gap, cfg.clearance, 0.002, "hinge clearance with rings");
+    const trial = Planner.trial(result);
+    assert.equal(trial.placements.length, 3);
+    const xml = inflate(Buffer.from(await Print.placed3MF({ title: "Rings", ...trial })))["3D/3dmodel.model"];
+    const triangles = trial.placements.reduce((n, { key }) => n + result.parts[key].numTri(), 0);
+    assert.equal(xml.match(/<triangle /g).length, triangles);
+  } finally { result.parts.forEach(p => p.delete()); }
+
+  for (const [n, edge, ribbon_width, design, winding = 3] of [
+    [6, 29, 23, "ring"], [12, 34, 16.8, "ring"], [9, 34, 16.8, "ring", 6],
+    [12, 34, 16.8, "diamond"], [12, 34, 16.8, "frame"],
+  ]) {
+    const model = globalThis.KaleidocycleFamilies.criticalCircle(n, winding, 1);
+    const options = { ...cfg, design, edge_length: edge, ribbon_width };
+    const build = await Planner.plan(builder, model, 0, options, () => {});
+    const { parts, plan, gap, checkedPoses, ringSupport } = build;
+    try {
+      assert.equal(checkedPoses, Planner.samples);
+      close(gap, cfg.clearance, 0.002, design + " cycle clearance");
+      if (design !== "ring") continue;
+      if (n === 12 || winding === 6) {
+        assert.ok(ringSupport.includes(1), "limited vertical access to an ornament");
+        assert.ok(Planner.trial(build).placements.some(p => ringSupport[p.key] === 1));
+      }
+      // At K6 E29 H23 the original rings overlapped by 0.18 mm³ when
+      // pushed towards their common hinge, despite clearing at the centre.
+      const sweeps = parts.map((_, i) => Compact.ringSweep(builder, plan.state, i));
+      try {
+        assert.ok(sweeps[0].minGap(sweeps[n - 1], 1) >= cfg.clearance);
+        // A collision involving a swept volume reports the owning link.
+        const blocked = [...sweeps];
+        blocked[n - 1] = sweeps[0];
+        const check = Fdm.check(parts, plan, cfg.clearance, blocked);
+        assert.equal(check.ok, false);
+        assert.deepEqual(check.pair, [0, n - 1]);
+        assert.deepEqual(check.adjustable, []);
+      } finally { sweeps.forEach(s => s.delete()); }
+    } finally { parts.forEach(p => p.delete()); }
+  }
+  const edited = await Planner.planPose(builder, new Model(sample("generic_k8_nonoriented")), cfg, () => {});
+  try {
+    assert.equal(edited.checkedPoses, 1);
+    assert.equal(edited.ringSupport.length, 8);
+    close(edited.gap, cfg.clearance, 0.002, "single pose with sliding rings");
+  } finally { edited.parts.forEach(p => p.delete()); }
+}
+
 async function checkCurrentModel(builder) {
   const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
   const { criticalCircle } = globalThis.KaleidocycleFamilies;
@@ -730,6 +829,7 @@ async function checkFiles(builder) {
   await checkFdm(builder);
   await checkSpatialFdm(builder);
   await checkRibbon(builder);
+  await checkFdmDecorations(builder);
   await checkCurrentModel(builder);
   await checkClearance(builder);
   await checkAdjustableClearance(builder);

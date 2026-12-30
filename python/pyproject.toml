@@ -34,7 +34,7 @@ package-dir = {"" = "src", "kaleidocycle.data" = "data", "kaleidocycle.web" = "w
 
 [tool.setuptools.package-data]
 "kaleidocycle.data" = ["kaleidocycles/*.json", "counterexamples/*.json"]
-"kaleidocycle.web" = ["index.html", "studio.css", "studio-*.js", "*-lab.js", "configuration-*.js", "example-library.js", "families.js", "optimizer-ui.js", "printmodel.js", "sample-fallback.js", "sim.js", "stationary.js", "vendor/*.js", "vendor/*.txt"]
+"kaleidocycle.web" = ["index.html", "studio.css", "studio-*.css", "studio-*.js", "fdm*.js", "*-lab.js", "configuration-*.js", "example-library.js", "families.js", "optimizer-ui.js", "printmodel.js", "sample-fallback.js", "sim.js", "stationary.js", "vendor/*.js", "vendor/*.txt"]
 
 [tool.ruff]
 line-length = 88

@@ -14,18 +14,18 @@ to adjust its parameters before loading. Switching tabs keeps the search
 results and the preview. **Motion** opens with **Interactive geometry**,
 followed by model information and appearance. The 3D viewport keeps the
 playback controls, flow selector and speed slider available across tabs. In **Analysis**,
-**Overview** shows the current plots and diagnostics. Point at a bar in
-**Curvature**, tap it, or focus the chart and use the arrow keys to highlight
-the corresponding vertex and compare its current curvature with the start.
-Use the **Analysis**
-button at the lower left of the viewport to keep **Motion** controls in the
+**Overview** shows the current plots and diagnostics. Select a vertex in
+3D, **Curvature** or **Phase plane** to follow it through a motion.
+Use the **Analysis** button at the lower left of the viewport to keep **Motion** controls in the
 sidebar while you work. The sidebar **Analysis** tab opens the same tools
 with the same settings. Choose one of seven tools in the sidebar or use the
 **Analysis view** menu in the dock and on smaller screens. Turn on
 **Theory notes** for the mathematical background.
 **3D print** contains the fabrication settings and exports. Changing tabs keeps the current model and playback position.
 
-The interface uses British English throughout.
+For a first experiment, open **Browse examples → Guided examples**.
+The [design record](ROADMAP.md) lists the checks and decisions behind these
+tools. The interface uses British English throughout.
 
 ## Run it without a server
 
@@ -149,7 +149,10 @@ seen on the circles with `j = 1`. These are numerical observations.
 Open **Model lab** from the controls or the example library. Changing the
 parameters updates a centre-line preview. Adjust `N`, `m` and `j` with the
 integer sliders, the arrow keys or the − and + buttons. Each change updates
-the available ranges. A single valid value is marked **fixed**.
+the available ranges. If changing the range also changes `m` or `j`, the
+adjusted value briefly lights up. A single valid value is marked **fixed**.
+With a critical circle on screen, choose **Use current phase** to copy the
+normalised phase to the preview.
 For the principal family choose at least seven hinges and set `m = 3`.
 This fixes `j = 1`. **Generate model** loads
 the previewed ring. Escape closes the chooser without loading it.
@@ -191,8 +194,7 @@ functions use the AGM and the descending Landen transformation. Its closing
 moduli agree with `src/kaleidocycle/elliptic.py` to about `1e-15`: up to
 `N = 60` both are within `2e-15` of roots computed with 50 digits.
 
-The current model is recorded in the URL hash, so **Copy link** (⧉)
-reproduces it:
+Under **Share** (⧉), a link records the model in the URL hash.
 
 | Model | Hash |
 | --- | --- |
@@ -203,7 +205,7 @@ reproduces it:
 The phase `t` is in turns, to four decimals. A mirrored circle is the circle
 with winding `N − m`, so it needs no flag. An edited pose has no link of its
 own: the link then opens the starting model, and a dropped file has none, so
-use **Export JSON** for those. A link that names a model outside the Model lab
+use **Save current pose** for those. A link that names a model outside the Model lab
 is refused with a message, and the model on screen stays.
 
 ## Shape optimisation
@@ -227,7 +229,7 @@ tolerance, as **Converged** when the predicted change of the objective falls
 below the numerical tolerance, as **Limit reached** when the torsion angle
 comes within 0.08 rad of 0 or π, the range handled here, and as **Stalled**
 when no improving step keeps the ring closed.
-Use **Motion → Model information & files → Export JSON** to save a resulting pose.
+Use **Motion → Model information & files → Save pose** to save a resulting pose.
 
 ## Configuration spaces and elliptic branches
 
@@ -303,8 +305,8 @@ Choose a tool from **Analysis view** to work with the current model. All views r
 
 ## Analysis plots
 
-- **Curvature**: the current `kappa[n]` as bars, with the initial state as
-  ticks. On an elliptic critical circle the first flow translates the curvature profile in phase.
+- **Curvature** displays the current `kappa[n]` as bars. The ticks show the
+  start pose, or reference A when the vertex numbering matches. On an elliptic critical circle the first flow translates the curvature profile in phase.
 - **Phase plane**: the pairs `(kappa[n], kappa[n+1])` together with the QRT
   biquadric `(1 + x²/4)(1 + y²/4) − (lambda/4) x y = J`. At a critical
   configuration every pair lies on the curve; generic rings scatter off it.
@@ -320,6 +322,52 @@ Choose a tool from **Analysis view** to work with the current model. All views r
   dotted curve is that quartic. Every flow preserves the whole curve, so it
   stays on its faint initial copy during playback and moves only when the
   shape is edited.
+
+## Follow a vertex, compare poses and record a trace
+
+Hover for a preview. Click or tap a vertex, a curvature bar or a phase-plane
+point to keep its index selected. Focus the canvas or either plot and press
+← or → to change index, Home or End to jump to an endpoint, and Escape to
+clear the selection. The last pair on the phase plane uses
+`κ[N] = σ κ[0]`, including the sign change for an anti-oriented ring.
+
+In **Motion → Appearance**, **Vertex trail** keeps up to 96 recent positions
+of the selected vertex in the displayed frame. **Motion vectors** draws
+orange arrows for the active flow, reversing with playback direction, or
+blue arrows for the selected mode in **Analysis → Hessian modes**.
+Measure the mode again after changing the pose. Translation and rigid
+rotation are removed. The longest arrow is scaled to half an edge, so
+compare relative lengths within a frame. Arrows require a geometric view,
+at most 60 hinges and a non-zero deformation.
+
+**Pin A** keeps the current pose as a comparison without changing the clock
+or the start. For matching vertex labels, a dashed centre line aligns with
+the current model and the readout gives differences from A. On a wide
+viewport choose **Split** and rotate either side to move both cameras.
+Different source models can still be viewed side by side. Studio suppresses
+vertex differences when the correspondence is unknown. Use **Repin A**
+to replace A or × to remove it.
+
+Open **Trace**, choose a quantity and run the flow. Drag across the plot or
+use the arrow keys to restore a sampled pose. The horizontal coordinate is
+sample order. Labels show phase in turns on a critical circle and flow time
+elsewhere. Repeated times are possible after reversals or resets. A change
+of flow breaks the line. Undefined values leave gaps. Choose **Strand gap**
+before recording to measure non-adjacent edge distances.
+
+- **κ · X(1) vs X(2)** computes two trajectories from the displayed pose
+  on a common grid of 161 samples over 0.30 units of flow time, up to
+  60 hinges. Scrubbing follows the solid curve. The other flow is dashed.
+- A trace holds the last 500 samples. Closing it stops sampling. If you
+  resume from an earlier sample, **⇄** swaps between the new run and the
+  previous one. Changing model can clear the trace, so save important
+  measurements with **CSV** first.
+- CSV retains the sample number, flow, time, signed change in clock reading
+  (`delta_time`), phase where known, μ in radians, selected curvature,
+  energies and changes from the first retained sample, Wr, SL, closure error
+  and any measured gap or comparison.
+  Missing quantities are blank. Sampling follows rendering and can miss a
+  contact between frames.
 
 ## Mirror duality and display tools
 
@@ -345,11 +393,36 @@ drift** shows each frame by the rotation that best matches the previous one
 (Horn's quaternion method), so a motion is seen without its overall
 spin. This only affects the display; exported JSON is unchanged.
 
-The view tools reset the camera (`V`), toggle turntable rotation (`A`), save a
-PNG, record a WebM/MP4 clip of the canvas, copy a link, and list the keyboard
-shortcuts (`?`). `Space` runs or pauses the flow, `.` takes a single step, `B`
+The view tools reset the camera (`V`), toggle turntable rotation (`A`) and
+list the keyboard shortcuts (`?`). Pinch or use + and − to zoom. `Space` runs or pauses the flow, `.` takes a single step, `B`
 reverses it, `[`/`]` select the previous or next flow `X(j)`, `R` returns to the start pose, and
 `P` switches between the printable links and the last geometric view.
+
+## Present, save and share
+
+Press `F` for presentation view and Escape to leave. Open the desired diagram
+before presenting. A narrow screen places the controls and plot below the
+model. On larger screens the viewport reserves space for the diagram.
+
+**Figure & video** (⇩) saves the 3D view alone or includes the visible
+Overview plot or Trace, together with the model, flow and clock reading.
+Choose **White paper** for a light figure or **Transparent** for a PNG with
+an alpha channel. Both omit the floor and grid. **Record clip** uses the
+browser's WebM or MP4 encoder. Changing the viewport size during recording
+fits the 3D image within the original frame and preserves its aspect ratio. Press ● to stop. For geometric views on
+a critical circle with a known non-zero closed-form rate, **Record one
+phase turn** runs the chosen flow in the selected direction for one phase
+period and stops automatically. It aims for six seconds of video regardless
+of the speed slider. This records a turn in phase space. The camera and
+rigid alignment can still change the apparent orientation.
+
+Open **Share** (⧉) to see what a link can reproduce. A local link needs the
+same file path. **Save current pose** writes a standard model JSON for
+Python or Studio. **Save scene** also keeps the start, camera, width,
+appearance, playback settings, selected vertex and analysis view. Reopen a
+scene with **Open pose or scene** or drop its file into Studio. Scenes open
+paused. Edit history, pinned references, traces, measured modes and print
+settings are outside the scene format.
 
 ## 3D-printable links
 
@@ -359,11 +432,13 @@ preview. All links share the current torsion and dimensions in millimetres.
 The preview follows the model during edits and playback.
 
 Choose once at the top of the panel. Under **Print in place**, **FDM**
-opens the [filament designs](#fdm--print-in-place) for critical circles
+opens the [filament designs](#fdm--print-in-place) for the current model
 and **SLS** exports a connected powder-bed assembly. Under **Separate
 parts**, choose **Pins** or **Snap-in**. The latter two methods and SLS
-work with general rings and share the four link designs below. Hover over
-an underlined setting, focus it or tap it for fitting advice.
+work with general rings and share the four link designs below. FDM uses
+**Ribbon** for the continuous strip and offers the same three decorative
+choices with filament hinges. Hover over an underlined setting, focus it
+or tap it for fitting advice.
 
 **Edge length** is the distance between successive hinge axes.
 **Hinge length** is the full ribbon width along an axis in millimetres
@@ -443,8 +518,38 @@ angle for this spindle also depends on hinge length and clearance. It is
 about 59° for a 15 mm hinge at 0.40 mm clearance. On flat builds with upright
 spindles the bottom 0.3 mm is trimmed to seat the ribbon ends on the bed.
 
+**Open frame**, **Diamonds** and **Captive ring** use the same hinges and
+removable supports as Ribbon. Changing between these four designs keeps the
+model, edge length, hinge length and joint clearance. **Open frame** leaves
+one window, while **Diamonds** cuts three tapered openings that follow the
+twist. Remove the supports from the openings before turning the links.
+
+**Captive ring** threads a loose ring through two slots in each strip.
+The gold colour identifies the ring in the preview only. Its nominal radial
+gap is 0.70 mm, independent of **Joint clearance**. The outer diameter is
+at most 12 mm and decreases on short links to leave room for adjacent
+rings. At each checked pose the planner includes the volume each ring
+sweeps along its rail from stop to stop. It also checks neighbouring links
+at their extreme bends on a critical circle. Tilt and sideways play remain
+untested. The print itself keeps the rings centred.
+
+Support can enter the 0.70 mm gaps even with build-plate-only supports.
+Inspect the slot layers in the slicer. Check access from outside and look
+for unsupported first layers of the rings after any support edits. Use
+**Test joints · 3MF** to check that you can clear both slots and slide each
+ring without damaging the rails.
+
+Studio probes vertical paths from the underside of each ring to the
+plate. If all sampled paths through the bottom 0.4 mm are blocked, the
+planner tries other orientations. **Limited support access** means that
+no sampled point in the bottom 0.2 mm had a clear approach with 0.55 mm
+of XY room. This check estimates access. The slicer decides where the
+support actually goes. The trial favours a ring with restricted access.
+The trial rests on its own lowest point, so its layer heights can differ
+from those of the full print. Inspect both previews.
+
 - Add removable supports in the slicer. The 3MF contains geometry only.
-  Expand the support settings below **Ribbon**. In Bambu Studio start
+  Expand the support settings below **Link design**. In Bambu Studio start
   from the P2S **0.20 mm Standard** profile with 15% infill.
 - Enable **Normal (auto)** supports with **Snug** style and **On build
   plate only**. Set **Support/object XY distance** and **First layer gap**
@@ -457,18 +562,28 @@ spindles the bottom 0.3 mm is trimmed to seat the ribbon ends on the bed.
   | Preset | Adjustments to the P2S setup |
   | --- | --- |
   | K6 | Three wall loops |
-  | K7, K9 | No further adjustments |
+  | K7 | No further adjustments |
   | K8 | Arachne, top interface spacing 0.30 mm, Detect narrow internal solid infill off |
-  | K10 | Classic, outer wall width 0.45 mm, top interface spacing 0.30 mm |
-  | K12 | Arachne |
-  | K20 Γ(4, 1) | Same settings as K8 |
+  | K9 Ribbon, Diamonds and Open frame | Classic, outer wall width 0.42 mm |
+  | K9 Γ(3, 1) Captive ring | Classic, outer wall width 0.42 mm, threshold 22° |
+  | K9 Γ(6, 1) Captive ring | Classic, outer wall width 0.45 mm, top interface spacing 0.30 mm |
+  | K10 Ribbon and Captive ring | Classic, outer wall width 0.45 mm, top interface spacing 0.30 mm |
+  | K12 Ribbon | Arachne |
+  | K12 Diamonds and Open frame | Classic, outer wall width 0.40 mm, top interface spacing 0.20 mm, Detect narrow internal solid infill off |
+  | K12 Captive ring | Arachne, outer wall width 0.40 mm, threshold 22° |
+  | K20 Γ(4, 1) Ribbon and Captive ring | Same settings as K8, outer wall width 0.42 mm |
   | K20 Γ(5, 2) | Tree (auto), Default style, XY distance 0.60 mm, first layer gap 0.55 mm, Detect narrow internal solid infill off |
   | K24 Γ(6, 1) | Classic, outer wall width 0.50 mm, top interface spacing 0.20 mm, Detect narrow internal solid infill off |
 
-- For K12 with **Hinge length** changed to 20 mm, keeping the 34 mm edge
+- For K12 Ribbon with **Hinge length** changed to 20 mm, keeping the 34 mm edge
   and 0.40 mm clearance, use Arachne with 0.40 mm outer wall line width,
   a 35° support threshold and 0.20 mm top interface spacing. The support
   guide updates automatically.
+- These settings are specific to the listed designs and dimensions.
+  For example, at 60 mm edge and hinge lengths, the K12 Captive ring
+  three-link sample had two unsupported paths with the standard-size
+  recipe. Classic with 0.42 mm outer walls and a 35° threshold cleared
+  both in the sample. Recheck the complete assembly separately.
 - Check that each link starts on the bed or above support, that the
   mating faces remain clear and that the supports can be reached from
   outside. Keep the assembly together at 100% in its exported orientation.
@@ -534,10 +649,14 @@ means there is no measured print pose yet.
    clearance, strength, fit or the effect of play in a physical mechanism.
 
 All nine Ribbon presets and their three-link samples were sliced
-on the P2S profile above, as were the K7 and K9 trials at 0.35 mm. The
-Support-free spatial K7, K8, K9, K10, K12 and K12 with winding 4 were
-previously sliced on an A1 with supports off. Both designs remain
-prototypes. No physical print or support removal has been tested.
+on the P2S profile above, as were the K7 and K9 trials at 0.35 mm.
+Open frame, Diamonds and Captive ring were each sliced for K9 and K12
+Γ(3, 1), including the trials, at 34 mm edge length, 16.8 mm hinge length
+and 0.40 mm clearance. Captive ring was also sliced for K9 Γ(6, 1),
+K10 Γ(3, 1) and K20 Γ(4, 1) at these dimensions. For other models and dimensions use the settings as
+a starting point. The Support-free spatial K7, K8, K9, K10, K12 and K12 with
+winding 4 were previously sliced on an A1 with supports off. All designs
+remain prototypes. No physical print or support removal has been tested.
 See Prusa's guidance on [overhangs and short bridges](https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135?product=prusaslicer)
 and [first-layer expansion](https://help.prusa3d.com/article/elephant-foot-compensation_114487?product=mk3).
 
@@ -590,7 +709,9 @@ the limit, Studio pauses at the closest measured pose and opens the printable
 links in the viewport. The two highlighted links are numbered, and the
 viewport shows their gap in millimetres alongside the required clearance.
 After moving the ring, choose **Closest pose** to inspect the pair again.
-A passing check leaves the ring at its current pose.
+A passing check leaves the ring at its current pose. When a check or
+**Closest pose** jumps to another configuration, Undo returns to the pose
+and clock from just before the jump.
 This threshold only changes the contact warning. The sampled motion
 check excludes the immediate hinge region. For **SLS**, the additional
 checks above apply to the export pose.
@@ -607,12 +728,21 @@ bounding box, and the contact check reproduces the Python results
 ## Interactive initial geometry
 
 At the top of **Motion**, **Interactive geometry** groups vertex dragging,
-torsion, phase, **Mirror** and the start pose controls. **Drag vertices**
-shows the white handles. It starts off on touch screens so you can orbit
-the ring without moving a vertex. The phase slider appears for identified critical
+torsion, phase, **Mirror** and the start pose controls. **Drag vertices** enables editing with the white handles. It starts off on touch
+screens so you can orbit the ring with one finger and zoom with two. The phase slider appears for identified critical
 circles. It reads **Off circle** if an edit takes the pose off the circle.
 
-The geometry editor operates on curvature coordinates.
+Click the value above a slider to enter μ in radians (for instance `pi/2`)
+or phase in turns (for instance `1/4`). Press Enter to apply or Escape to
+cancel. You can also drag the phase circle in **Configuration space**.
+
+**Undo** and **Redo** (⌘ or Ctrl with Z, adding Shift to redo) restore
+up to 48 edits. A drag, a slider gesture, an uninterrupted run, an
+optimisation, a mirror or a model load counts as one action. For individual
+poses within a run use **Trace**. Undoing a shape change on the same model
+keeps subsequent comments, camera changes, ribbon width, flow choice and
+vertex selection. Undoing a drag with its vertex still selected also restores
+the previous selection. The geometry editor operates on curvature coordinates.
 
 ### Pulling a vertex
 
@@ -645,15 +775,21 @@ radian on either side of the ring's torsion, stays at least 0.08 rad from 0 and
 ### Start pose
 
 **Return to start** pauses playback and restores the pose at `t = 0`.
-Initially this is the loaded model. **Set start here** pauses playback,
+Initially this is the loaded model. **Set as start** pauses playback,
 uses the current pose as the new start and sets the flow clock to zero.
-**Undo** restores the previous start point and elapsed time while leaving
+**Restore previous start** restores the previous start point and elapsed time while leaving
 the displayed shape in place. A link that specifies a phase starts at that
 phase. Choose **Reload** in the library to restore the saved example.
 
 ### Exporting a pose
 
-**Export JSON** writes the constrained configuration in the package's usual
+If you set a new start after a flow or mirror a moved model, check the
+scope shown by **Share**. When the model link would open a different shape,
+save the pose or scene. If the flow clock starts at a custom shape, Studio
+marks the export as edited so its times cannot be mistaken for an evolution
+from the original example.
+
+**Save pose** writes the constrained configuration in the package's usual
 `hinges`, `tangents` and `curve` format. A pose reached by a flow away from a
 critical circle is saved as `<name>_flow` with `flowed_from` and `flow_times`
 in its metadata: the total time of each flow `X(j)` used, keyed by `j` in
@@ -680,10 +816,26 @@ exposes a five-dimensional span of independent hierarchy motions.
 
 Choose **Browse examples** at the top of the controls and select a topic.
 Expand a family or phenomenon to see its examples and previews of their
-saved centre lines. Search all topics by name,
+saved centre lines. Search within the current topic by name,
 hinge count (for example `K12` or `N=12`), or knot type such as `T(2,5)`.
-Selecting a result loads it. Closing the library or pressing Escape returns
-to the current configuration.
+Selecting a result loads it. Reopening the chooser preserves the query,
+expanded groups and scroll position. When no result matches a supported
+hinge count, the chooser offers to open that N in Model lab.
+
+### Guided examples
+
+Choose **Guided examples** to work through a question with the actual plots
+and controls. **Exit & restore** returns to the previous model, view, pinned
+pose, trace and both history stacks. Undo applies to your edits within the
+current step. **Keep pose** at the final step continues with the example and
+records one undoable model change.
+
+| Question | Experiment |
+| --- | --- |
+| Do the flows point in the same direction? | Compare K9 and a generic K15. On K15 at t = 0.30, κ₆ is about −0.972 for X(1) and +1.161 for X(2). |
+| What changes at a crossing? | Use **Contact** on the self-crossing K12. Edges 0 and 6 meet at t = 0.002. SL changes from 4.5 to 2.5 and Wr and SL are undefined at the event. |
+| Does minimum energy imply one degree of freedom? | Inspect the mobility and critical orbits of K8 and K10. |
+| How does the ring approach a smooth curve? | Compare the K9 and K48 branches in the continuum view. |
 
 The featured exact models, regenerated by
 `python scripts/build_featured_samples.py`, are:
@@ -748,7 +900,7 @@ ring = Kaleidocycle.random(
 export_sample(ring)
 ```
 
-**Edit example comment** edits the notes for the loaded example. **Export JSON**
+**Edit example comment** edits the notes for the loaded example. **Save pose**
 saves the source text in the top-level `comment` field. Surround inline TeX
 with `$…$` or `\(...\)` and display equations with `$$…$$` or `\[...\]`.
 KaTeX 0.19.1 and its auto-render extension are bundled in `vendor/` under the
@@ -779,6 +931,12 @@ python scripts/build_web_samples.py
   - `studio-sources.js` — examples, the Model lab and mirror duality;
   - `studio-permalink.js` — the URL hash;
   - `studio-io.js` — files, export, capture and recording;
+  - `studio-fdm.js` — filament printing controls and the bed preview
+  - `studio-history.js` — model snapshots, undo and redo
+  - `studio-compare.js` — reference A, alignment and the shared camera
+  - `studio-trace.js` — sampling, playback of stored poses and CSV
+  - `studio-guides.js` and `studio-guides.css` — guided examples and controls
+  - `studio-vectors.js` — flow and Hessian displacements in 3D
   - `studio-main.js` — keyboard shortcuts, tabs and the animation loop.
 - `studio-format.js` — vector helpers and number formats shared by the Studio
   and the labs (`window.KaleidocycleFormat`).
@@ -825,6 +983,15 @@ The web editor deliberately replaces the old Rapier rigid-body simulation.
 That simulation approximated hinge constraints dynamically; the new editor is
 instead designed around the closed constant-torsion locus and the integrable
 flows studied in the paper.
+
+## Browser regression checks
+
+From this directory, run `node test_studio_history.js`,
+`node test_studio_geometry.js`, `node test_studio_guides.js` and
+`node test_studio_outputs.js`. These optional tests use Playwright and its
+Chromium browser. Set `PLAYWRIGHT_MODULE` to the path of an existing
+`playwright` or `playwright-core` installation if needed. A missing browser
+or module is reported as a skip. The app itself has no such dependency.
 
 ## Self-crossing counterexample
 

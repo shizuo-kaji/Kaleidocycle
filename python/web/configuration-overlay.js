@@ -99,7 +99,7 @@
     }
   }
 
-  function create({ getChart, getMobility, moveTo, recenter }) {
+  function create({ getChart, getMobility, moveTo, recenter, onMoveEnd }) {
     const byId = (id) => document.getElementById(id);
     const panel = byId("configurationOverlay"), toggle = byId("toggleConfiguration");
     const plot = byId("configurationPlot"), axes = byId("configurationAxes");
@@ -213,16 +213,55 @@
       }
     }
 
-    plot.addEventListener("click", (event) => {
-      if (!chart || plot.tabIndex < 0) return;
+    function coordinates(event) {
+      if (!chart || plot.tabIndex < 0) return null;
       const matrix = plot.getScreenCTM();
-      if (!matrix) return;
+      if (!matrix) return null;
       const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      return fromPlot(chart, p.x, p.y);
+    }
+
+    // Local projections can be expensive. Sample the latest valid target
+    // once per frame. A new chart changes coordinates, so stop there instead
+    // of interpreting the same finger position in a different chart.
+    let drag = null;
+    function flushMove() {
+      const { pending, origin } = drag;
+      drag.pending = null;
+      drag.frame = null;
+      if (origin === chart && !panel.hidden && pending) select(pending);
+    }
+    function endMove(event) {
+      if (!drag || drag.id !== event.pointerId) return;
+      if (drag.frame !== null) cancelAnimationFrame(drag.frame);
+      if (event.type === "pointerup") flushMove();
+      drag = null;
+      onMoveEnd?.();
+    }
+    plot.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || drag) return;
+      const target = coordinates(event);
+      if (!target) return;
+      plot.setPointerCapture(event.pointerId);
       plot.focus({ preventScroll: true });
-      select(fromPlot(chart, p.x, p.y));
+      drag = { id: event.pointerId, origin: chart, component: target[1], pending: null, frame: null };
+      select(target);
+    });
+    plot.addEventListener("pointermove", (event) => {
+      if (!drag || drag.id !== event.pointerId || drag.origin !== chart) return;
+      const target = coordinates(event);
+      if (!target || (chart.components && target[1] !== drag.component)) return;
+      drag.pending = target;
+      if (drag.frame === null) drag.frame = requestAnimationFrame(flushMove);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) plot.addEventListener(type, endMove);
+    plot.addEventListener("click", (event) => {
+      if (event.detail || drag) return; // Pointer events already selected the pose.
+      select(coordinates(event));
+      onMoveEnd?.();
     });
     plot.addEventListener("keydown", (event) => {
-      if (!chart || !current || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home"].includes(event.key)) return;
+      if (drag || !chart || !current || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home"].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation();
       const right = event.key === "ArrowRight", up = event.key === "ArrowUp";
       const vertical = up || event.key === "ArrowDown";
@@ -236,6 +275,7 @@
         target[index] = chart.kind === "circle" || chart.kind === "torus" ? wrap(value) : clamp(value, -1, 1);
       }
       select(target);
+      onMoveEnd?.();
     });
     sheet.addEventListener("change", () => {
       drawingSheet = Number(sheet.value); points = []; changedPosition = true; render();

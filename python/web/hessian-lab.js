@@ -187,7 +187,7 @@
     });
   }
 
-  function create({ container, getCircle, getState, onMeasure }) {
+  function create({ container, getCircle, getState, onMeasure, vectorControl }) {
     container.innerHTML = `
       <p class="hint" data-h="unavailable" hidden>Select an elliptic critical circle with 7–60 hinges.</p>
       <button type="button" class="ghost-button" data-h="measure">Measure this pose</button>
@@ -204,6 +204,10 @@
           <div><dt>Eigenvalue λ</dt><dd data-h="value"></dd></div>
           <div><dt>Torsion response</dt><dd data-h="response"></dd></div>
         </dl>
+        <label class="switch-row control" data-h="arrowRow"
+               title="Vertex displacements induced by this signed mode, without rigid motion. The longest arrow is half an edge. Measure again after changing the pose.">
+          <span>Show mode in 3D</span><input type="checkbox" data-h="arrows">
+        </label>
         <canvas data-h="profile" role="img" aria-label="Signed hinge tilts of the selected eigenmode"
           style="width:100%;height:154px;display:block"></canvas>
         <p class="hint">Solid green δB·T · dashed blue δB·N</p>
@@ -217,7 +221,20 @@
         </details>
       </div>`;
     const ui = Object.fromEntries([...container.querySelectorAll('[data-h]')].map(el => [el.dataset.h, el]));
+    ui.arrowRow.hidden = !vectorControl;
+    vectorControl?.addEventListener('change', () => { ui.arrows.checked = vectorControl.value === 'hessian'; });
+    ui.arrows.addEventListener('change', () => {
+      vectorControl.value = ui.arrows.checked ? 'hessian' : 'off';
+      vectorControl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     let measurement = null, previousModel = null, previousConfiguration = null, previousCircle = null;
+    // The geometry can change while the Hessian panel is hidden.
+    function selectedMode() {
+      const state = getState(), model = state?.model ?? state;
+      if (!measurement || model !== previousModel || model.configuration !== previousConfiguration ||
+          getCircle() !== previousCircle) return null;
+      return measurement.modes[Number(ui.mode.value) - 1];
+    }
     function renderMode() {
       if (!measurement) return;
       const index = Number(ui.mode.value) - 1, { modes, cutoff } = measurement;
@@ -229,6 +246,7 @@
       drawMode(ui.profile, mode.profile);
     }
     function refresh() {
+      ui.arrows.checked = vectorControl?.value === 'hessian';
       const circle = getCircle(), state = getState(), model = state?.model ?? state;
       const available = Boolean(circle && model && circle.n >= 7 && circle.n <= dimensionLimit);
       ui.measure.disabled = !available;
@@ -268,7 +286,7 @@
       }
     });
     refresh();
-    return { refresh };
+    return { refresh, selectedMode };
   }
 
   global.KaleidocycleHessianLab = Object.freeze({ create, measure });
