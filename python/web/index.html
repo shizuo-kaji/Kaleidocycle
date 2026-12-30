@@ -394,13 +394,25 @@
       </div>
 
       <div id="printPanel" role="tabpanel" aria-labelledby="printTab" tabindex="0" hidden>
-        <div class="print-methods" id="printProcess" role="radiogroup" aria-label="Print process">
-          <label title="Separate parts or a powder-bed assembly"><input type="radio" name="process" value="standard" checked>Parts / SLS</label>
-          <label title="Find a build direction and adapt each hinge to its inclination"><input type="radio" name="process" value="fdm">FDM · print in place</label>
+        <div class="print-methods" id="printProcess" role="radiogroup" aria-label="Assembly">
+          <span id="buildTogether">Print in place</span>
+          <span id="buildApart">Separate parts</span>
+          <label title="Print an assembled ring on a filament printer. The starting settings are for a Bambu Lab P2S.">
+            <input type="radio" name="process" value="fdm" aria-describedby="buildTogether" checked>FDM
+          </label>
+          <label title="Print an assembled ring with captive axles in a powder bed. Leave room to remove the powder.">
+            <input type="radio" name="process" value="integral" aria-describedby="buildTogether">SLS
+          </label>
+          <label title="Print the links and pins separately, then insert the pins.">
+            <input type="radio" name="process" value="pin" aria-describedby="buildApart">Pins
+          </label>
+          <label title="Print separate links, then snap the conical tips into their sockets.">
+            <input type="radio" name="process" value="cone" aria-describedby="buildApart">Snap-in
+          </label>
         </div>
-        <div id="fdmPanel" hidden>
+        <div id="fdmPanel">
           <section class="card" aria-labelledby="fdmTitle">
-            <div class="card-title"><h3 id="fdmTitle">Link design</h3><span title="Designed for PLA with a 0.4 mm nozzle and 0.2 mm layers. Physical fit is untested.">Prototype</span></div>
+            <div class="card-title"><h3 id="fdmTitle">Link design</h3><span id="fdmPrinter">P2S · PLA Basic</span></div>
             <div id="fdmDesign" class="print-methods segmented" role="radiogroup" aria-labelledby="fdmTitle" aria-describedby="fdmSupportHint">
               <label title="Twisted links with removable supports on the build plate"><input id="fdmRibbon" type="radio" name="fdmDesign" value="ribbon" checked>Ribbon</label>
               <label title="Self-supporting links with no added supports or brims"><input id="fdmSupportFree" type="radio" name="fdmDesign" value="support-free">Support-free</label>
@@ -409,38 +421,34 @@
               <summary id="fdmSupportHint"></summary>
               <p class="hint" id="fdmAdvice"></p>
             </details>
-            <div class="button-grid" id="fdmExamples" aria-label="Load an example critical circle">
-              <button class="ghost-button" type="button" data-n="6" title="Load the classic six-link ring">K6</button>
-              <button class="ghost-button" type="button" data-n="7" title="Load K7 on the principal circle">K7</button>
-              <button class="ghost-button" type="button" data-n="8" title="Load K8 on the principal circle">K8</button>
-              <button class="ghost-button" type="button" data-n="9" title="Load K9 on the principal circle">K9</button>
-              <button class="ghost-button" type="button" data-n="10" title="Load K10 on the principal circle">K10</button>
-              <button class="ghost-button" type="button" data-n="12" title="Load K12 on the principal circle">K12</button>
-            </div>
             <p class="hint" id="fdmUnavailable" role="status"></p>
             <div id="fdmSettings" hidden>
+              <label id="fdmPhaseOption" title="Search this model’s critical circle for a printable phase. Clear to keep the exact current pose and check only that pose."><input type="checkbox" id="fdmAutoPhase" checked>Optimise phase</label>
               <div class="print-line"><span>Dimensions (mm)</span><button type="button" id="fdmDefaults">Defaults</button></div>
               <div class="print-size">
                 <label title="Distance between hinge axes, 29–60 mm"><span>Edge length</span><input id="fdmEdge" type="number" min="29" max="60" step="0.5" required></label>
-                <label><span>Joint gap</span><input id="fdmGap" type="number" min="0.30" max="0.55" step="0.05" required></label>
-                <label title="Usable side of a square bed, excluding clips and margins"><span>Bed side</span><input id="fdmBed" type="number" min="60" max="2000" step="1" required></label>
+                <label id="fdmWidthRow" data-fit=""><span>Hinge length</span><input id="fdmWidth" type="number" step="0.1" required></label>
+                <label data-fit=""><span>Joint clearance</span><input id="fdmGap" type="number" min="0.30" max="0.55" step="0.05" required></label>
+              </div>
+              <div class="plate-line">
+                <label title="P2S bed size is 256 mm. For another printer, enter the shorter bed dimension. Allow room for supports and brim."><span>Bed side</span><input id="fdmBed" type="number" min="60" max="2000" step="1" required></label>
+                <output id="fdmFit" class="plate-fit" for="fdmBed fdmEdge fdmWidth fdmGap"></output>
               </div>
             </div>
           </section>
           <section class="card" id="fdmResult" aria-labelledby="fdmPoseTitle" hidden>
-            <div class="card-title"><h3 id="fdmPoseTitle">Auto print pose</h3><span id="fdmModel"></span></div>
+            <div class="card-title"><h3 id="fdmPoseTitle">Print pose</h3><span id="fdmModel"></span></div>
             <div class="fdm-plan">
               <canvas id="fdmMap" width="300" height="300" role="img" aria-label="Top view of the assembly" title="Export orientation, viewed from above. The grid spacing is 10 mm."></canvas>
               <div>
                 <strong id="fdmSize" title="Width × depth × height of the assembled model, excluding supports and brim"></strong>
                 <span id="fdmPhase" title="Chosen position in turns around the critical circle"></span>
                 <span id="fdmAngle" title="Rotation around the bed normal to minimise the square footprint"></span>
-                <span id="fdmFit" title="Model footprint only. Allow extra space for supports, brims and bed margins."></span>
               </div>
             </div>
             <div class="button-grid control">
               <button class="ghost-button" id="fdmPreview" title="Pause at the print phase and align the model with the bed. Export always uses this orientation.">Bed view</button>
-              <button class="ghost-button" id="fdmPlan" title="Search again, including the current pose">Recalculate</button>
+              <button class="ghost-button" id="fdmPlan" title="Search again using the current model and settings">Recalculate</button>
             </div>
           </section>
           <section class="card" id="fdmExport" aria-labelledby="fdmExportTitle" hidden>
@@ -454,7 +462,7 @@
             <p class="hint" id="fdmStatus" role="status"></p>
           </section>
         </div>
-        <div id="standardPrint">
+        <div id="standardPrint" hidden>
           <section class="card" id="printCard" aria-labelledby="designTitle">
             <div class="card-title"><h3 id="designTitle">Link design</h3><span id="printTag">Off</span></div>
             <div class="print-designs" role="radiogroup" aria-labelledby="designTitle" id="printDesign">
@@ -483,37 +491,36 @@
                 Captive ring
               </label>
             </div>
-            <div class="print-line"><span id="hingeTitle">Assembly</span><span id="printMethod"></span></div>
-            <div class="print-methods" role="radiogroup" aria-labelledby="hingeTitle" id="printHinge">
-              <label title="Insert the separate pins after printing"><input type="radio" name="hinge" value="pin" checked>Pins</label>
-              <label title="Snap the conical tips into their sockets"><input type="radio" name="hinge" value="cone">Snap-in</label>
-              <label title="Print the whole ring with captive axles in a powder bed. Allow for powder removal."><input type="radio" name="hinge" value="integral">Print in place</label>
-            </div>
             <div class="print-line"><span>Dimensions (mm)</span><button id="printDefaults" type="button" title="Restore the default dimensions and gaps for this design">Defaults</button></div>
             <div class="print-size">
-              <label title="Width along the hinge"><span>Width</span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
               <label title="Distance between hinge axes"><span>Edge length</span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
+              <label data-fit="Full ribbon width along the hinge axis. Shorten it if neighbouring links touch. Leave enough room for the knuckles and any openings."><span>Hinge length</span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
               <label title="Plate thickness"><span>Thickness</span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
             </div>
-            <label hidden id="printAxleRow" class="print-contact-limit control" title="Radial and axial play. Tune for your printer and remove all loose powder through the sleeve outlets.">
+            <label hidden id="printAxleRow" class="print-contact-limit control" data-fit="SLS shaft and end gaps. For wobble, reduce by 0.05 mm within your print service’s limits. If stiff, remove powder first, then increase by 0.05 mm if needed. Print a joint test.">
               <span>Joint clearance (mm)</span><input id="printAxle" type="number" min="0.1" max="1.19" step="0.05">
             </label>
             <details id="printFit" class="print-fit">
               <summary>Clearances &amp; gaps (mm)</summary>
               <div class="field-grid print-grid">
-                <label title="Radial clearance at the knuckles that hold the pin"><span class="label-line">Pin hold</span><input id="printPinFit" type="number" step="0.01"></label>
-                <label title="Radial clearance at the knuckles turning on the pin"><span class="label-line">Pin turn</span><input id="printPinTurn" type="number" min="0" step="0.01"></label>
-                <label title="Axial spacing between knuckles. Clear to use the hinge default."><span class="label-line">Knuckle gap</span><input id="printKnuckleGap" type="number" min="0" step="0.01"></label>
-                <label title="Clearance between a knuckle and the passing plate edge"><span class="label-line">Plate-edge gap</span><input id="printEdgeGap" type="number" min="0" step="0.01"></label>
-                <label hidden title="Relief behind the socket to allow the sleeve to flex during assembly"><span class="label-line">Snap gap</span><input id="printSnapGap" type="number" min="0" step="0.01"></label>
-                <label hidden title="Clearance around the captive ring in the plate slots"><span class="label-line">Ring gap</span><input id="printRingGap" type="number" min="0" step="0.01"></label>
+                <label data-fit="If the pin slides out, reduce by 0.01 mm. If it is hard to insert, increase by 0.01 mm. Use Pin turn for play during rotation."><span class="label-line">Pin hold</span><input id="printPinFit" type="number" step="0.01"></label>
+                <label data-fit="If the link rocks sideways on the pin, reduce by 0.05 mm. If rotation binds, increase by 0.05 mm. Use Knuckle gap for movement along the pin."><span class="label-line">Pin turn</span><input id="printPinTurn" type="number" min="0" step="0.01"></label>
+                <label data-fit=""><span class="label-line">Knuckle gap</span><input id="printKnuckleGap" type="number" min="0" step="0.01"></label>
+                <label data-fit="Increase if a plate edge rubs the hinge as it turns. For a loose joint, adjust the hinge fit instead."><span class="label-line">Plate-edge gap</span><input id="printEdgeGap" type="number" min="0" step="0.01"></label>
+                <label hidden data-fit="Increase if the socket cannot flex enough to snap over the cone. For play after assembly, reduce Knuckle gap."><span class="label-line">Snap gap</span><input id="printSnapGap" type="number" min="0" step="0.01"></label>
+                <label hidden data-fit="Reduce if the decorative ring rattles. Increase if it catches in the slots. This affects only the ornament."><span class="label-line">Ring gap</span><input id="printRingGap" type="number" min="0" step="0.01"></label>
               </div>
             </details>
             <p class="hint" id="printInfo" hidden></p>
             <p class="hint error" id="printSettingsError" role="alert" hidden></p>
           </section>
           <section class="card" aria-labelledby="printExportTitle">
-            <div class="card-title"><h3 id="printExportTitle">Export</h3><span id="printParts"></span></div>
+            <div class="card-title">
+              <h3 id="printExportTitle">Export</h3>
+              <span id="printParts"></span>
+              <output id="slsFit" class="plate-fit" for="printEdge printWidth printThickness printAxle" hidden></output>
+            </div>
+            <select id="printPlateChoice" aria-label="Build plate to export" hidden></select>
             <div class="button-grid print-exports">
               <button class="primary-button" id="printPlate">Parts · 3MF</button>
               <button class="ghost-button" id="printLink" title="One link in its printing orientation">Link · STL</button>
@@ -523,8 +530,8 @@
           </section>
           <section class="card" aria-labelledby="printCheckTitle">
             <div class="card-title"><h3 id="printCheckTitle">Motion clearance</h3></div>
-            <label class="print-contact-limit" title="Minimum separation between links away from their shared hinge during the selected flow">
-              <span>Minimum clearance (mm)</span><input id="printMinClearance" type="number" min="0" step="any" required>
+            <label class="print-contact-limit" data-fit="Warning threshold for Check contacts. Raise it to flag closer approaches between link bodies. This does not change the printed joint.">
+              <span>Warn below (mm)</span><input id="printMinClearance" type="number" min="0" step="any" required>
             </label>
             <div class="button-grid control">
               <button class="ghost-button" id="printCheck" title="Sample one cycle of the selected flow, excluding the shared hinge">Check contacts</button>
@@ -604,6 +611,7 @@
       </figure>
     </div>
   </dialog>
+  <div id="printFitTip" role="tooltip" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="vendor/three.min.js"></script>
   <script src="sample-fallback.js"></script>

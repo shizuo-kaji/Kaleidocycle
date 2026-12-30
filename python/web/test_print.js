@@ -119,6 +119,9 @@ function checkConfig() {
   assert.throws(() => Print.validate(Print.config({ pin_fit_clearance: -1.5 })), /fit clearance/);
   assert.throws(() => Print.validate(Print.config({ pin_clearance: 0.6 })), /wall/);
   assert.throws(() => Print.validate(Print.config({ hinge_type: "cone", snap_gap: -0.1 })), /snap gap/);
+  const snap = Print.config({ hinge_type: "cone" });
+  assert.throws(() => Print.validate(Print.config({ hinge_type: "cone", hinge_gap: snap.coneHeight })),
+    /cone tips reach/);
   assert.throws(() => Print.validate(Print.config({ with_ring: true, ring_gap: 0 })), /ring gap/);
   assert.throws(() => Print.validate(Print.config({ edge_length: 6 })), /edge length/);
   assert.throws(() => Print.config({ nonsense: 1 }), /unknown/);
@@ -517,12 +520,42 @@ async function checkSpatialFdm(builder) {
 async function checkRibbon(builder) {
   const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
   const Compact = globalThis.KaleidocycleCompact, Adaptive = globalThis.KaleidocycleAdaptive;
-  const cfg = { ...Fdm.config(34, 0.45), compact: true };
+  const cfg = { ...Fdm.config(34), compact: true };
+  assert.equal(cfg.clearance, 0.40);
+  assert.equal(Compact.width.default, 16.8);
+  for (const ribbon_width of [14.9, 60.1, NaN]) {
+    assert.throws(() => Compact.layout({ angles: [0] }, { ...cfg, ribbon_width }), /hinge length/);
+  }
   // A poorly inclined pin or a tip which can slip free must be rejected
   // before any mesh is created.
   assert.equal(Compact.layout({ angles: [45] }, cfg), null);
   assert.equal(Compact.layout({ angles: [35] }, { ...cfg, clearance: 0.55 }), null);
-  for (const n of [6, 7, 9]) {
+  const inclined = { angles: [57.5], binormals: [[0, 0, 1], [0, 0, 1]], points: [[0, 0, 0]], spread: 1 };
+  assert.equal(Compact.layout(inclined, { ...cfg, ribbon_width: 15 }), null);
+  assert.ok(Compact.layout(inclined, cfg).hinges[0].steep);
+
+  // Isolate one straight joint with the axis along Y. Rocking about Z
+  // should be limited by the opposed cones before the strip hits the drum.
+  const wide = Compact.layout({
+    angles: [0, 0, 0], binormals: Array.from({ length: 4 }, () => [0, 1, 0]),
+    points: [[-1, 0, 0], [0, 0, 0], [1, 0, 0], [-1, 0, 0]], spread: 0,
+  }, { ...cfg, ribbon_width: 60 });
+  const fork = Compact.link(builder, wide, 0, false, true);
+  const sleeve = Compact.link(builder, wide, 1, false, true);
+  const tilted = sleeve.rotate([0, 0, 1.35]);
+  const contact = fork.intersect(tilted);
+  try {
+    close(fork.minGap(sleeve, 0.5), cfg.clearance, 0.002, "straight hinge gap");
+    assert.ok(!contact.isEmpty());
+    const { min, max } = contact.boundingBox();
+    assert.ok(min[0] > -4 && max[0] < 4 && min[1] < -25 && max[1] > 25, "both cone seats limit rocking");
+  } finally { [contact, tilted, sleeve, fork].forEach(s => s.delete()); }
+
+  for (const [n, clearance, ribbon_width] of [
+    [6, 0.40], [7, 0.40], [9, 0.40], [7, 0.35], [7, 0.45],
+    [6, 0.40, 15], [6, 0.40, 24], [12, 0.40, 20], [7, 0.55, 15], [9, 0.55, 60],
+  ]) {
+    const cfg = { ...Fdm.config(34, clearance), compact: true, ribbon_width };
     const circle = globalThis.KaleidocycleFamilies.criticalCircle(n, 3);
     const result = await Planner.plan(builder, circle, 0, cfg, () => {});
     const { parts, meshes, plan } = result;
@@ -531,19 +564,30 @@ async function checkRibbon(builder) {
       assert.ok(parts.every(p => p.status() === "NoError" && p.volume() > 0));
       const { state } = plan;
       assert.equal(new Set(state.hinges.map(h => h.steep)).size, 2);
-      assert.ok(plan.size[2] < 36 && Math.max(...plan.size) < (n === 7 ? 80 : 108));
+      if (ribbon_width === undefined) {
+        assert.ok(plan.size[2] < 36 && Math.max(...plan.size) < (n === 7 ? 80 : 108));
+      }
+      assert.ok(state.hinges.every(h => 2 * h.half === (ribbon_width ?? 16.8)));
+      for (const h of state.hinges.filter(h => !h.steep)) {
+        close(h.socket, Math.max(4.5, h.half - 3.9), 1e-8, "shallow socket span");
+      }
+      close(Math.hypot(...state.p[1].map((x, i) => x - state.p[0][i])), 34, 1e-6, "fixed edge");
       const placed = Fdm.placements(plan).map(({ key, matrix }) => ({ ...meshes[key], matrix }));
       const { lo, hi } = Print.bounds(placed);
       close(lo[2], 0, 1e-5, "ribbon on bed");
       close(state.dz, plan.matrices[0][14], 1e-6, "bed preview offset");
       plan.size.forEach((x, i) => close(hi[i] - lo[i], x, 1e-4, "ribbon bounds"));
       if (n === 6) {
-        close(plan.size[2], 16.5, 1e-5, "planed first layer");
+        close(plan.size[2], (ribbon_width ?? 16.8) - 0.3, 1e-5, "planed first layer");
         for (const m of placed) close(Print.bounds([m]).lo[2], 0, 1e-5, "upright hinge on bed");
       } else {
         assert.ok(placed.some(m => Print.bounds([m]).lo[2] > 1), "no permanent feet");
       }
       close(result.gap, cfg.clearance, 0.002, "ribbon gap");
+      if (n === 12) {
+        assert.equal(Print.plateFit(plan.size, 142), "wide");
+        assert.equal(Print.plateFit(plan.size, 143), "fits");
+      }
       const model = new Model({ n, hinges: circle.binormals(0.317) });
       const matrices = Adaptive.matrices(state, { points: model.displayVertices(), binormals: model.binormals });
       assert.ok(Fdm.check(parts, { state, matrices }, cfg.clearance).ok);
@@ -553,6 +597,64 @@ async function checkRibbon(builder) {
       assert.deepEqual(keys, [keys[0], (keys[0] + 1) % n, (keys[0] + 2) % n]);
       const xml = inflate(Buffer.from(await Print.placed3MF({ title: "Ribbon", ...trial })))["3D/3dmodel.model"];
       assert.equal(xml.match(/<triangle /g).length, keys.reduce((s, k) => s + meshes[k].indices.length / 3, 0));
+    } finally { parts.forEach(p => p.delete()); }
+  }
+}
+
+async function checkCurrentModel(builder) {
+  const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
+  const { criticalCircle } = globalThis.KaleidocycleFamilies;
+  const cfg = { ...Fdm.config(34), compact: true };
+  // The first sixteen directions ranked by height cannot fit these short
+  // spindles. Apply the bearing test before capping the search.
+  const k12 = new Model({ n: 12, hinges: criticalCircle(12, 3, 1).binormals(0) });
+  const short = await Planner.planPose(builder, k12, { ...cfg, ribbon_width: 15 }, () => {});
+  try {
+    assert.equal(short.checkedPoses, 1);
+    close(short.gap, cfg.clearance, 0.002, "short inclined hinge gap");
+  } finally { short.parts.forEach(p => p.delete()); }
+  // A general ring has no phase parameter. Its exact N+1 signed axes
+  // must survive a rigid change of build direction, including the seam.
+  for (const name of ["generic_k8_nonoriented", "generic_k9_oriented", "explicit_k15_knotted"]) {
+    const model = new Model(sample(name));
+    const before = model.snapshot();
+    const { plan, parts, gap, checkedPoses } = await Planner.planPose(builder, model, cfg, () => {});
+    try {
+      assert.equal(plan.phase, null);
+      assert.equal(checkedPoses, 1);
+      assert.deepEqual(model.snapshot(), before);
+      assert.equal(parts.length, model.n);
+      close(gap, cfg.clearance, 0.002, "current pose clearance");
+      const display = { points: model.displayVertices(), binormals: model.binormals };
+      const frames = globalThis.KaleidocycleAdaptive.matrices(plan.state, display, 1 / cfg.edge_length);
+      frames.forEach((matrix, i) => {
+        for (const j of [i, i + 1]) {
+          const origin = plan.state.p[j], axis = plan.state.candidate.binormals[j];
+          const point = Print.transformPoint(matrix, origin);
+          const end = Print.transformPoint(matrix, origin.map((v, k) => v + cfg.edge_length * axis[k]));
+          for (let k = 0; k < 3; k++) {
+            close(point[k], display.points[j][k], 1e-7, "pose vertex");
+            close(end[k] - point[k], display.binormals[j][k], 1e-7, "pose axis");
+          }
+        }
+      });
+    } finally { parts.forEach(p => p.delete()); }
+  }
+  const open = new Model(sample("generic_k8_nonoriented"));
+  open.curvatures[0] += 0.1;
+  open.update();
+  await assert.rejects(Planner.planPose(builder, open, cfg, () => {}), /not closed/);
+  await assert.rejects(Planner.plan(builder, criticalCircle(24, 6, 2), 0, cfg, () => {}), /repeats/);
+  await assert.rejects(Planner.plan(builder, criticalCircle(18, 3, 1), 0,
+    { ...cfg, ribbon_width: 15 }, () => {}), /Increase Hinge length/);
+  for (const [n, m, j, edge] of [[18, 3, 1, 34], [20, 5, 2, 34], [24, 6, 1, 29]]) {
+    const { plan, parts, gap, checkedPoses } = await Planner.plan(builder, criticalCircle(n, m, j),
+      0, { ...cfg, edge_length: edge }, () => {});
+    try {
+      assert.equal(checkedPoses, 24);
+      assert.equal(parts.length, n);
+      assert.ok(plan.size.every(x => x < 256));
+      close(gap, cfg.clearance, 0.002, "large ring gap");
     } finally { parts.forEach(p => p.delete()); }
   }
 }
@@ -628,6 +730,7 @@ async function checkFiles(builder) {
   await checkFdm(builder);
   await checkSpatialFdm(builder);
   await checkRibbon(builder);
+  await checkCurrentModel(builder);
   await checkClearance(builder);
   await checkAdjustableClearance(builder);
   console.log("web/printmodel.js: all print-model checks passed");

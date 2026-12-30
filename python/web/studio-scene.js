@@ -305,10 +305,13 @@
     const edgePositions = [];
     const hingePositions = [];
     const fdm = studio.fdm;
-    if (fdm?.active) fdm.sync();
+    // The default print process is FDM. Defer loading its geometry until
+    // the user opens 3D print or asks for the printable view.
+    if (fdm?.active && (printState.enabled || !element("printPanel").hidden)) fdm.sync();
     const display = displayGeometry();
     displayedPoints = display.points;
     studio.lastDisplay = display;
+    if (fdm && !fdm.active) studio.syncSlsFit();
     const points = display.points.map(threeVector);
     const binormals = display.binormals.map(threeVector);
     const width = Number(controls.ribbonWidth.value);

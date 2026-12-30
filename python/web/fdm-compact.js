@@ -14,14 +14,19 @@
   const cross = (a, b) => a.map((_, i) =>
     a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
   const rad = Math.PI / 180;
-  const half = 8.4, radius = 5, socket = 4.5;
+  // At 15 mm the outer cheeks still have 2.45 mm each at maximum clearance.
+  const width = Object.freeze({ min: 15, max: 60, default: 16.8 });
+  const radius = 5;
   const start = 5.8, thickness = 2.7;
 
-  function bearing(angle, gap) {
+  function bearing(angle, gap, half) {
     const common = { radius, half, gap };
     // Opposed cones on the shallower axes. Measure capture after taking
     // up all axial play. Keep both contact surfaces open to the outside.
     if (angle <= 35) {
+      // Wider strips need a longer bearing span to limit rocking. Move
+      // both seats outwards, preserving the original outer cheeks.
+      const socket = 4.5 + Math.max(0, half - width.default / 2);
       const tip = 3.78, inset = 0.08;
       const beta = Math.max(49, angle + 40.5) * rad;
       const depth = tip / Math.tan(beta);
@@ -42,21 +47,27 @@
   }
 
   function layout(candidate, cfg) {
-    const hinges = candidate.angles.map(a => bearing(a, cfg.clearance));
+    const span = cfg.ribbon_width ?? width.default;
+    if (!(span >= width.min && span <= width.max)) {
+      throw new Error(`Use a hinge length of ${width.min}–${width.max} mm.`);
+    }
+    // Extend each side equally. The axes, mating radii and gap stay fixed.
+    const half = span / 2;
+    const hinges = candidate.angles.map(a => bearing(a, cfg.clearance, half));
     if (hinges.some(h => !h)) return null;
     const axes = candidate.binormals.slice(0, -1).map(a => mul(a, a[2] < 0 ? -1 : 1));
     // When a spindle is upright in a flat build the adjacent rounded
     // ribbon can start just above the first layer. Plane the whole base
     // together and retain a chamfer at the mouth of each moving sleeve.
     const trim = candidate.spread < 1e-7 && axes.some(a => a[2] > 1 - 1e-8) ? 0.3 : 0;
-    return { candidate, axes, hinges, cfg, trim, n: axes.length,
+    return { candidate, axes, hinges, cfg, half, trim, n: axes.length,
       p: candidate.points.map(a => mul(a, cfg.edge_length)) };
   }
 
   // A lightly waisted rounded rectangle. Use the signed axes from the
   // model for the sweep, even if a bearing had to be reversed for printing.
   function ribbon({ Mesh, Manifold }, state, i) {
-    const { p, cfg, candidate } = state;
+    const { p, cfg, candidate, half } = state;
     const x = unit(sub(p[i + 1], p[i]));
     const u = candidate.binormals[i], v = cross(x, u), end = candidate.binormals[i + 1];
     const twist = Math.atan2(dot(v, end), dot(u, end));
@@ -104,7 +115,7 @@
 
   function link(builder, state, index, first, last) {
     const { Manifold, CrossSection } = builder;
-    const { p, axes, hinges, n, trim } = state;
+    const { p, axes, hinges, n, trim, half } = state;
     const owned = [], pieces = [], cuts = [];
     function keep(s) { owned.push(s); return s; }
     const hull = points => keep(Manifold.hull(points));
@@ -131,7 +142,7 @@
         ])));
       }
       if (!hinges[i].steep) {
-        const { beta, tip, inset } = hinges[i];
+        const { socket, beta, tip, inset } = hinges[i];
         const shoulder = socket + gap;
         if (male) {
           drum(-half, -shoulder, 0.55);
@@ -194,5 +205,5 @@
       for (const s of owned) if (s !== solid) s.delete();
     }
   }
-  root.KaleidocycleCompact = Object.freeze({ layout, link });
+  root.KaleidocycleCompact = Object.freeze({ width, layout, link });
 })(typeof window === "undefined" ? globalThis : window);

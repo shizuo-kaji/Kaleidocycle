@@ -7,6 +7,7 @@
   const knots = "Knots & ribbons";
   const contact = "Contact & curvature";
   const all = "All examples";
+  const printing = "3D print";
 
   function location(entry, metadata) {
     const family = metadata.family_parameters || {};
@@ -97,7 +98,7 @@
     return canvas;
   }
 
-  function create(catalogue, samples, getTitle, onChoose, selectSource, customiseFamily) {
+  function create(catalogue, samples, getTitle, onChoose, selectSource, customiseFamily, presets = []) {
     const dialog = element("exampleLibrary");
     const search = element("exampleSearch");
     const nav = element("exampleTopics");
@@ -117,9 +118,22 @@
       if (Number.isFinite(metadata.self_linking)) details.push("SL = " + metadata.self_linking);
       const terms = [entry.name, title, topic, section, "K" + entry.n, "N=" + entry.n,
         ...details, metadata.description || ""];
-      return { key: entry.name, n: entry.n, title, topic, section, details: details.join(" · "),
+      return { key: entry.name, n: entry.n, title, topic, section, family: metadata.family_parameters, details: details.join(" · "),
         orientation, terms: normalise(terms.join(" ")), preview: thumbnail(data.curve) };
     }).sort((a, b) => a.n - b.n || a.title.localeCompare(b.title));
+
+    // Print entries carry their own build settings. Do not insert synthetic
+    // samples in the JSON catalogue or change the user's model on browse.
+    for (const { key, n, m, j, edge, width, size, grams } of presets) {
+      const family = { family: "cn", N: n, m, j, phase: 0 };
+      const title = `K${n} · Γ(${m}, ${j})`;
+      const orientation = m % 2 ? "anti-oriented" : "oriented";
+      const section = "Ribbon · P2S";
+      const details = `${size} mm · ≈${grams} g`;
+      const terms = normalise(`${title} N=${n} m=${m} j=${j} ${orientation} ${printing} FDM PLA ${section}`);
+      entries.push({ key, n, title, topic: printing, section, details, family, orientation, terms,
+        tooltip: `Open in 3D print with a ${edge} mm edge, ${width} mm hinges and 0.40 mm clearance. Estimated PLA includes supports.` });
+    }
 
     let topic = all;
     let activeKey = "";
@@ -163,6 +177,14 @@
           button.dataset.key = entry.key;
           const label = node("span", entry.title);
           label.append(node("small", entry.details));
+          if (entry.tooltip) button.title = entry.tooltip;
+          if (!entry.preview && entry.topic === printing) {
+            const { N, m, j } = entry.family;
+            const circle = window.KaleidocycleFamilies.criticalCircle(N, m, j);
+            entry.family.phase_period = circle.family.phasePeriod;
+            const model = new window.Kaleidocycle.Model({ n: N, hinges: circle.binormals(0) });
+            entry.preview = thumbnail(model.displayVertices());
+          }
           if (entry.preview) button.append(entry.preview);
           button.append(label);
           if (entry.key === activeKey) {
@@ -171,7 +193,7 @@
           }
           const row = node("div", null, "library-row");
           row.append(button);
-          const family = samples[entry.key].metadata?.family_parameters;
+          const { family } = entry;
           if (family?.family === "cn" || family?.family === "torus_knot") {
             const customise = node("button", "Customise", "customise-example");
             customise.type = "button";
@@ -190,7 +212,7 @@
       element("exampleResults").scrollTop = 0;
     }
 
-    for (const name of [all, general, torsion, knots, contact]) {
+    for (const name of [all, printing, general, torsion, knots, contact]) {
       if (!sizes.has(name)) continue;
       const button = node("button", name);
       button.type = "button";

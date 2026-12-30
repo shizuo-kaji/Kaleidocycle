@@ -358,9 +358,17 @@ Opening **3D print** previews **Printable links**. Use the view selector or
 preview. All links share the current torsion and dimensions in millimetres.
 The preview follows the model during edits and playback.
 
-For general rings choose **Parts / SLS**. Select a **Link design**
-independently of the assembly method. For an already connected FDM
-prototype see [FDM · print in place](#fdm--print-in-place).
+Choose once at the top of the panel. Under **Print in place**, **FDM**
+opens the [filament designs](#fdm--print-in-place) for critical circles
+and **SLS** exports a connected powder-bed assembly. Under **Separate
+parts**, choose **Pins** or **Snap-in**. The latter two methods and SLS
+work with general rings and share the four link designs below. Hover over
+an underlined setting, focus it or tap it for fitting advice.
+
+**Edge length** is the distance between successive hinge axes.
+**Hinge length** is the full ribbon width along an axis in millimetres
+(`ribbon_width` in the CAD model). Set these independently. The geometric
+view's **Ribbon half-width** is a separate display setting.
 
 | Design | Geometry |
 | --- | --- |
@@ -370,20 +378,27 @@ prototype see [FDM · print in place](#fdm--print-in-place).
 | Captive ring | A loose ring held in two slots on each plate |
 
 The last option adds an ornament to each link. To print all the hinges
-already connected, select **Assembly → Print in place** with any design.
+already connected in a powder bed, select **SLS** with any design.
 
 ### Separate parts
 
 **Pins** and **Snap-in** use the hinges from
 [`cad.py`](../src/kaleidocycle/cad.py). **Parts on plate · 3MF** lays out the
-links and any pins around the centre of a 256 mm bed. **Link · STL** exports
+links and any pins around the centre of a 256 mm bed. If a set needs more
+than one plate, select and save each numbered plate. The filenames record
+the plate number and the total. **Link · STL** exports
 one link in its printing orientation. **Assembly · STL** shows the assembled
 pose for reference. Check bridges and supports in your slicer, especially
 above the openings. STEP export requires the Python package.
 
 **Clearances & gaps (mm)** applies to the preview and both file formats.
 **Defaults** restores dimensions and gaps while preserving the design and
-assembly method.
+assembly method. With pins, reduce **Pin hold** by 0.01 mm if the pin slides
+out. For sideways play reduce **Pin turn**. For sliding along the axis
+reduce **Knuckle gap**. Start with 0.05 mm steps for the last two, reversing
+the adjustment if rotation binds. On snap-in joints reduce **Knuckle gap**
+for wobble and use **Snap gap** for flex during assembly. The two methods
+remember their knuckle gaps separately.
 
 | Studio setting | Where the space is measured | Default (mm) | Python CAD setting |
 | --- | --- | --- | --- |
@@ -396,40 +411,72 @@ assembly method.
 
 ### FDM · print in place
 
-Select **3D print → FDM · print in place** to export a ring with its
-hinges already connected. **K6**, **K7**, **K8**, **K9**, **K10** and
-**K12** load the principal circles Γ(3, 1). For other N, windings and
-closing indices use **Model lab**. Both designs preserve the signed
-hinge axes and their spacing at the selected scale.
+**3D print** defaults to **FDM** with **Ribbon** selected. The reference
+printer is a Bambu Lab P2S with a 256 mm bed, 0.4 mm nozzle, PLA Basic
+and 0.20 mm layers. The print panel uses the current Studio model.
+Choose N, winding and closing index in **Model lab**, load a file or edit a
+configuration before opening **3D print**.
+
+**Browse examples → 3D print** offers nine Ribbon builds sliced for the
+P2S. Selecting one explicitly loads the model, dimensions and joint
+clearance and opens the print panel. The library lists approximate model
+dimensions and estimated PLA including support. **Customise** opens the
+family in Model lab without loading it.
 
 **Ribbon** (default) follows the centreline with a 2.7 mm thick twisted
-strip. The width tapers from 16.6 mm at each end to 13.9 mm in the middle.
-Short barrels take the place of the feet and arches. The default edge is
-34 mm and the joint gap is 0.45 mm. The K7 occupies 78.6 × 78.6 × 34.9 mm
+strip. **Hinge length** ranges from 15 to 60 mm in 0.1 mm steps. The nine
+library presets use 16.8 mm. The strip is 0.2 mm narrower than the hinge
+at the ends and 2.9 mm narrower in the middle. Changing the hinge length
+rebuilds the bearings and the strip, preserving axle diameters and joint
+clearance. Above 16.8 mm the opposed cone seats move apart to limit
+rocking at the edges of the strip. Shorter hinges can help if links touch. A steep spindle may
+need a longer hinge to fit both tapers. Wide, tightly twisted strips can
+be thin near the edges even with a 2.7 mm cross-section. Inspect the
+outer walls in the slicer and try a shorter hinge or a longer edge if
+the walls have gaps. Test the joints again after changing dimensions.
+The default edge is 34 mm and **Joint clearance**
+starts at 0.40 mm. The K7 occupies 78.6 × 78.6 × 34.9 mm
 and the K9 occupies 106.2 × 106.0 × 29.9 mm before adding supports.
 The planner uses opposed conical pivots up to 35° from horizontal and
-a flared spindle in a double-tapered sleeve from 55° upwards. It rejects
-directions with insufficient engagement. On flat builds with upright
+a flared spindle in a double-tapered sleeve from 55° upwards. The minimum
+angle for this spindle also depends on hinge length and clearance. It is
+about 59° for a 15 mm hinge at 0.40 mm clearance. On flat builds with upright
 spindles the bottom 0.3 mm is trimmed to seat the ribbon ends on the bed.
 
 - Add removable supports in the slicer. The 3MF contains geometry only.
-  Expand **Snug supports** to see the settings. In Bambu Studio start
-  from **0.20 mm Standard**, A1, 0.4 mm nozzle, PLA Basic and 15% infill.
+  Expand the support settings below **Ribbon**. In Bambu Studio start
+  from the P2S **0.20 mm Standard** profile with 15% infill.
 - Enable **Normal (auto)** supports with **Snug** style and **On build
   plate only**. Set **Support/object XY distance** and **First layer gap**
   to 0.55 mm and **Top interface spacing** to 0.25 mm. Disable
   **Independent support layer height**. The test used a 30° threshold,
   0.20 mm top and bottom Z distances, two top interface layers and auto brim.
-  Use three wall loops on the K6 ring and its sample. On the full K10
-  preset increase the top interface spacing to 0.30 mm. Check the exposed
-  chamfers for traces of support before moving the hinges.
+  Apply the same settings to the sample and the full ring. The library
+  uses 0.40 mm clearance and 34 mm edges, except for the K24 (29 mm).
+
+  | Preset | Adjustments to the P2S setup |
+  | --- | --- |
+  | K6 | Three wall loops |
+  | K7, K9 | No further adjustments |
+  | K8 | Arachne, top interface spacing 0.30 mm, Detect narrow internal solid infill off |
+  | K10 | Classic, outer wall width 0.45 mm, top interface spacing 0.30 mm |
+  | K12 | Arachne |
+  | K20 Γ(4, 1) | Same settings as K8 |
+  | K20 Γ(5, 2) | Tree (auto), Default style, XY distance 0.60 mm, first layer gap 0.55 mm, Detect narrow internal solid infill off |
+  | K24 Γ(6, 1) | Classic, outer wall width 0.50 mm, top interface spacing 0.20 mm, Detect narrow internal solid infill off |
+
+- For K12 with **Hinge length** changed to 20 mm, keeping the 34 mm edge
+  and 0.40 mm clearance, use Arachne with 0.40 mm outer wall line width,
+  a 35° support threshold and 0.20 mm top interface spacing. The support
+  guide updates automatically.
 - Check that each link starts on the bed or above support, that the
   mating faces remain clear and that the supports can be reached from
   outside. Keep the assembly together at 100% in its exported orientation.
   The browser checks the model. It cannot inspect the slicer's supports.
 
 **Support-free** uses integral feet and a rising arch on each spatial
-link. Start at 56 mm and 0.40 mm clearance. Disable supports and brims.
+link. The bearings depend on the build direction and have no common
+ribbon width. Start at 56 mm and 0.40 mm clearance. Disable supports and brims.
 
 - For an elevation α ≤ 33° the fork has two inward cones of half-angle
   at least α + 45°. For α ≥ 57° a flared spindle runs in an hourglass
@@ -437,20 +484,27 @@ link. Start at 56 mm and 0.40 mm clearance. Disable supports and brims.
   towards one another above the sleeve. The planner checks bed contact,
   downward slopes and overlap of each new cross-section island with the
   preceding layer at 0.20 mm.
-- For right-angle circles Γ(N/2, 1), including the classic K6, the nearest
+- With **Optimise phase** on for right-angle circles Γ(N/2, 1), the nearest
   of the four flat phases (0, ¼, ½, ¾ turns) puts all links on the bed.
   This option uses a 32 mm default edge and alternating vertical and
   horizontal hinges. For a flat K8 select N = 8, winding 4 and closing
   index 1 in Model lab.
 
-**Position and motion.** The spatial planner samples phases and build
-directions on both faces, favouring a low ring and axes away from 45°.
-It may swap the pin and socket at individual joints. It tests adjacent
-links at both extreme bends and all pairs of meshes at 24 phases
-including the print pose. Each link moves rigidly during playback.
-The bounded search may miss solutions. No ring is exported if the search
-fails. Knots, edited poses off a critical circle and some large rings
-are outside this workflow.
+**Position and motion.** On a critical circle, **Optimise phase** samples
+the same family at different phases. It checks all pairs of complete
+meshes in 24 poses. The spatial planner also checks the two extreme bends
+at each hinge. It favours low builds and axes away from 45°.
+
+Clear **Optimise phase** to keep the displayed shape. For a general or
+edited model outside a known circle this happens automatically. The
+planner checks closure and looks for a build direction using the current
+vertices and signed hinge axes. **Current pose only** means the gaps have
+been checked in this pose alone. Pause the flow to export. Moving the
+model invalidates the previous result.
+
+The bounded search may miss solutions. For a ring with unsuitable hinge
+angles, contacts or an excessive footprint, try **Pins** or **Snap-in**
+on the same model.
 
 **Bed view** pauses at the chosen phase and aligns the viewport with the
 build plane. The top view shows the orientation for **Assembled ring · 3MF**
@@ -459,22 +513,30 @@ current phase in a new search. Set **Bed side** to the usable width in mm,
 allowing for margins, supports and any brim. Use the shorter side for a
 rectangular bed. Check build height and exclusion zones in the slicer.
 
+**Fits 1 plate** compares the unrounded mesh dimensions in the chosen
+print pose with the bed. The 256 mm P2S setting also checks height.
+Supports and brim are excluded. Oversized rings cannot be exported as
+one FDM build. The joint test is checked separately. **Fit unknown**
+means there is no measured print pose yet.
+
 **Trying a print**
 
 1. Export **Test joints · 3MF** first. This gives three adjacent links in
    their build orientation, or two short samples for flat Support-free
    assemblies. Use the same material and settings as for the complete ring.
 2. Let the parts cool and remove all external support. Check that each
-   hinge turns freely and stays captive. If fused, check first-layer spread
-   before increasing the gap in steps of 0.05 mm. If a cone disengages,
-   reduce the gap.
+   hinge turns freely and stays captive. For wobble or a loose cone, reduce
+   **Joint clearance** by 0.05 mm. For example, try 0.40 mm if 0.45 mm felt
+   loose, then 0.35 mm if needed. If stiff, clear any trapped support and
+   check first-layer spread before increasing the clearance by 0.05 mm.
 3. Print the assembly. Gently free each joint individually before attempting
    the first full turn. Sampling the ideal motion cannot certify continuous
    clearance, strength, fit or the effect of play in a physical mechanism.
 
-The six principal Ribbon presets and their three-link samples were sliced
-on the A1 profile above. The Support-free spatial K7, K8, K9, K10, K12
-and K12 with winding 4 were sliced with supports off. Both designs remain
+All nine Ribbon presets and their three-link samples were sliced
+on the P2S profile above, as were the K7 and K9 trials at 0.35 mm. The
+Support-free spatial K7, K8, K9, K10, K12 and K12 with winding 4 were
+previously sliced on an A1 with supports off. Both designs remain
 prototypes. No physical print or support removal has been tested.
 See Prusa's guidance on [overhangs and short bridges](https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135?product=prusaslicer)
 and [first-layer expansion](https://help.prusa3d.com/article/elephant-foot-compensation_114487?product=mk3).
@@ -487,6 +549,9 @@ neighbour surround this axle and are retained at both ends. Radial holes
 give access for powder removal. The symmetric hinge works at the reversed
 closing axis of an anti-oriented model.
 
+- The size indicator beside **Export** compares the current assembly,
+  including any captive rings, with a 256 mm reference cube. This is
+  advisory since powder beds vary in size.
 - **Joint clearance** sets both radial and axial spacing. The starting value
   is 0.7 mm. The plate-edge gap is 0.25 mm larger, and the optional ring gap
   is 0.3 mm larger. These dimensions are starting points for trials. The
@@ -504,7 +569,7 @@ closing axis of an anti-oriented model.
 - Both formats check the hinge alignment and the gaps between all link pairs,
   including the closing hinge and the axle surfaces, in the export pose.
   Insufficient clearance stops the export and highlights the closest pair.
-  Try reducing width, increasing edge length or changing phase. A width of
+  Try reducing hinge length, increasing edge length or changing phase. A hinge length of
   25 mm and edge length of 29 mm pass the pose check for the classic K6
   sample. The minimum-torsion K9 passes at 43 mm and 29 mm.
 - These tests concern geometry. They cannot establish actual fit, friction,
@@ -513,7 +578,7 @@ closing axis of an anti-oriented model.
 
 ### Motion clearance
 
-Set **Minimum clearance (mm)** to the distance below which **Check contacts**
+Set **Warn below (mm)** to the distance below which **Check contacts**
 flags a pair of links (default 0.4 mm). The check traces the selected flow from the current pose
 (in short slices, so the page stays responsive and a change of pose or flow
 cancels it; on a known critical circle it samples the circle itself)
@@ -526,8 +591,9 @@ links in the viewport. The two highlighted links are numbered, and the
 viewport shows their gap in millimetres alongside the required clearance.
 After moving the ring, choose **Closest pose** to inspect the pair again.
 A passing check leaves the ring at its current pose.
-This sampled motion check excludes the immediate hinge region. For
-**Print in place**, the additional checks above apply to the export pose.
+This threshold only changes the contact warning. The sampled motion
+check excludes the immediate hinge region. For **SLS**, the additional
+checks above apply to the export pose.
 
 The geometry engine, manifold-3d (Apache-2.0), loads on first use from
 `vendor/manifold-classic.js`. That file is the npm package's `manifold.js` and
@@ -738,8 +804,8 @@ python scripts/build_web_samples.py
 - `fdm-search.js`, `fdm-adaptive.js`, `fdm-compact.js`, `fdm-planner.js`,
   `studio-fdm.js` — spatial directions, inclined hinges, twisted ribbons,
   fit and motion tests, and the FDM panel. Run `node test_fdm_pose.js`
-  and `node test_fdm_search.js` for
-  placement checks and `node test_print.js` for actual assembly geometry.
+  and `node test_fdm_search.js` for placement checks, `node test_print.js`
+  for assembly geometry and `node test_print_plates.js` for large sets.
 - `test_sim.js` — Node checks of both scripts against the Python package
   (`node test_sim.js`).
 - `test_stationary.js` — Node checks of the closing angle, the list of

@@ -56,7 +56,7 @@
   }
 
   const design = () => controls.printDesign.querySelector(":checked").value;
-  const hingeType = () => controls.printHinge.querySelector(":checked").value;
+  const hingeType = () => controls.printProcess.querySelector(":checked").value;
   const inPlace = () => hingeType() === "integral";
 
   function printOverrides() {
@@ -102,15 +102,40 @@
     controls.printClosest.disabled = true;
   }
 
+  const plateChoice = element("printPlateChoice");
+
+  function syncPlateChoices() {
+    const unit = printState.unit;
+    const n = studio.model?.n;
+    if (!n || !unit || inPlace() || unit.cfg.hinge_type !== hingeType()) {
+      plateChoice.hidden = true;
+      return;
+    }
+    if (unit.plateLinkCount !== n) {
+      const { lo, hi } = Print.bounds(unitParts(unit).map(part => part.mesh));
+      const pin = unit.meshes.pin && Print.bounds([unit.meshes.pin]);
+      unit.plates = Print.partPlates(n, hi[0] - lo[0], hi[1] - lo[1],
+        pin ? pin.hi[0] - pin.lo[0] : 0, pin ? pin.hi[1] - pin.lo[1] : 0);
+      unit.plateLinkCount = n;
+      plateChoice.replaceChildren(...unit.plates.map(({ units, pins }, i) => {
+        const links = units.length === 1 ? "1 link" : `${units.length} links`;
+        const extras = !pins.length ? "" : pins.length === 1 ? " + 1 pin" : ` + ${pins.length} pins`;
+        return new Option(`Plate ${i + 1} of ${unit.plates.length} · ${links}${extras}`, String(i));
+      }));
+    }
+    plateChoice.hidden = unit.plates.length <= 1;
+  }
+
   function updatePrintLabels() {
+    if (hingeType() === "fdm") return;
+    syncPlateChoices();
     const assembled = inPlace();
     const n = studio.model?.n;
-    element("printMethod").textContent = assembled ? "SLS · powder bed" : "After printing";
-    element("printParts").textContent = !n ? "" : assembled ? `${n} links · assembled`
-      : `${n} links` + (hingeType() === "pin" ? ` + ${n} pins` : "");
+    element("printParts").textContent = !n ? "" : `${n} links` + (hingeType() === "pin" ? ` + ${n} pins` : "");
     controls.printPlate.textContent = assembled ? "Assembled ring · 3MF" : "Parts on plate · 3MF";
     controls.printPlate.title = assembled ? "Check and export the current pose as one build item"
-      : "Lay out the separate parts around the centre of a 256 mm bed";
+      : plateChoice.hidden ? "Lay out the separate parts around the centre of a 256 mm bed"
+        : "Save the selected plate. Select and save each plate for a complete set.";
     controls.printLink.textContent = assembled ? "Joint test · 3MF" : "Link · STL";
     controls.printLink.title = assembled ? "Two connected links to test the clearance before printing the whole ring"
       : "One link in its printing orientation";
@@ -119,6 +144,8 @@
   }
 
   function syncPrintFitFields() {
+    element("slsFit").hidden = !inPlace();
+    if (hingeType() === "fdm") return;
     const pins = hingeType() === "pin";
     const assembled = inPlace();
     for (const [input, active] of [
@@ -133,7 +160,57 @@
     element("printFit").hidden = assembled;
     const gap = Print.CONSTANTS.default_hinge_gap[hingeType()];
     controls.printKnuckleGap.placeholder = assembled ? "" : `Auto (${gap})`;
+    if (!assembled) {
+      const tip = (pins
+        ? "If the link slides along the pin, reduce by 0.05 mm. If the knuckle faces rub, increase by 0.05 mm."
+        : "If the cones wobble or pop out, reduce by 0.05 mm. If they bind, increase by 0.05 mm. A larger gap leaves less of each tip in the socket.") +
+        " Clear for " + gap.toFixed(2) + " mm.";
+      controls.printKnuckleGap.closest("label").dataset.fit = tip;
+      controls.printKnuckleGap.setAttribute("aria-description", tip);
+    }
     updatePrintLabels();
+  }
+
+  // Keep fit advice available to pointer, keyboard and touch users.
+  // Position the bubble outside the scrolling sidebar so it cannot be clipped.
+  function installFitTips() {
+    const tip = element("printFitTip");
+    let owner;
+    function hide() {
+      tip.hidden = true;
+      owner = null;
+    }
+    function show(label) {
+      if (!label.dataset.fit) return;
+      owner = label;
+      tip.textContent = label.dataset.fit.replace(/ mm\b/g, "\u00a0mm");
+      tip.hidden = false;
+      const box = label.getBoundingClientRect();
+      const left = box.left + (box.width - tip.offsetWidth) / 2;
+      const above = box.top - tip.offsetHeight - 8;
+      tip.style.left = Math.max(12, Math.min(left, innerWidth - tip.offsetWidth - 12)) + "px";
+      tip.style.top = (above >= 8 ? above : box.bottom + 8) + "px";
+    }
+    for (const label of element("printPanel").querySelectorAll("label[data-fit]")) {
+      const input = label.querySelector("input");
+      if (label.dataset.fit) input.setAttribute("aria-description", label.dataset.fit);
+      label.addEventListener("pointerenter", event => {
+        if (event.pointerType !== "touch") show(label);
+      });
+      label.addEventListener("pointerleave", event => {
+        if (event.pointerType !== "touch" && owner === label) hide();
+      });
+      label.addEventListener("pointerdown", () => show(label));
+      input.addEventListener("focus", () => show(label));
+      input.addEventListener("blur", () => { if (owner === label) hide(); });
+    }
+    element("printPanel").addEventListener("input", event => {
+      if (owner?.contains(event.target)) show(owner);
+    });
+    document.addEventListener("keydown", event => { if (event.key === "Escape") hide(); });
+    document.addEventListener("pointerdown", event => { if (!owner?.contains(event.target)) hide(); });
+    document.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
   }
 
   function setPrintTag(text) {
@@ -382,6 +459,8 @@
         setPrintStatus(error.message, true);
         return null;
       }
+      // The print method can change while the geometry engine loads.
+      if (hingeType() === "fdm") return null;
       const overrides = printOverrides();
       const alpha = currentPlacements()[0].alpha;
       let cfg;
@@ -463,21 +542,24 @@
   }
 
   function setPrintEnabled(enabled) {
-    if (enabled && studio.fdm?.active && !studio.fdm.compatible) {
-      enabled = false;
-      if (element("printPanel").hidden) toast("Choose a compatible model in 3D print or switch to Parts / SLS.");
+    if (enabled && studio.fdm?.active) {
+      studio.fdm.sync();
+      if (!studio.fdm.compatible) {
+        enabled = false;
+        if (element("printPanel").hidden) toast("Open 3D print to check the current pose or select Pins or Snap-in.");
+      }
     }
     printState.enabled = enabled;
     controls.surfaceStyle.value = enabled ? "print" : studio.geometricSurface;
     if (enabled && !studio.fdm?.active) {
       setPrintTag(printState.unit ? "Live" : "Loading…");
       ensurePrintUnit().then((unit) => {
-        if (!unit && printState.enabled && !printState.builder) {
+        if (!unit && printState.enabled && !studio.fdm?.active && !printState.builder) {
           setPrintEnabled(false);
           toast(printState.error || "Could not build the printable links.");
         }
       }).catch((error) => {
-        if (printState.enabled) {
+        if (printState.enabled && !studio.fdm?.active) {
           setPrintEnabled(false);
           toast(error.message);
         }
@@ -498,7 +580,7 @@
   }
 
   async function withPrintUnit(label, action) {
-    const buttons = [controls.printPlate, controls.printLink, controls.printAssembly, controls.printCheck];
+    const buttons = [plateChoice, controls.printPlate, controls.printLink, controls.printAssembly, controls.printCheck];
     const status = printState.checking ? setMotionStatus : setPrintStatus;
     const revision = printState.contactRevision;
     const checking = printState.checking;
@@ -532,43 +614,24 @@
   function exportPrintPlate() {
     return withPrintUnit("Writing the print plate", async (unit, currentSettings) => {
       if (unit.cfg.inPlace) return writeAssembly(unit, "3mf");
-      const parts = unitParts(unit);
-      const objects = [{ key: "unit", name: "twisted_plate", parts }];
-      const { lo, hi } = Print.bounds(parts.map((part) => part.mesh));
-      let pinLength = 0;
-      let pinWidth = 0;
+      const objects = [{ key: "unit", name: "twisted_plate", parts: unitParts(unit) }];
       if (unit.meshes.pin) {
-        const pinBox = Print.bounds([unit.meshes.pin]);
-        pinLength = pinBox.hi[0] - pinBox.lo[0];
-        pinWidth = pinBox.hi[1] - pinBox.lo[1];
         objects.push({ key: "pin", name: "hinge_pin", parts: [{ name: "pin", mesh: unit.meshes.pin }] });
       }
-      const layout = Print.plateLayout(studio.model.n, hi[0] - lo[0], hi[1] - lo[1], {
-        pinCount: unit.meshes.pin ? studio.model.n : 0,
-        pinLength,
-        pinWidth,
-      });
+      const index = plateChoice.selectedIndex;
+      const layout = unit.plates[index];
+      if (!layout) throw new Error("The parts do not fit a 256 mm bed. Reduce the link dimensions.");
       const items = [
         ...layout.units.map(([x, y]) => ({ key: "unit", x, y })),
         ...layout.pins.map(([x, y]) => ({ key: "pin", x, y })),
       ];
-      const name = `${printBaseName()}_parts`;
+      const suffix = unit.plates.length > 1 ? `_plate${index + 1}_of_${unit.plates.length}` : "";
+      const name = `${printBaseName()}_parts${suffix}`;
+      const details = plateChoice.options[index].textContent;
       const bytes = await Print.threeMF({ title: name, objects, items });
       currentSettings();
       studio.download(new Blob([bytes], { type: "model/3mf" }), `${name}.3mf`);
-      const halfWidth = 0.5 * Math.max(hi[0] - lo[0], pinLength);
-      const halfDepth = 0.5 * Math.max(hi[1] - lo[1], pinWidth);
-      const xs = items.map((item) => item.x);
-      const ys = items.map((item) => item.y);
-      const span = Math.max(
-        Math.max(...xs) + halfWidth - (Math.min(...xs) - halfWidth),
-        Math.max(...ys) + halfDepth - (Math.min(...ys) - halfDepth),
-      );
-      setPrintStatus(
-        `Saved ${name}.3mf: ${studio.model.n} links${unit.meshes.pin ? ` and ${studio.model.n} pins` : ""} ` +
-          `around the centre of a 256 mm bed (${Math.ceil(span)} mm across).` +
-          (span > 256 ? " The layout is larger than a 256 mm bed: print it in batches." : ""),
-      );
+      setPrintStatus(`Saved ${name}.3mf · ${details} on a 256 mm bed.`);
     });
   }
 
@@ -592,18 +655,70 @@
     });
   }
 
-  // Both assembly formats use the same rigid placements in millimetres.
+  function showPlateFit(output, size, side, height, powder = false) {
+    const state = Print.plateFit(size, side, height);
+    const labels = { fits: "Fits 1 plate", wide: "Too wide", tall: "Too tall",
+      invalid: "Check bed size", unknown: "Fit unknown" };
+    const measured = state !== "invalid" && state !== "unknown";
+    output.textContent = labels[state] + (powder && measured ? ` · ${side} mm` : "");
+    output.dataset.fitState = state;
+    output.classList.toggle("warn", state !== "fits" && state !== "unknown");
+    const details = powder ? "Reference cube only. Check the powder bed dimensions with your provider."
+      : (height === Infinity ? "Check build height. " : "") +
+        "Allow extra room for supports, brim and bed margins." +
+        (state === "wide" || state === "tall" ? " Try a shorter edge or separate parts." : "");
+    output.title = measured ? size.map(v => v.toFixed(1)).join(" × ") + " mm in the export pose. " + details
+      : state === "invalid" ? "Enter a usable bed side from 60 to 2000 mm." : "Waiting for a valid print pose.";
+    return state;
+  }
+
+  // The SLS size indicator and both exports use identical rigid placements in mm.
+  function assemblyLayout(unit, display) {
+    const cfg = unit.cfg;
+    const placements = Print.linkPlacements(
+      display.points.map((point) => point.map((value) => value * cfg.edge_length)),
+      display.binormals,
+    );
+    const matrices = placements.map((p) => Print.placementMatrix(p, 1, cfg.zBottomHinge));
+    const meshes = [];
+    matrices.forEach((matrix, index) => {
+      unitParts(unit).forEach((part) => meshes.push({ ...part.mesh, matrix }));
+      if (unit.meshes.pin) {
+        meshes.push({ ...unit.meshes.pin, matrix: Print.placementMatrix(placements[index], 1, cfg.zBottomHinge, false) });
+      }
+    });
+    const { lo, hi } = Print.bounds(meshes);
+    return { matrices, meshes, lo, size: hi.map((v, i) => v - lo[i]) };
+  }
+
+  let fitTimer;
+  function syncSlsFit() {
+    clearTimeout(fitTimer);
+    const output = element("slsFit");
+    if (output.hidden || element("printPanel").hidden) return;
+    // Wait until playback or editing settles before measuring every mesh vertex.
+    output.textContent = "";
+    fitTimer = setTimeout(() => {
+      if (!inPlace() || element("printPanel").hidden || printState.error || printState.timer || !studio.lastDisplay) return;
+      const unit = printState.unit;
+      // Users can change models while viewing the geometric ribbon. In that
+      // view updatePrintInstances never runs, so the cached twist may be stale.
+      if (unit?.key !== printKey(printOverrides(), currentPlacements()[0].alpha)) {
+        schedulePrintBuild(0);
+        return;
+      }
+      const { size } = assemblyLayout(unit, studio.lastDisplay);
+      showPlateFit(output, size, 256, 256, true);
+    }, 130);
+  }
+
   async function writeAssembly(unit, format) {
     studio.setRunning(false);
     optimizer.pause();
     const { model, lastDisplay } = studio;
     const pose = model.configuration;
     const cfg = unit.cfg;
-    const placements = Print.linkPlacements(
-      lastDisplay.points.map((point) => point.map((value) => value * cfg.edge_length)),
-      lastDisplay.binormals,
-    );
-    const matrices = placements.map((p) => Print.placementMatrix(p, 1, cfg.zBottomHinge));
+    const { matrices, meshes, lo, size: dimensions } = assemblyLayout(unit, lastDisplay);
     const name = cfg.inPlace ? `${printBaseName()}_in_place` : `${printBaseName()}_assembly`;
     const checkCurrent = () => {
       if (model !== studio.model || model.configuration !== pose || printState.unit !== unit ||
@@ -624,21 +739,12 @@
         setPrintEnabled(true);
         framePrintContact();
         setPrintStatus(`Export stopped. Links ${i + 1} and ${j + 1} have ${printGapText(gap, limit)} clearance. ` +
-          `Need ${limit} mm. Reduce the width, increase edge length or change the pose.`, true);
+          `Need ${limit} mm. Shorten the hinges, increase edge length or change the pose.`, true);
         return;
       }
     }
-    const meshes = [];
-    matrices.forEach((matrix, index) => {
-      unitParts(unit).forEach((part) => meshes.push({ ...part.mesh, matrix }));
-      if (unit.meshes.pin) {
-        meshes.push({ ...unit.meshes.pin, matrix: Print.placementMatrix(placements[index], 1, cfg.zBottomHinge, false) });
-      }
-    });
-    const { lo, hi } = Print.bounds(meshes);
-    const extent = hi.map((v, i) => Math.ceil(v - lo[i]));
-    const size = extent.join(" × ");
-    const large = Math.max(...extent) > 256;
+    const size = dimensions.map(Math.ceil).join(" × ");
+    const large = Print.plateFit(dimensions, 256, 256) !== "fits";
     if (format === "3mf") {
       const bytes = await Print.assembly3MF({ title: name, mesh: unit.meshes.plate, ring: unit.meshes.ring, matrices });
       checkCurrent();
@@ -824,11 +930,13 @@
       controls.printKnuckleGap.value = "";
     }
     defaultPrintDimensions();
+    installFitTips();
     controls.printMinClearance.value = String(Print.MIN_CLEARANCE);
     syncPrintFitFields();
 
     function applyPrintSettings() {
       syncPrintFitFields();
+      element("slsFit").textContent = "";
       const wasInspecting = Boolean(printState.contactWitness);
       invalidatePrintContacts();
       if (wasInspecting) rebuildGeometry();
@@ -843,7 +951,7 @@
       printState.error = "";
       showPrintSettingsStatus();
       controls.printInfo.hidden = true;
-      if (printState.enabled) {
+      if (printState.enabled || inPlace()) {
         setPrintTag("Updating…");
         schedulePrintBuild();
       } else setPrintTag("Off");
@@ -851,12 +959,27 @@
 
     for (const [input] of dimensions) input.addEventListener("input", applyPrintSettings);
     controls.printKnuckleGap.addEventListener("input", applyPrintSettings);
-    for (const group of [controls.printDesign, controls.printHinge]) {
-      group.addEventListener("change", () => {
-        applyPrintSettings();
-        if (!printState.enabled && !printState.error) setPrintEnabled(true);
-      });
-    }
+    controls.printDesign.addEventListener("change", () => {
+      applyPrintSettings();
+      if (!printState.enabled && !printState.error) setPrintEnabled(true);
+    });
+
+    // Pins and snap-in sockets have different end clearances. Preserve
+    // each adjustment when comparing methods or returning from FDM.
+    const knuckleGaps = { pin: "", cone: "" };
+    let previous = hingeType();
+    controls.printProcess.addEventListener("change", () => {
+      const next = hingeType();
+      if (Object.hasOwn(knuckleGaps, previous)) knuckleGaps[previous] = controls.printKnuckleGap.value;
+      controls.printKnuckleGap.value = knuckleGaps[next] ?? "";
+      previous = next;
+      clearTimeout(printState.timer);
+      printState.timer = null;
+      studio.fdm.select(next === "fdm");
+      syncPrintFitFields();
+      invalidatePrintContacts();
+      setPrintEnabled(true);
+    });
     element("printDefaults").addEventListener("click", () => {
       defaultPrintDimensions();
       applyPrintSettings();
@@ -866,6 +989,7 @@
       showPrintSettingsStatus();
       if (printState.enabled) rebuildGeometry();
     });
+    plateChoice.addEventListener("change", () => setPrintStatus(""));
     controls.printPlate.addEventListener("click", exportPrintPlate);
     controls.printLink.addEventListener("click", exportPrintLink);
     controls.printAssembly.addEventListener("click", exportPrintAssembly);
@@ -878,5 +1002,5 @@
   }
 
   Object.assign(studio, { printGroup, printState, invalidatePrintContacts, updatePrintInstances,
-    updatePrintContactOverlay, setPrintEnabled, loadPrintEngine, geometryFromMesh });
+    updatePrintContactOverlay, setPrintEnabled, loadPrintEngine, geometryFromMesh, showPlateFit, syncSlsFit });
 })(window.KaleidocycleStudio);

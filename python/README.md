@@ -157,18 +157,30 @@ torsion-critical circles and loads any of them with a click, and
 critical ring. **Theory notes**
 reveals the mathematical background.
 
-**3D print → FDM · print in place** exports an assembled ring. The default
-**Ribbon** follows the centreline with thin twisted links and short captive
-hinges. Use removable supports from the build plate only. **Support-free**
-keeps the integral feet and arches for spatial rings. The planner chooses
-a phase and build direction on the critical circle and checks the gaps
-through a sampled cycle. Start with **K7** or **K9** and **Test joints · 3MF**.
+**3D print** works with the model currently displayed in Studio. **Browse
+examples → 3D print** offers nine builds sliced for a Bambu Lab P2S,
+including K20 and K24 outside the principal family.
+
+**FDM** uses a Bambu Lab P2S, PLA Basic, a 0.4 mm
+nozzle and 0.20 mm layers as the reference setup. **Ribbon** follows the
+centreline with thin twisted links and short captive hinges. Set **Edge
+length** and **Hinge length** independently. The latter is the full ribbon
+width along a hinge (15–60 mm, default 16.8 mm). **Fits 1 plate** checks
+the ring in the export pose, excluding supports and brim. The starting
+**Joint clearance** is 0.40 mm. Reduce it in 0.05 mm steps for wobble or
+increase it for binding. Try a joint sample first. Use removable supports
+from the build plate only. **Support-free** keeps the integral feet and
+arches for spatial rings. **Optimise phase** searches the active critical
+circle and checks the gaps through a sampled cycle. Clear it to keep the
+current shape. General and edited models use the current pose and check
+clearance in that pose alone. Start with **Test joints · 3MF**.
 See the [slicer settings](web/README.md#fdm--print-in-place). Both designs
 are prototypes. They have been sliced but have yet to be printed.
 
-**Parts / SLS** previews solid, open-frame, diamond and captive-ring links.
-Choose pins or snap-in cones for separate parts, or **Print in place** for
-an experimental assembled SLS model. **Joint test · 3MF** exports two
+The same selector offers **SLS** for powder-bed assemblies and **Pins**
+or **Snap-in** for separate parts. Large sets can be exported one numbered
+plate at a time. These three options share the solid, open-frame, diamond
+and captive-ring link designs. In SLS mode, **Joint test · 3MF** exports two
 linked parts for a physical trial. The complete assembly is checked for
 clearance in the export pose. Use **Check contacts** separately to sample
 the motion. See the [Studio print guide](web/README.md#3d-printable-links)
@@ -515,10 +527,10 @@ python -m pip install -e ".[cad]"
 ```
 
 If `build123d` is already installed in your conda environment, no extra install
-is needed. In Studio, **3D print → Clearances & gaps (mm)** controls the
+is needed. In Studio, **Pins / Snap-in → Clearances & gaps (mm)** controls the
 knuckle and plate-edge gaps, the holding and turning clearances of pin hinges,
 the snap gap of cone hinges and the space around the optional captive ring.
-The preview and STL/3MF exports use these dimensions. **Minimum clearance (mm)**
+The preview and STL/3MF exports use these dimensions. **Warn below (mm)**
 sets the distance flagged by **Check contacts** (default 0.4 mm). When a pair
 falls below this limit, the viewport shows the closest measured pose, labels
 the two links and displays their gap in millimetres. STEP export

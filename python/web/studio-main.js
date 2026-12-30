@@ -179,14 +179,23 @@
           studio.updateLabInfo();
         }
       });
+      const presets = studio.fdm?.presets ?? [];
+      function chooseExample(key) {
+        const preset = presets.find(p => p.key === key);
+        if (!preset) return loadSample(key);
+        if (!studio.fdm.loadPreset(preset)) return false;
+        selectStudioTab(element("printTab"));
+        return true;
+      }
       const openLibrary = window.KaleidocycleExampleLibrary.create(
-        studio.catalogue.samples, studio.samples, friendlyName, loadSample,
-        selectSource, studio.customiseFamily,
+        studio.catalogue.samples, studio.samples, friendlyName, chooseExample,
+        selectSource, studio.customiseFamily, presets,
       );
       for (const button of [controls.browse, element("openLab")]) {
         button.disabled = false;
         button.addEventListener("click", () => {
-          openLibrary(studio.currentSampleMirror ? "" : studio.currentSampleKey, button);
+          const key = studio.currentSampleMirror ? "" : studio.currentSampleKey;
+          openLibrary(studio.fdm?.presetKey || key, button);
         });
       }
       populateWindings();

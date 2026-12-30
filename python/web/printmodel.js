@@ -172,7 +172,7 @@
     if (!HINGE_TYPES.includes(cfg.hinge_type)) {
       throw new Error(`hinge type must be one of ${HINGE_TYPES.join(", ")}`);
     }
-    if (cfg.ribbon_width <= 0) throw new Error("ribbon width must be positive");
+    if (cfg.ribbon_width <= 0) throw new Error("hinge length must be positive");
     if (cfg.body_thickness <= 0) throw new Error("plate thickness must be positive");
     if (cfg.hingeDiameter <= 0) throw new Error("hinge diameter must be positive");
     if (!Number.isFinite(cfg.hingeGap) || cfg.hingeGap < 0) {
@@ -186,7 +186,7 @@
       throw new Error("the number of knuckles must be an odd integer ≥ 3");
     }
     if (cfg.ribbon_width / cfg.num_knuckles <= cfg.hingeGap) {
-      throw new Error("ribbon width / knuckles must exceed the knuckle gap");
+      throw new Error("hinge length per knuckle must exceed the knuckle gap");
     }
     if (cfg.loft_slices < 5) throw new Error("loft slices must be at least 5");
     if (cfg.inPlace) {
@@ -198,7 +198,7 @@
       }
       const sleeve = cfg.ribbon_width / cfg.num_knuckles - cfg.hingeGap;
       if (sleeve < 2 * (IN_PLACE.ventRadius + wall)) {
-        throw new Error("increase the width to leave room for the powder outlets");
+        throw new Error("increase the hinge length to leave room for the powder outlets");
       }
     } else if (cfg.usesPins) {
       if (cfg.pin_diameter <= 0) throw new Error("pin diameter must be positive");
@@ -225,7 +225,7 @@
         throw new Error("the pin chamfer is too large for the pin cross-section");
       }
       if (2 * cfg.pin_chamfer >= cfg.ribbon_width) {
-        throw new Error("the pin chamfer must be less than half of the ribbon width");
+        throw new Error("the pin chamfer must be less than half of the hinge length");
       }
     } else {
       if (cfg.cone_diameter <= 0) throw new Error("cone diameter must be positive");
@@ -237,6 +237,9 @@
       }
       if (cfg.zBottomHinge < cfg.coneRadius) {
         throw new Error("the cone diameter is too large: the cones reach the bed");
+      }
+      if (cfg.hingeGap >= cfg.coneHeight) {
+        throw new Error("reduce the knuckle gap so the cone tips reach the sockets");
       }
       if (cfg.snap_gap < cfg.snapDeflection) {
         throw new Error(
@@ -254,7 +257,7 @@
       const windows = cfg.design === "frame" ? 1 : 3;
       if (cfg.ribbon_width < (windows + 1) * cfg.railWidth + 2 * windows ||
           cfg.zPlateTop - cfg.zPlateBottom < 2 * cfg.railWidth + 3) {
-        throw new Error("increase the width or edge length to fit the openings");
+        throw new Error("increase the hinge length or edge length to fit the openings");
       }
     }
     if (cfg.with_ring || cfg.cutSlits) {
@@ -269,7 +272,7 @@
       const uOut = rOut + cfg.ring_gap;
       if (uIn <= 0) throw new Error("ring inner radius minus ring gap must be positive");
       if (uOut >= 0.5 * cfg.ribbon_width) {
-        throw new Error("the ring plus its gap must fit within the ribbon width");
+        throw new Error("increase the hinge length to fit the ring and its gap");
       }
       if (cfg.with_ring && Math.hypot(uIn, 0.5 * cfg.body_thickness) >= rIn) {
         throw new Error("the plate is too thick for the captive ring");
@@ -857,6 +860,15 @@
     return { lo, hi };
   }
 
+  // Compare unrounded extents in the export orientation. A custom square
+  // footprint alone says nothing about the printer's available height.
+  function plateFit(size, side, height = Infinity) {
+    if (!Number.isFinite(side) || side <= 0) return "invalid";
+    if (!size || size.length !== 3 || !size.every(x => Number.isFinite(x) && x > 0)) return "unknown";
+    if (size[2] > height) return "tall";
+    return Math.max(size[0], size[1]) > side ? "wide" : "fits";
+  }
+
   /** Binary STL of meshes, each optionally moved by a column-major matrix. */
   function stl(meshes, title = "kaleidocycle") {
     const triangles = meshes.reduce((sum, item) => sum + item.indices.length / 3, 0);
@@ -1124,6 +1136,45 @@
       remaining -= k;
     }
     return { units: cells.slice(0, unitCount), pins };
+  }
+
+  /** Keep the usual layout when it fits. Otherwise use separate rows for
+   * links and pins, with half a spacing left at each edge of the bed.
+   * Each plate has a matching pin for every link in a pinned assembly. */
+  function partPlates(count, width, depth, pinLength = 0, pinWidth = 0) {
+    const spacing = 6, side = 2 * BED_CENTRE[0];
+    const pinned = pinLength > 0;
+    const whole = plateLayout(count, width, depth, {
+      pinCount: pinned ? count : 0, pinLength, pinWidth, spacing,
+    });
+    const fits = (cells, w, d) => cells.every(([x, y]) =>
+      2 * Math.abs(x - BED_CENTRE[0]) + w + spacing <= side &&
+      2 * Math.abs(y - BED_CENTRE[1]) + d + spacing <= side);
+    if (fits(whole.units, width, depth) && fits(whole.pins, pinLength, pinWidth)) return [whole];
+
+    const columns = Math.floor(side / (width + spacing));
+    const pinColumns = Math.floor(side / (pinLength + spacing));
+    if (!columns || (pinned && !pinColumns)) return [];
+    const linkRows = n => Math.ceil(n / columns) * (depth + spacing);
+    const totalDepth = n => linkRows(n) + (pinned ? Math.ceil(n / pinColumns) * (pinWidth + spacing) : 0);
+    let capacity = Math.min(count, columns * Math.floor(side / (depth + spacing)));
+    while (capacity > 0 && totalDepth(capacity) > side) --capacity;
+    if (!capacity) return [];
+
+    // Balance the plate sizes so repeat prints can use identical layouts.
+    const plates = Math.ceil(count / capacity);
+    return Array.from({ length: plates }, (_, i) => {
+      const n = Math.floor(count / plates) + Number(i < count % plates);
+      const top = BED_CENTRE[1] - totalDepth(n) / 2;
+      const rows = (cols, w, d, y) => Array.from({ length: n }, (_, j) => [
+        BED_CENTRE[0] + (j % cols - (Math.min(n, cols) - 1) / 2) * (w + spacing),
+        y + (Math.floor(j / cols) + 0.5) * (d + spacing),
+      ]);
+      return {
+        units: rows(columns, width, depth, top),
+        pins: pinned ? rows(pinColumns, pinLength, pinWidth, top + linkRows(n)) : [],
+      };
+    });
   }
 
   /**
@@ -1421,7 +1472,9 @@
     meshArrays,
     nextLinkMatrix,
     placementMatrix,
+    plateFit,
     plateLayout,
+    partPlates,
     stl,
     threeMF,
     cycleTracer,

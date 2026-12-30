@@ -100,7 +100,7 @@
     printWidth: element("printWidth"),
     printEdge: element("printEdge"),
     printThickness: element("printThickness"),
-    printHinge: element("printHinge"),
+    printProcess: element("printProcess"),
     printAxle: element("printAxle"),
     printPinFit: element("printPinFit"),
     printPinTurn: element("printPinTurn"),
