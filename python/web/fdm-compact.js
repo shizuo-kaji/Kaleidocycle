@@ -15,7 +15,8 @@
     a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
   const rad = Math.PI / 180;
   // At 15 mm the outer cheeks still have 2.45 mm each at maximum clearance.
-  const width = Object.freeze({ min: 15, max: 60, default: 16.8 });
+  const width = Object.freeze({ min: 15, max: 60, default: 20 });
+  const defaultClearance = 0.35;
   const radius = 5;
   const start = 5.8, thickness = 2.7;
   const ringGap = 0.7;
@@ -25,9 +26,9 @@
     // Opposed cones on the shallower axes. Measure capture after taking
     // up all axial play. Keep both contact surfaces open to the outside.
     if (angle <= 35) {
-      // Wider strips need a longer bearing span to limit rocking. Move
-      // both seats outwards, preserving the original outer cheeks.
-      const socket = 4.5 + Math.max(0, half - width.default / 2);
+      // Keep 3.9 mm for each outer cheek and gap on wider strips.
+      // Moving the seats apart limits rocking, independent of the UI default.
+      const socket = Math.max(4.5, half - 3.9);
       const tip = 3.78, inset = 0.08;
       const beta = Math.max(49, angle + 40.5) * rad;
       const depth = tip / Math.tan(beta);
@@ -340,5 +341,5 @@
       for (const s of owned) if (s !== solid) s.delete();
     }
   }
-  root.KaleidocycleCompact = Object.freeze({ width, ringGap, layout, link, ringSweep, ringSupport });
+  root.KaleidocycleCompact = Object.freeze({ width, defaultClearance, ringGap, layout, link, ringSweep, ringSupport });
 })(typeof window === "undefined" ? globalThis : window);

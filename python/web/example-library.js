@@ -127,7 +127,7 @@
 
     // Print entries carry their own build settings. Do not insert synthetic
     // samples in the JSON catalogue or change the user's model on browse.
-    for (const { key, n, m, j, edge, width, size, grams } of presets) {
+    for (const { key, n, m, j, edge, width, gap, size, grams } of presets) {
       const family = { family: "cn", N: n, m, j, phase: 0 };
       const title = `K${n} · Γ(${m}, ${j})`;
       const orientation = m % 2 ? "anti-oriented" : "oriented";
@@ -135,7 +135,7 @@
       const details = `${size} mm · ≈${grams} g`;
       const terms = normalise(`${title} N=${n} m=${m} j=${j} ${orientation} ${printing} FDM PLA ${section}`);
       entries.push({ key, n, title, topic: printing, section, details, family, orientation, terms,
-        tooltip: `Open in 3D print with a ${edge} mm edge, ${width} mm hinges and 0.40 mm clearance. Estimated PLA includes supports.` });
+        tooltip: `Open in 3D print with a ${edge} mm edge, ${width} mm hinges and ${gap.toFixed(2)} mm clearance. Estimated PLA includes supports.` });
     }
 
     for (const guide of studio.guides?.available() || []) {

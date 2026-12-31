@@ -503,12 +503,12 @@
               <label id="fdmPhaseOption" title="Search this model’s critical circle for a printable phase. Clear to keep the exact current pose and check only that pose."><input type="checkbox" id="fdmAutoPhase" checked>Optimise phase</label>
               <div class="print-line"><span>Dimensions (mm)</span><button type="button" id="fdmDefaults">Defaults</button></div>
               <div class="print-size">
-                <label title="Distance between hinge axes, 29–60 mm"><span>Edge length</span><input id="fdmEdge" type="number" min="29" max="60" step="0.5" required></label>
+                <label data-fit="Distance between hinge axes, 29–60 mm in 0.5 mm steps."><span>Edge length</span><input id="fdmEdge" type="number" min="29" max="60" step="0.5" required></label>
                 <label id="fdmWidthRow" data-fit=""><span>Hinge length</span><input id="fdmWidth" type="number" step="0.1" required></label>
                 <label data-fit=""><span>Joint clearance</span><input id="fdmGap" type="number" min="0.30" max="0.55" step="0.05" required></label>
               </div>
               <div class="plate-line">
-                <label title="P2S bed size is 256 mm. For another printer, enter the shorter bed dimension. Allow room for supports and brim."><span>Bed side</span><input id="fdmBed" type="number" min="60" max="2000" step="1" required></label>
+                <label data-fit="P2S bed size is 256 mm. For another printer, enter the shorter bed dimension. Allow room for supports and brim."><span>Bed side</span><input id="fdmBed" type="number" min="60" max="2000" step="1" required></label>
                 <output id="fdmFit" class="plate-fit" for="fdmBed fdmEdge fdmWidth fdmGap"></output>
               </div>
             </div>
@@ -570,9 +570,9 @@
             </div>
             <div class="print-line"><span>Dimensions (mm)</span><button id="printDefaults" type="button" title="Restore the default dimensions and gaps for this design">Defaults</button></div>
             <div class="print-size">
-              <label title="Distance between hinge axes"><span>Edge length</span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
+              <label data-fit="Distance between hinge axes, 10–120 mm in 0.5 mm steps."><span>Edge length</span><input id="printEdge" type="number" min="10" max="120" step="0.5"></label>
               <label data-fit="Full ribbon width along the hinge axis. Shorten it if neighbouring links touch. Leave enough room for the knuckles and any openings."><span>Hinge length</span><input id="printWidth" type="number" min="10" max="150" step="0.5"></label>
-              <label title="Plate thickness"><span>Thickness</span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
+              <label data-fit="Plate thickness, 0.8–6 mm in 0.1 mm steps."><span>Thickness</span><input id="printThickness" type="number" min="0.8" max="6" step="0.1"></label>
             </div>
             <label hidden id="printAxleRow" class="print-contact-limit control" data-fit="SLS shaft and end gaps. For wobble, reduce by 0.05 mm within your print service’s limits. If stiff, remove powder first, then increase by 0.05 mm if needed. Print a joint test.">
               <span>Joint clearance (mm)</span><input id="printAxle" type="number" min="0.1" max="1.19" step="0.05">

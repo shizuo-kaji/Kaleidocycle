@@ -520,9 +520,9 @@ async function checkSpatialFdm(builder) {
 async function checkRibbon(builder) {
   const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
   const Compact = globalThis.KaleidocycleCompact, Adaptive = globalThis.KaleidocycleAdaptive;
-  const cfg = { ...Fdm.config(34), compact: true };
-  assert.equal(cfg.clearance, 0.40);
-  assert.equal(Compact.width.default, 16.8);
+  const cfg = { ...Fdm.config(34, Compact.defaultClearance), compact: true };
+  assert.equal(cfg.clearance, 0.35);
+  assert.equal(Compact.width.default, 20);
   for (const ribbon_width of [14.9, 60.1, NaN]) {
     assert.throws(() => Compact.layout({ angles: [0] }, { ...cfg, ribbon_width }), /hinge length/);
   }
@@ -557,6 +557,13 @@ async function checkRibbon(builder) {
       try { close(shaft.minGap(turned, 1), cfg.clearance, 0.002, "arm clearance"); }
       finally { turned.delete(); }
     }
+    // Bound the lateral play of the centred, upright joint at the default fit.
+    for (const angle of [-3.3, -3, 3, 3.3]) {
+      const tilted = collar.rotate([angle, 0, 0]);
+      const contact = shaft.intersect(tilted);
+      try { assert.equal(contact.isEmpty(), Math.abs(angle) === 3, "centred spindle tilt"); }
+      finally { contact.delete(); tilted.delete(); }
+    }
     // The lower arm stops the sleeve just beyond the specified axial gap.
     const shifted = collar.translate([0, 0, -cfg.clearance - 0.05]);
     const stop = shaft.intersect(shifted);
@@ -582,7 +589,8 @@ async function checkRibbon(builder) {
   } finally { [contact, tilted, sleeve, fork].forEach(s => s.delete()); }
 
   for (const [n, clearance, ribbon_width] of [
-    [6, 0.40], [7, 0.40], [9, 0.40], [7, 0.35], [7, 0.45],
+    [7, Compact.defaultClearance], [9, Compact.defaultClearance],
+    [6, 0.40, 16.8], [7, 0.40, 16.8], [9, 0.40, 16.8], [7, 0.35, 16.8], [7, 0.45, 16.8],
     [6, 0.40, 15], [6, 0.40, 24], [12, 0.40, 20], [7, 0.55, 15], [9, 0.55, 60],
   ]) {
     const cfg = { ...Fdm.config(34, clearance), compact: true, ribbon_width };
@@ -601,9 +609,11 @@ async function checkRibbon(builder) {
         assert.equal(part.genus(), ends.filter(h => h.steep).length, "captured upright bearing");
       });
       if (ribbon_width === undefined) {
+        assert.ok(plan.size[2] < 37 && Math.max(...plan.size) < 108);
+      } else if (ribbon_width === 16.8) {
         assert.ok(plan.size[2] < 36 && Math.max(...plan.size) < (n === 7 ? 80 : 108));
       }
-      assert.ok(state.hinges.every(h => 2 * h.half === (ribbon_width ?? 16.8)));
+      assert.ok(state.hinges.every(h => 2 * h.half === (ribbon_width ?? Compact.width.default)));
       for (const h of state.hinges.filter(h => !h.steep)) {
         close(h.socket, Math.max(4.5, h.half - 3.9), 1e-8, "shallow socket span");
       }
@@ -614,7 +624,7 @@ async function checkRibbon(builder) {
       close(state.dz, plan.matrices[0][14], 1e-6, "bed preview offset");
       plan.size.forEach((x, i) => close(hi[i] - lo[i], x, 1e-4, "ribbon bounds"));
       if (n === 6) {
-        close(plan.size[2], (ribbon_width ?? 16.8) - 0.3, 1e-5, "planed first layer");
+        close(plan.size[2], (ribbon_width ?? Compact.width.default) - 0.3, 1e-5, "planed first layer");
         for (const m of placed) close(Print.bounds([m]).lo[2], 0, 1e-5, "upright hinge on bed");
       } else {
         assert.ok(placed.some(m => Print.bounds([m]).lo[2] > 1), "no permanent feet");
@@ -684,7 +694,7 @@ async function checkFdmDecorations(builder) {
     }
   }
 
-  const cfg = { ...Fdm.config(34), compact: true, design: "ring" };
+  const cfg = { ...Fdm.config(34), compact: true, ribbon_width: 16.8, design: "ring" };
   const result = await Planner.plan(builder, circle, 0, cfg, () => {});
   try {
     assert.equal(result.checkedPoses, Planner.samples);
@@ -739,7 +749,7 @@ async function checkFdmDecorations(builder) {
 async function checkCurrentModel(builder) {
   const Fdm = globalThis.KaleidocycleFdm, Planner = globalThis.KaleidocycleFdmPlanner;
   const { criticalCircle } = globalThis.KaleidocycleFamilies;
-  const cfg = { ...Fdm.config(34), compact: true };
+  const cfg = { ...Fdm.config(34), compact: true, ribbon_width: 16.8 };
   // The first sixteen directions ranked by height cannot fit these short
   // spindles. Apply the bearing test before capping the search.
   const k12 = new Model({ n: 12, hinges: criticalCircle(12, 3, 1).binormals(0) });

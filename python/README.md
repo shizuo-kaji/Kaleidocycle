@@ -172,7 +172,12 @@ reveals the mathematical background.
 
 **3D print** works with the model currently displayed in Studio. **Browse
 examples → 3D print** offers nine builds sliced for a Bambu Lab P2S,
-including K20 and K24 outside the principal family.
+including K20 and K24 outside the principal family. These examples load
+their own dimensions (16.8 mm hinges and 0.40 mm clearance). Use **Defaults**
+to apply the starting dimensions to the current model.
+
+Press **Enter** or leave a number field to apply a change. **Esc** restores
+the previous value. The preview stays in place while you type.
 
 **FDM** uses a Bambu Lab P2S, PLA Basic, a 0.4 mm
 nozzle and 0.20 mm layers as the reference setup. **Ribbon** follows the
@@ -186,17 +191,20 @@ gap is independent of **Joint clearance**. Collision checks include each
 ring sliding from stop to stop along its rail, without tilt or sideways
 play. Check the slots for trapped support on a test print. Set **Edge
 length** and **Hinge length** independently. The latter is the full ribbon
-width along a hinge (15–60 mm, default 16.8 mm). **Fits 1 plate** checks
-the ring in the export pose, excluding supports and brim. The starting
-**Joint clearance** is 0.40 mm. Reduce it in 0.05 mm steps for wobble or
-increase it for binding. Try a joint sample first. Use removable supports
-from the build plate only. **Support-free** keeps the integral feet and
-arches for spatial rings. **Optimise phase** searches the active critical
+width along a hinge (15–60 mm, default 20 mm). Longer hinges reduce rocking.
+**Fits 1 plate** checks the ring in the export pose, excluding supports and
+brim. **Joint clearance** starts at 0.35 mm. For a loose joint, try reducing
+it by 0.05 mm on a sample. If it binds after cleaning, increase it by 0.05 mm.
+Use removable supports from the build plate only. **Support-free** starts
+at 0.40 mm clearance and keeps the integral feet and arches for spatial rings.
+**Optimise phase** searches the active critical
 circle and checks the gaps through a sampled cycle. Clear it to keep the
 current shape. General and edited models use the current pose and check
 clearance in that pose alone. Start with **Test joints · 3MF**.
 Expand the support settings under **Link design** for slicer guidance
-specific to the model. The 3MF stores geometry and placement. Choose the
+specific to the model and dimensions. For the K7 Ribbon with 20 mm hinges
+and 0.35 mm clearance, use a 0.10 mm initial layer on the joint sample
+and 0.20 mm on the full ring. The 3MF stores geometry and placement. Choose the
 printer and configure supports in the slicer. The FDM designs are prototypes.
 They have been sliced but have yet to be printed.
 

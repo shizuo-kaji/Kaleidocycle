@@ -3,7 +3,7 @@
 (function initialiseFdmPanel(studio) {
   "use strict";
   if (!studio?.Print) return;
-  const { element, Print, THREE, Mathematics, printState } = studio;
+  const { element, Print, THREE, Mathematics, printState, printNumber, bindPrintNumber } = studio;
   const Fdm = window.KaleidocycleFdm, Pose = window.KaleidocycleFdmPose;
   const Adaptive = window.KaleidocycleAdaptive, Planner = window.KaleidocycleFdmPlanner;
   const group = new THREE.Group();
@@ -12,30 +12,42 @@
   const material = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.03 });
   const ornamentMaterial = new THREE.MeshStandardMaterial({ color: 0xda7518, roughness: 0.48, metalness: 0.28 });
   const autoPhase = element("fdmAutoPhase");
-  const span = window.KaleidocycleCompact.width;
+  const { width: span, defaultClearance } = window.KaleidocycleCompact;
   const ringGap = window.KaleidocycleCompact.ringGap.toFixed(2) + " mm";
   const width = element("fdmWidth"), fit = element("fdmFit");
   width.min = span.min;
   width.max = span.max;
   const widthTip = `Full ribbon width along the hinge (${span.min}–${span.max} mm). ` +
-    "Shorten it if links touch. Joint clearance stays fixed. Check wide, tightly twisted ribbons " +
+    "Lengthen it to reduce rocking, or shorten it if links touch. Check wide, tightly twisted ribbons " +
     "for thin walls in the slicer. Flat builds trim 0.3 mm at the bed.";
   element("fdmWidthRow").dataset.fit = widthTip;
   width.setAttribute("aria-description", widthTip);
 
   // These are reproducible library recipes, not a list of allowed models.
   // Bed dimensions (mm) and PLA mass (g) are from the P2S slices.
+  const libraryDimensions = { edge: 34, width: 16.8, gap: 0.40 };
+  const wide = { width: 20, gap: 0.35 };
   const presets = [
     { n: 6, size: "76 × 76 × 17", grams: 17, walls: 3 },
-    { n: 7, size: "78 × 78 × 35", grams: 23, walls: 3, spacing: 0.30, narrow: false },
-    { n: 8, size: "94 × 94 × 44", grams: 26, arachne: true, spacing: 0.30, narrow: false },
+    { n: 7, size: "78 × 78 × 35", grams: 23, walls: 3, spacing: 0.30, narrow: false,
+      variants: [{ designs: ["ribbon"], ...wide, trialFirstLayer: 0.10 }] },
+    { n: 8, size: "94 × 94 × 44", grams: 26, arachne: true, spacing: 0.30, narrow: false,
+      variants: [{ designs: ["ribbon"], ...wide, arachne: false, outer: 0.42 }] },
     { n: 9, size: "106 × 106 × 30", grams: 26, outer: 0.42,
-      variants: [{ designs: ["ring"], threshold: 22 }, { designs: ["diamond", "frame"] }] },
+      variants: [
+        { designs: ["ring", "diamond"], ...wide, threshold: 22 },
+        { designs: ["frame"], ...wide, outer: 0.45, narrow: false },
+        { designs: ["ring"], threshold: 22 },
+        { designs: ["diamond", "frame"] },
+      ] },
     { n: 10, size: "114 × 114 × 49", grams: 34, outer: 0.45, spacing: 0.30,
       variants: [{ designs: ["ring"] }] },
     { n: 12, size: "140 × 140 × 33", grams: 34, arachne: true,
       variants: [
         { designs: ["ribbon"], width: 20, spacing: 0.20, outer: 0.40, arachne: false, narrow: false },
+        { designs: ["ring"], ...wide, outer: 0.42, threshold: 22, arachne: false },
+        { designs: ["frame"], ...wide, spacing: 0.20, outer: 0.40, arachne: false, narrow: false },
+        { designs: ["diamond"], ...wide, spacing: 0.20, outer: 0.48, arachne: false },
         { designs: ["ring"], edge: 60, width: 60, outer: 0.42, threshold: 35,
           spacing: 0.20, arachne: false, trialOnly: true },
         { designs: ["ring"], outer: 0.40, threshold: 22 },
@@ -46,11 +58,11 @@
     { n: 20, m: 5, j: 2, size: "128 × 128 × 42", grams: 64, tree: true, walls: 3, narrow: false },
     { n: 24, m: 6, edge: 29, size: "230 × 236 × 24", grams: 59, outer: 0.50, spacing: 0.20, narrow: false },
   ].map(data => {
-    const preset = { m: 3, j: 1, edge: 34, width: span.default, ...data };
+    const preset = { m: 3, j: 1, ...libraryDimensions, ...data };
     return { ...preset, key: `print-k${preset.n}-m${preset.m}-j${preset.j}` };
   });
   // The mirror of K9 has a separate ring recipe but no Ribbon library entry.
-  const slicerRecipes = [...presets, { n: 9, m: 6, j: 1, edge: 34, width: span.default,
+  const slicerRecipes = [...presets, { n: 9, m: 6, j: 1, ...libraryDimensions,
     variants: [{ designs: ["ring"], outer: 0.45, spacing: 0.30 }], ringOnly: true }];
   const edge = element("fdmEdge"), gap = element("fdmGap"), bed = element("fdmBed");
   const dimensions = new Map();
@@ -73,14 +85,14 @@
     const defaultEdge = compact ? 34 : flat ? Fdm.defaults.edge_length : 56;
     edge.value = saved && (compact || saved.flat === flat) ? saved.edge : defaultEdge;
     width.value = saved?.width ?? span.default;
-    gap.value = saved?.gap ?? Fdm.defaults.clearance.toFixed(2);
+    gap.value = (saved?.gap ?? (compact ? defaultClearance : Fdm.defaults.clearance)).toFixed(2);
     updateClearanceTip();
     bed.value = saved?.bed ?? 256;
     updatePrinter();
   }
 
   function updateClearanceTip() {
-    const value = gap.valueAsNumber, step = Number(gap.step);
+    const value = printNumber(gap), step = Number(gap.step);
     const loose = value > Number(gap.min)
       ? "Wobbly or slipping out? Try " + (value - step).toFixed(2) + " mm."
       : "At minimum clearance. If loose, check extrusion and dimensions.";
@@ -88,7 +100,7 @@
       ? "If it still binds or fuses after cleaning, try " + (value + step).toFixed(2) + " mm."
       : "At maximum clearance. Check first-layer spread if stiff.";
     const ring = selectedDesign() === "ring" ? " The loose ring has a separate " + ringGap + " radial gap." : "";
-    const text = gap.validity.valid ? loose + " " + tight + ring + " Print Test joints first."
+    const text = Number.isFinite(value) ? loose + " " + tight + ring + " Print Test joints first."
       : "Use " + gap.min + "–" + gap.max + " mm in " + gap.step + " mm steps.";
     gap.parentElement.dataset.fit = text;
     gap.setAttribute("aria-description", text);
@@ -96,7 +108,7 @@
 
   function updatePrinter() {
     const printer = element("fdmPrinter");
-    const p2s = bed.valueAsNumber === 256;
+    const p2s = printNumber(bed) === 256;
     printer.textContent = p2s ? "P2S · PLA Basic" : "Custom bed · PLA";
     printer.title = (p2s ? "Bambu Lab P2S · 256 mm bed" : "Custom bed size") +
       " · 0.4 mm nozzle · 0.20 mm layers. Geometry only. Select your printer in the slicer and test the joints.";
@@ -105,11 +117,13 @@
   function showSlicerAdvice() {
     const hint = element("fdmAdvice"), summary = element("fdmSupportHint");
     const design = selectedDesign();
+    const length = printNumber(edge), hinge = printNumber(width), clearance = printNumber(gap);
     const recipe = compact && circle && slicerRecipes.find(p => p.n === circle.n &&
       p.m === circle.winding && p.j === circle.level && (!p.ringOnly || design === "ring"));
     const variant = recipe?.variants?.find(v => v.designs.includes(design) &&
-      (v.edge === undefined || v.edge === edge.valueAsNumber) &&
-      (v.width === undefined || v.width === width.valueAsNumber));
+      (v.edge === undefined || v.edge === length) &&
+      (v.width === undefined || v.width === hinge) &&
+      (v.gap === undefined || v.gap === clearance));
     // The wall settings in a Ribbon example may be unsuitable for thin
     // webs and separate rings. Only carry its support style across.
     const preset = variant ? { ...recipe, ...variant } : design === "ribbon" ? recipe : { tree: recipe?.tree };
@@ -129,9 +143,14 @@
       (preset?.arachne ? "Use Arachne. " : preset?.outer ? "Use Classic. " : "") +
       (preset?.narrow === false ? "Disable Detect narrow internal solid infill. " : "") +
       (preset?.outer ? "Set outer wall line width to " + preset.outer.toFixed(2) + " mm. " : "");
+    // Each Ribbon example was also sliced at the wider dimensions.
+    const wideRibbon = design === "ribbon" && hinge === wide.width && clearance === wide.gap;
     const reference = preset && (design === "ribbon" || variant) &&
-      width.valueAsNumber === preset.width && edge.valueAsNumber === preset.edge &&
-      gap.valueAsNumber === Fdm.defaults.clearance && bed.valueAsNumber === 256;
+      length === preset.edge && printNumber(bed) === 256 &&
+      (wideRibbon || (hinge === preset.width && clearance === preset.gap));
+    const firstLayer = reference && preset.trialFirstLayer
+      ? "For Test joints only, set the initial layer height to " + preset.trialFirstLayer.toFixed(2) + " mm. "
+      : "";
     const intro = !reference ? "Starting point only. Check this combination in your slicer. "
       : preset.trialOnly ? "Sliced for the joint sample only. " : "Bambu Studio · ";
     const finish = design === "ring"
@@ -140,7 +159,7 @@
       : design === "diamond" || design === "frame" ? "Remove support from each opening before turning the links." : "";
     hint.textContent = intro + support + ", both Z gaps to " +
       "0.20 mm and top interface spacing to " + spacing + " mm. Disable independent support layer height. " +
-      extra + "Keep the assembly at 100%. Clear the support under each sleeve from the sides. " +
+      extra + firstLayer + "Keep the assembly at 100%. Clear the support under each sleeve from the sides. " +
       "Keep support out of the moving gaps. " + finish;
   }
 
@@ -263,7 +282,7 @@
   }
 
   function bedLimits() {
-    const side = bed.validity.valid ? bed.valueAsNumber : NaN;
+    const side = printNumber(bed);
     return [side, side === 256 ? 256 : Infinity];
   }
 
@@ -335,8 +354,8 @@
 
   async function build(id) {
     try {
-      const base = Fdm.config(edge.valueAsNumber, gap.valueAsNumber);
-      const cfg = compact ? { ...base, compact: true, design: selectedDesign(), ribbon_width: width.valueAsNumber } : base;
+      const base = Fdm.config(printNumber(edge), printNumber(gap));
+      const cfg = compact ? { ...base, compact: true, design: selectedDesign(), ribbon_width: printNumber(width) } : base;
       const builder = await studio.loadPrintEngine();
       if (id !== revision) return;
       const phase = circle?.phaseOf(model);
@@ -439,11 +458,11 @@
     element("fdmPhaseOption").hidden = !onCircle;
     const label = element("fdmUnavailable");
     refreshButtons();
-    if (compact && !width.validity.valid) {
+    if (compact && !Number.isFinite(printNumber(width))) {
       label.textContent = `Use a hinge length of ${width.min}–${width.max} mm in 0.1 mm steps.`;
       return;
     }
-    if (!edge.validity.valid || !gap.validity.valid) {
+    if (!Number.isFinite(printNumber(edge)) || !Number.isFinite(printNumber(gap))) {
       label.textContent = "Use 29–60 mm edges and a " + gap.min + "–" + gap.max + " mm clearance.";
       return;
     }
@@ -475,11 +494,11 @@
       const title = source + "_FDM_" + design +
         (trial ? "_joints" : cfg.design === "ring" ? "_assembly" : "_ring") + "_E" + cfg.edge_length +
         (cfg.compact ? "_H" + cfg.ribbon_width : "") + "_gap" + cfg.clearance.toFixed(2);
-      const half = bed.valueAsNumber / 2, ext = trial ? "3mf" : format;
+      const half = printNumber(bed) / 2, ext = trial ? "3mf" : format;
       const bytes = ext === "3mf"
         ? await Print.placed3MF({ title, meshes, placements, centre: [half, half] })
         : Print.stl(placements.map(({ key, matrix }) => ({ ...meshes[key], matrix })), title);
-      if (revision !== id || half !== bed.valueAsNumber / 2) return;
+      if (revision !== id || half !== printNumber(bed) / 2) return;
       studio.download(new Blob([bytes], { type: "model/" + ext }), title + "." + ext);
       notice(printTip());
     } catch (error) {
@@ -519,23 +538,22 @@
   }
 
   function matchingPreset() {
-    if (selectedDesign() !== "ribbon" || !circle || bed.valueAsNumber !== 256 ||
-        gap.valueAsNumber !== Fdm.defaults.clearance) return null;
+    if (selectedDesign() !== "ribbon" || !circle || printNumber(bed) !== 256) return null;
     return presets.find(p => p.n === circle.n && p.m === circle.winding &&
-      p.j === circle.level && p.edge === edge.valueAsNumber && p.width === width.valueAsNumber);
+      p.j === circle.level && p.edge === printNumber(edge) && p.width === printNumber(width) &&
+      p.gap === printNumber(gap));
   }
 
   // Loading a recipe is an explicit library action. Opening 3D print,
   // changing a design or replanning never replaces the Studio model.
-  function loadPreset({ n, m, j, edge: length, width: hinge }) {
+  function loadPreset(preset) {
+    const { n, m, j } = preset;
     if (!studio.generateCritical(n, m, j, 0)) return false;
     studio.showInModelLab(n, m, j, 0);
     element("printProcess").querySelector('[value="fdm"]').click();
     element("fdmRibbon").click();
     autoPhase.checked = true;
-    setDimensions();
-    edge.value = length;
-    width.value = hinge;
+    setDimensions(preset);
     recalculate();
     studio.setPrintEnabled(true);
     return true;
@@ -545,8 +563,8 @@
   element("fdmDesign").addEventListener("change", () => {
     const supported = selectedDesign() !== "support-free";
     if (supported !== compact) {
-      dimensions.set(compact, { edge: edge.value, width: width.value, gap: gap.value,
-        bed: bed.value, flat: Pose.isCompatible(circle) });
+      dimensions.set(compact, { edge: printNumber(edge), width: printNumber(width), gap: printNumber(gap),
+        bed: printNumber(bed), flat: Pose.isCompatible(circle) });
       compact = supported;
       showDesign();
     } else updateClearanceTip();
@@ -554,10 +572,10 @@
     if (!printState.enabled) studio.setPrintEnabled(true);
   });
   autoPhase.addEventListener("change", recalculate);
-  edge.addEventListener("input", recalculate);
-  width.addEventListener("input", recalculate);
-  gap.addEventListener("input", () => { updateClearanceTip(); recalculate(); });
-  bed.addEventListener("input", () => { updatePrinter(); showSlicerAdvice(); refreshButtons(); });
+  bindPrintNumber(edge, recalculate);
+  bindPrintNumber(width, recalculate);
+  bindPrintNumber(gap, () => { updateClearanceTip(); recalculate(); });
+  bindPrintNumber(bed, () => { updatePrinter(); showSlicerAdvice(); refreshButtons(); });
   element("fdmPlan").addEventListener("click", recalculate);
   element("fdmDefaults").addEventListener("click", () => { setDimensions(); recalculate(); });
   element("fdmPreview").addEventListener("click", () => {

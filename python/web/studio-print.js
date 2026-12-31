@@ -48,11 +48,40 @@
   const printMatrix = new THREE.Matrix4();
   const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+  // A build or a contact check may finish while the next field is being
+  // edited. Keep those readers on the last applied value until blur.
+  const edits = new WeakMap();
   function printNumber(input, fallback) {
     if (input.disabled) return undefined;
-    if (input.validity.badInput) return NaN;
-    if (input.value === "") return fallback;
-    return input.valueAsNumber;
+    if (!edits.has(input) && !input.validity.valid) return NaN;
+    const value = edits.get(input) ?? input.value;
+    return value === "" ? fallback : Number(value);
+  }
+
+  function bindPrintNumber(input, apply) {
+    input.enterKeyHint = "done";
+    input.setAttribute("aria-keyshortcuts", "Enter Escape");
+    input.addEventListener("focus", () => edits.set(input, input.value));
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+      event.preventDefault();
+      if (event.key === "Escape") input.value = edits.get(input);
+      else if (!input.reportValidity()) return;
+      input.blur();
+    });
+    input.addEventListener("blur", () => {
+      const previous = edits.get(input);
+      edits.delete(input);
+      if (!input.validity.valid) {
+        const warning = input.validationMessage;
+        input.value = previous;
+        toast(warning);
+        return;
+      }
+      if (input.value === previous) return;
+      if (input.value !== "" && previous !== "" && Number(input.value) === Number(previous)) return;
+      apply();
+    });
   }
 
   const design = () => controls.printDesign.querySelector(":checked").value;
@@ -78,7 +107,7 @@
   }
 
   function printContactLimit() {
-    const limit = controls.printMinClearance.valueAsNumber;
+    const limit = printNumber(controls.printMinClearance);
     return Number.isFinite(limit) && limit > 0 ? limit : null;
   }
 
@@ -183,7 +212,8 @@
     function show(label) {
       if (!label.dataset.fit) return;
       owner = label;
-      tip.textContent = label.dataset.fit.replace(/ mm\b/g, "\u00a0mm");
+      const keys = label.matches(":focus-within") ? " Enter or Tab applies the change. Esc cancels." : "";
+      tip.textContent = label.dataset.fit.replace(/ mm\b/g, "\u00a0mm") + keys;
       tip.hidden = false;
       const box = label.getBoundingClientRect();
       const left = box.left + (box.width - tip.offsetWidth) / 2;
@@ -204,9 +234,6 @@
       input.addEventListener("focus", () => show(label));
       input.addEventListener("blur", () => { if (owner === label) hide(); });
     }
-    element("printPanel").addEventListener("input", event => {
-      if (owner?.contains(event.target)) show(owner);
-    });
     document.addEventListener("keydown", event => { if (event.key === "Escape") hide(); });
     document.addEventListener("pointerdown", event => { if (!owner?.contains(event.target)) hide(); });
     document.addEventListener("scroll", hide, true);
@@ -959,8 +986,8 @@
       } else setPrintTag("Off");
     }
 
-    for (const [input] of dimensions) input.addEventListener("input", applyPrintSettings);
-    controls.printKnuckleGap.addEventListener("input", applyPrintSettings);
+    for (const [input] of dimensions) bindPrintNumber(input, applyPrintSettings);
+    bindPrintNumber(controls.printKnuckleGap, applyPrintSettings);
     controls.printDesign.addEventListener("change", () => {
       applyPrintSettings();
       if (!printState.enabled && !printState.error) setPrintEnabled(true);
@@ -986,7 +1013,7 @@
       defaultPrintDimensions();
       applyPrintSettings();
     });
-    controls.printMinClearance.addEventListener("input", () => {
+    bindPrintNumber(controls.printMinClearance, () => {
       invalidatePrintContacts();
       showPrintSettingsStatus();
       if (printState.enabled) rebuildGeometry();
@@ -1003,6 +1030,6 @@
     controls.surfaceStyle.querySelector('option[value="print"]').hidden = true;
   }
 
-  Object.assign(studio, { printGroup, printState, invalidatePrintContacts, updatePrintInstances,
+  Object.assign(studio, { printGroup, printState, printNumber, bindPrintNumber, invalidatePrintContacts, updatePrintInstances,
     updatePrintContactOverlay, setPrintEnabled, loadPrintEngine, geometryFromMesh, showPlateFit, syncSlsFit });
 })(window.KaleidocycleStudio);
