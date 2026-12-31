@@ -534,6 +534,36 @@ async function checkRibbon(builder) {
   assert.equal(Compact.layout(inclined, { ...cfg, ribbon_width: 15 }), null);
   assert.ok(Compact.layout(inclined, cfg).hinges[0].steep);
 
+  // Isolate the upright joint at the origin. At each end the shaft must
+  // reach the strip continuously, with an open side under the sleeve.
+  const upright = Compact.layout({
+    angles: [0, 90, 0], binormals: [[0, 1, 0], [0, 0, 1], [0, 1, 0], [0, 1, 0]],
+    points: [[-1, 0, 0], [0, 0, 0], [1, 0, 0], [-1, 0, 0]], spread: 0,
+  }, cfg);
+  const shaft = Compact.link(builder, upright, 1, true, false);
+  const collar = Compact.link(builder, upright, 0, true, false);
+  try {
+    for (const z of [1.3 - upright.half, upright.half - 1.3]) {
+      assert.equal(shaft.rayCast([0, 0, z], [7, 0, z]).length, 0, "unbroken spindle arm");
+    }
+    const { bottom, top } = upright.hinges[1];
+    for (const z of [1.3 - upright.half, bottom, (bottom + top) / 2, top]) {
+      const hits = shaft.rayCast([0, 0, z], [-7, 0, z]);
+      assert.equal(hits.length, 1);
+      close(hits[0].position[0], -3.06, 1e-5, "full spindle radius, no lower flange");
+    }
+    for (const angle of [-85, 0, 85]) {
+      const turned = collar.rotate([0, 0, angle]);
+      try { close(shaft.minGap(turned, 1), cfg.clearance, 0.002, "arm clearance"); }
+      finally { turned.delete(); }
+    }
+    // The lower arm stops the sleeve just beyond the specified axial gap.
+    const shifted = collar.translate([0, 0, -cfg.clearance - 0.05]);
+    const stop = shaft.intersect(shifted);
+    try { assert.ok(stop.volume() > 0.01, "lower spindle stop"); }
+    finally { stop.delete(); shifted.delete(); }
+  } finally { shaft.delete(); collar.delete(); }
+
   // Isolate one straight joint with the axis along Y. Rocking about Z
   // should be limited by the opposed cones before the strip hits the drum.
   const wide = Compact.layout({
@@ -564,6 +594,12 @@ async function checkRibbon(builder) {
       assert.ok(parts.every(p => p.status() === "NoError" && p.volume() > 0));
       const { state } = plan;
       assert.equal(new Set(state.hinges.map(h => h.steep)).size, 2);
+      // Both the closed fork and the annular sleeve have a through hole.
+      // This checks both arms at every steep axis, including the seam.
+      parts.forEach((part, i) => {
+        const ends = [state.hinges[i], state.hinges[(i + 1) % n]];
+        assert.equal(part.genus(), ends.filter(h => h.steep).length, "captured upright bearing");
+      });
       if (ribbon_width === undefined) {
         assert.ok(plan.size[2] < 36 && Math.max(...plan.size) < (n === 7 ? 80 : 108));
       }
@@ -585,8 +621,8 @@ async function checkRibbon(builder) {
       }
       close(result.gap, cfg.clearance, 0.002, "ribbon gap");
       if (n === 12) {
-        assert.equal(Print.plateFit(plan.size, 142), "wide");
-        assert.equal(Print.plateFit(plan.size, 143), "fits");
+        assert.equal(Print.plateFit(plan.size, 141), "wide");
+        assert.equal(Print.plateFit(plan.size, 142), "fits");
       }
       const model = new Model({ n, hinges: circle.binormals(0.317) });
       const matrices = Adaptive.matrices(state, { points: model.displayVertices(), binormals: model.binormals });

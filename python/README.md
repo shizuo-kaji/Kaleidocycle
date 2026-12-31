@@ -176,7 +176,10 @@ including K20 and K24 outside the principal family.
 
 **FDM** uses a Bambu Lab P2S, PLA Basic, a 0.4 mm
 nozzle and 0.20 mm layers as the reference setup. **Ribbon** follows the
-centreline with thin twisted links and short captive hinges. **Open frame**,
+centreline with thin twisted links and short captive hinges. Each hinge
+is supported at both ends. Shallow axes use two opposing cones. Steep
+axes use a 6.12 mm through-pin with a narrow lower arm that leaves room
+to remove support from either side of the sleeve. **Open frame**,
 **Diamonds** and **Captive ring** use the same hinges. Each gold ring in the
 preview is a loose part printed around a central rail. Its 0.70 mm radial
 gap is independent of **Joint clearance**. Collision checks include each

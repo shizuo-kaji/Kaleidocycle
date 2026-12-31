@@ -27,23 +27,24 @@
   // Bed dimensions (mm) and PLA mass (g) are from the P2S slices.
   const presets = [
     { n: 6, size: "76 × 76 × 17", grams: 17, walls: 3 },
-    { n: 7, size: "79 × 79 × 35", grams: 21 },
+    { n: 7, size: "78 × 78 × 35", grams: 23, walls: 3, spacing: 0.30, narrow: false },
     { n: 8, size: "94 × 94 × 44", grams: 26, arachne: true, spacing: 0.30, narrow: false },
     { n: 9, size: "106 × 106 × 30", grams: 26, outer: 0.42,
       variants: [{ designs: ["ring"], threshold: 22 }, { designs: ["diamond", "frame"] }] },
-    { n: 10, size: "114 × 114 × 49", grams: 35, outer: 0.45, spacing: 0.30,
+    { n: 10, size: "114 × 114 × 49", grams: 34, outer: 0.45, spacing: 0.30,
       variants: [{ designs: ["ring"] }] },
-    { n: 12, size: "141 × 141 × 34", grams: 37, arachne: true,
+    { n: 12, size: "140 × 140 × 33", grams: 34, arachne: true,
       variants: [
-        { designs: ["ribbon"], width: 20, spacing: 0.20, outer: 0.40, threshold: 35 },
-        { designs: ["ring"], edge: 60, width: 60, outer: 0.42, threshold: 35, arachne: false, trialOnly: true },
+        { designs: ["ribbon"], width: 20, spacing: 0.20, outer: 0.40, arachne: false, narrow: false },
+        { designs: ["ring"], edge: 60, width: 60, outer: 0.42, threshold: 35,
+          spacing: 0.20, arachne: false, trialOnly: true },
         { designs: ["ring"], outer: 0.40, threshold: 22 },
         { designs: ["diamond", "frame"], spacing: 0.20, outer: 0.40, arachne: false, narrow: false },
       ] },
-    { n: 20, m: 4, size: "211 × 211 × 32", grams: 59, arachne: true, spacing: 0.30, narrow: false,
+    { n: 20, m: 4, size: "211 × 211 × 32", grams: 58, arachne: true, spacing: 0.30, narrow: false,
       variants: [{ designs: ["ring"], outer: 0.42 }] },
-    { n: 20, m: 5, j: 2, size: "128 × 128 × 42", grams: 59, tree: true, narrow: false },
-    { n: 24, m: 6, edge: 29, size: "237 × 230 × 24", grams: 63, outer: 0.50, spacing: 0.20, narrow: false },
+    { n: 20, m: 5, j: 2, size: "128 × 128 × 42", grams: 64, tree: true, walls: 3, narrow: false },
+    { n: 24, m: 6, edge: 29, size: "230 × 236 × 24", grams: 59, outer: 0.50, spacing: 0.20, narrow: false },
   ].map(data => {
     const preset = { m: 3, j: 1, edge: 34, width: span.default, ...data };
     return { ...preset, key: `print-k${preset.n}-m${preset.m}-j${preset.j}` };
@@ -139,7 +140,8 @@
       : design === "diamond" || design === "frame" ? "Remove support from each opening before turning the links." : "";
     hint.textContent = intro + support + ", both Z gaps to " +
       "0.20 mm and top interface spacing to " + spacing + " mm. Disable independent support layer height. " +
-      extra + "Keep the assembly at 100% and supports outside the hinges. " + finish;
+      extra + "Keep the assembly at 100%. Clear the support under each sleeve from the sides. " +
+      "Keep support out of the moving gaps. " + finish;
   }
 
   function showDesign() {

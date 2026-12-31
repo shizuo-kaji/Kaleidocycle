@@ -35,16 +35,14 @@
       return { ...common, steep: false, socket, tip, beta, depth, inset };
     }
     if (angle < 55) return null;
-    // One continuous spindle inside a double taper. The lower end is
-    // flush with the exposed annulus, leaving no trapped support shelf.
-    const slope = Math.min(30, angle - 40.5) * rad;
-    const neck = 1.94, head = 3.06, flare = 1.68;
-    const length = (head - neck) / Math.tan(slope);
-    const rise = flare / Math.tan(slope);
+    // The spindle joins the strip at both ends. The two arms capture
+    // the sleeve axially, so the pin can keep its full diameter throughout.
+    const head = 3.06, flare = 1.68;
+    const rise = flare / Math.tan(Math.min(30, angle - 40.5) * rad);
     const top = half - 1.95 - rise - gap - 0.16;
-    const waist = (top - half) / 2;
-    if (top + half < 2 * length + 0.65) return null;
-    return { ...common, steep: true, top, waist, length, neck, head, slope, rise, flare };
+    const bottom = -half + 2.6 + gap;
+    if (top - bottom < 4.5) return null;
+    return { ...common, steep: true, top, bottom, head, rise, flare };
   }
 
   function layout(candidate, cfg) {
@@ -282,14 +280,16 @@
           (male ? pieces : cuts).push(keep(cone.transform(transform)));
         }
       } else {
-        const { neck, head, slope, waist, top, length, rise, flare } = hinges[i];
-        const lo = waist - length, hi = waist + length;
+        const { head, bottom, top, rise, flare } = hinges[i];
         if (male) {
           const from = top + gap + 0.16, to = from + rise;
           const outer = head + flare;
           pieces.push(revolve([[0, -half], [head - 0.3 - trim, -half], [head, -half + 0.3 + trim],
-            [head, lo], [neck, waist], [head, hi], [head, from],
+            [head, from],
             [outer, to], [outer, half - 0.5], [outer - 0.5, half], [0, half]]));
+          // A single radial arm leaves the underside of the sleeve open
+          // to build-plate supports on either side of the short bridge.
+          tab(-half, bottom - gap, 1.7);
           const inner = radius + gap + 0.1;
           tab(trim ? -half : -half + 0.6, half - 0.55, inner);
           // Both walls grow towards one another above the moving sleeve.
@@ -297,12 +297,13 @@
             ...section(inner - flare, 1.26, to), ...section(inner - flare, 1.26, half - 0.3),
             ...section(start + 0.2, 1.26, half - 0.3)]));
         } else {
-          drum(-half, top, 0.45 + trim, 0.2);
-          tab(-half + 0.32, top);
-          const offset = gap / Math.cos(slope) + 0.04;
-          cuts.push(revolve([[0, -half - 1], [head + offset, -half - 1],
-            [head + offset, lo], [neck + offset, waist], [head + offset, hi],
-            [head + offset, top + 1], [0, top + 1]]));
+          drum(bottom, top, 0.3, 0.2);
+          tab(bottom, top);
+          // Allow for the inscribed facets of the bore at every rotation.
+          const bore = head + gap + 0.03;
+          cuts.push(revolve([[0, bottom - 1], [bore + 0.25, bottom - 1],
+            [bore + 0.25, bottom], [bore, bottom + 0.25],
+            [bore, top + 1], [0, top + 1]]));
         }
       }
     }
